@@ -89,7 +89,9 @@ py mpm.py spriggit to-text "My Mod.esp" --out "My Mod text"
 py mpm.py spriggit to-plugin "My Mod text" --out "My Mod rebuilt.esp"
 ```
 
-Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version and put its path in `tools/mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once. `to-plugin` never overwrites without `--force`.
+Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `tools/mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. `to-plugin` never overwrites without `--force`.
+
+The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: tested with Spriggit 0.41.0, a Lamp Book plugin rebuilt from its text had the same records and values, but the book text got Windows line breaks, one cell's fields came out in a different order, and the header's record count changed.
 
 ## On your PC
 

@@ -1,0 +1,200 @@
+import io
+import json
+import os
+import stat
+import struct
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import cli, config, voice  # noqa: E402
+from helpers import write  # noqa: E402
+
+# Stand-ins for the Creation Kit's tools. Each one logs its arguments and the folder it ran in.
+FAKE = {
+    "ffmpeg.exe": r'''
+import shutil, sys
+args = sys.argv[1:]
+shutil.copyfile(args[args.index("-i") + 1], args[-1])
+''',
+    "LipGenerator.exe": r'''
+import os, sys
+wav, text = sys.argv[1], sys.argv[2]
+open(os.path.splitext(wav)[0] + ".lip", "wb").write(b"LIP:" + text.encode())
+open("tmp16khz.wav", "wb").write(b"scratch")   # the real tool leaves this in its working folder
+''',
+    "xWMAEncode.exe": r'''
+import sys
+args = [a for a in sys.argv[1:]]
+if args[0] == "-b": args = args[2:]
+open(args[1], "wb").write(b"RIFF" + open(args[0], "rb").read())
+''',
+}
+
+
+def fake_game():
+    game = tempfile.mkdtemp(prefix="mpm-game-")
+    folder = os.path.join(game, "Tools", "LipGen", "LipGenerator")
+    log = os.path.join(game, "calls.jsonl")
+    for name, body in FAKE.items():
+        path = os.path.join(folder, name)
+        write(path, "#!" + sys.executable + "\nimport json, os, sys\n"
+                    f"open({log!r}, 'a').write(json.dumps([os.path.basename(sys.argv[0]), os.getcwd(), sys.argv[1:]]) + '\\n')\n"
+                    + body)
+        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+    return game
+
+
+def calls(game):
+    with open(os.path.join(game, "calls.jsonl"), encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+def recordings(lines=None):
+    """A folder with lines.csv and the recorded wavs."""
+    src = tempfile.mkdtemp(prefix="mpm-voice-")
+    lines = lines or [("FemaleNord", "MPLuna_Greet_00000801_1", "Moths fly at night.")]
+    rows = ["voicetype,file,text"] + [f'{v},{f},"{t}"' for v, f, t in lines]
+    write(os.path.join(src, "lines.csv"), "\n".join(rows) + "\n")
+    for v, f, _ in lines:
+        write(os.path.join(src, v, f + ".wav"), b"WAVEDATA-" + f.encode())
+    return src
+
+
+class Fuz(unittest.TestCase):
+    def test_pack_matches_the_game_layout(self):
+        data = voice.fuz_pack(b"LIPDATA", b"RIFFxwm")
+        self.assertEqual(data[:4], b"FUZE")
+        self.assertEqual(struct.unpack_from("<II", data, 4), (1, 7))
+        self.assertEqual(data[12:], b"LIPDATARIFFxwm")
+
+    def test_unpack_is_the_reverse(self):
+        self.assertEqual(voice.fuz_unpack(voice.fuz_pack(b"L" * 5, b"X" * 9)), (b"L" * 5, b"X" * 9))
+
+    def test_unpack_rejects_other_files(self):
+        with self.assertRaises(ValueError):
+            voice.fuz_unpack(b"RIFF" + b"\0" * 20)
+
+
+class Lines(unittest.TestCase):
+    def test_reads_the_csv(self):
+        lines = voice.read_lines(os.path.join(recordings(), "lines.csv"))
+        self.assertEqual(lines, [voice.Line("FemaleNord", "MPLuna_Greet_00000801_1", "Moths fly at night.")])
+
+    def test_excel_style_csv_with_bom(self):
+        src = tempfile.mkdtemp()
+        write(os.path.join(src, "lines.csv"), "\ufeffvoicetype,file,text\nMaleNord,A_1,Hello.\n")
+        self.assertEqual(voice.read_lines(os.path.join(src, "lines.csv"))[0].voicetype, "MaleNord")
+
+    def test_rejects_paths_in_names(self):
+        src = tempfile.mkdtemp()
+        write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleNord,..\\evil,Hi.\n")
+        with self.assertRaises(ValueError):
+            voice.read_lines(os.path.join(src, "lines.csv"))
+
+    def test_rejects_empty_text_and_duplicates(self):
+        src = tempfile.mkdtemp()
+        write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleNord,A_1,\n")
+        with self.assertRaises(ValueError):
+            voice.read_lines(os.path.join(src, "lines.csv"))
+        write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleNord,A_1,Hi.\nMaleNord,A_1,Again.\n")
+        with self.assertRaises(ValueError):
+            voice.read_lines(os.path.join(src, "lines.csv"))
+
+    def test_rejects_missing_columns(self):
+        src = tempfile.mkdtemp()
+        write(os.path.join(src, "lines.csv"), "file,text\nA_1,Hi.\n")
+        with self.assertRaises(ValueError):
+            voice.read_lines(os.path.join(src, "lines.csv"))
+
+
+class Make(unittest.TestCase):
+    def setUp(self):
+        self.game, self.src, self.mod = fake_game(), recordings(), tempfile.mkdtemp(prefix="mpm-mod-")
+
+    def make(self, **kw):
+        lines = voice.read_lines(os.path.join(self.src, "lines.csv"))
+        return voice.make(lines, self.src, self.mod, "Moth Priest - Luna.esp", self.game, **kw)
+
+    def test_builds_the_fuz_where_the_game_looks(self):
+        made = self.make()
+        target = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Luna.esp", "FemaleNord",
+                              "MPLuna_Greet_00000801_1.fuz")
+        self.assertEqual(made, [target])
+        with open(target, "rb") as f:
+            lip, xwm = voice.fuz_unpack(f.read())
+        self.assertEqual(lip, b"LIP:Moths fly at night.")
+        self.assertTrue(xwm.startswith(b"RIFFWAVEDATA-"))
+
+    def test_tools_run_in_a_scratch_folder_never_the_mod(self):
+        self.make()
+        folders = {cwd for _, cwd, _ in calls(self.game)}
+        self.assertEqual(len(folders), 1)
+        scratch = folders.pop()
+        self.assertNotIn(os.path.realpath(self.mod), os.path.realpath(scratch))
+        self.assertNotIn(os.path.realpath(self.src), os.path.realpath(scratch))
+        self.assertFalse(os.path.exists(scratch))      # cleaned up afterwards
+
+    def test_audio_is_made_mono_44khz_16bit_first(self):
+        self.make()
+        ffmpeg = [args for name, _, args in calls(self.game) if name == "ffmpeg.exe"][0]
+        for flag, value in (("-ac", "1"), ("-ar", "44100"), ("-sample_fmt", "s16")):
+            self.assertEqual(ffmpeg[ffmpeg.index(flag) + 1], value)
+
+    def test_bitrate_and_language_are_passed(self):
+        self.make(bitrate=32000, language="German")
+        xwma = [args for name, _, args in calls(self.game) if name == "xWMAEncode.exe"][0]
+        self.assertEqual(xwma[:2], ["-b", "32000"])
+        lipgen = [args for name, _, args in calls(self.game) if name == "LipGenerator.exe"][0]
+        self.assertIn("-Language:German", lipgen)
+
+    def test_wav_and_lip_can_be_kept_for_the_creation_kit(self):
+        self.make(keep_wav_lip=True)
+        folder = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Luna.esp", "FemaleNord")
+        self.assertEqual(sorted(os.listdir(folder)),
+                         ["MPLuna_Greet_00000801_1.fuz", "MPLuna_Greet_00000801_1.lip", "MPLuna_Greet_00000801_1.wav"])
+
+    def test_never_overwrites_without_force(self):
+        self.make()
+        with self.assertRaises(FileExistsError):
+            self.make()
+        self.make(force=True)
+
+    def test_missing_recording_is_reported_before_anything_runs(self):
+        os.remove(os.path.join(self.src, "FemaleNord", "MPLuna_Greet_00000801_1.wav"))
+        with self.assertRaises(FileNotFoundError):
+            self.make()
+        self.assertFalse(os.path.exists(os.path.join(self.game, "calls.jsonl")))
+
+    def test_missing_tool(self):
+        os.remove(os.path.join(self.game, "Tools", "LipGen", "LipGenerator", "LipGenerator.exe"))
+        with self.assertRaises(FileNotFoundError):
+            self.make()
+
+    def test_plugin_name_must_be_a_plugin(self):
+        lines = voice.read_lines(os.path.join(self.src, "lines.csv"))
+        with self.assertRaises(ValueError):
+            voice.make(lines, self.src, self.mod, "Luna", self.game)
+
+
+class Command(unittest.TestCase):
+    def test_cli(self):
+        game, src, mod = fake_game(), recordings(), tempfile.mkdtemp()
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
+            code = cli.main(["voice", src, "--plugin", "Moth Priest - Luna.esp", "--out", mod])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("1 voice file", buf.getvalue())
+
+    def test_cli_without_game(self):
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config()), redirect_stdout(buf):
+            code = cli.main(["voice", recordings(), "--plugin", "A.esp", "--out", tempfile.mkdtemp()])
+        self.assertEqual(code, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

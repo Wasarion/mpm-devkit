@@ -1,0 +1,55 @@
+"""mpm release <mod folder> [--check] [--version X.Y.Z] [--out folder] [--force]
+
+Checks a mod and builds the same zips the GitHub release makes, so you can test
+them in MO2 before tagging. Nothing is built if a check finds an error.
+"""
+import os
+
+from .. import release
+
+NAME = "release"
+HELP = "check a mod and build its release zips (like the GitHub release does)"
+MARK = {"error": "ERROR  ", "warning": "WARNING", "info": "info   "}
+
+
+def add_arguments(p):
+    p.add_argument("mod", help="the mod's folder in the repo, e.g. witch-moth")
+    p.add_argument("--check", action="store_true", help="only check, build no zips")
+    p.add_argument("--version", help="the version to release (default: the newest in CHANGELOG.md)")
+    p.add_argument("--out", help="where the zips go (default: <repo>/out)")
+    p.add_argument("--force", action="store_true", help="replace zips that are already there")
+
+
+def run(args, cfg) -> int:
+    folder = os.path.abspath(args.mod)
+    repo, mod = os.path.dirname(folder), os.path.basename(folder)
+    if not os.path.isfile(os.path.join(repo, release.WORKFLOW)):
+        print(f"'{args.mod}' is not a mod folder in the repo (no {release.WORKFLOW} next to it).")
+        return 1
+    version = args.version or release.latest_version(repo, mod)
+    if not version:
+        print(f"{mod}/CHANGELOG.md has no '## X.Y.Z' heading: add one, or give --version.")
+        return 1
+    print(f"{mod} {version}")
+    findings = release.check(repo, mod, version, cfg.private_words)
+    for level in ("error", "warning", "info"):
+        for lvl, text in findings:
+            if lvl == level:
+                print(f"  {MARK[level]}  {text}")
+    errors = sum(1 for lvl, _ in findings if lvl == "error")
+    warnings = sum(1 for lvl, _ in findings if lvl == "warning")
+    print(f"{errors} error(s), {warnings} warning(s).")
+    if errors:
+        print("Nothing built: fix the errors first.")
+        return 1
+    if args.check:
+        return 0
+    out = os.path.abspath(args.out) if args.out else os.path.join(repo, "out")
+    try:
+        made = release.build_zips(repo, mod, version, out, force=args.force)
+    except FileExistsError as e:
+        print(e)
+        return 1
+    for path in made:
+        print(f"  built {path}")
+    return 0

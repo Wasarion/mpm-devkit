@@ -19,9 +19,7 @@ Only Python's standard library is used, so there is nothing to install.
 | `doctor` | Shows which tools and folders the kit can find | anywhere |
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
-
-Coming next:
-- `spriggit`: plugins as readable text in the repo.
+| `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 
 ### `release`
 
@@ -82,6 +80,16 @@ py mpm.py voice "Luna recordings" --plugin "Moth Priest - Luna.esp" --out "<the 
 ```
 
 For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the lip sync from the audio and the text (LipGenerator), compresses the audio (xWMAEncode), and packs both into the `.fuz` the game plays. The files land in `Sound\Voice\<plugin>\<voice type>\` in the mod. `--with-wav-lip` also keeps the `.wav` and `.lip`, which the Creation Kit uses. The tools come with the Creation Kit (`<game>\Tools\LipGen`) and run in a scratch folder that is removed afterwards. Nothing is overwritten without `--force`.
+
+### `spriggit`
+
+```
+py mpm.py spriggit save lamp-book                     # every plugin in lamp-book/mod/ as text in lamp-book/source/spriggit/
+py mpm.py spriggit to-text "My Mod.esp" --out "My Mod text"
+py mpm.py spriggit to-plugin "My Mod text" --out "My Mod rebuilt.esp"
+```
+
+Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version and put its path in `tools/mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once. `to-plugin` never overwrites without `--force`.
 
 ## On your PC
 

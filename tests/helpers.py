@@ -81,3 +81,41 @@ def fake_repo(changelog="# Changelog\n\n## 1.2.0\n- Something.\n\n## 1.0.0\nFirs
     write(os.path.join(root, "book", "mod", "Test Book.esp"), plugin(light=True))
     write(os.path.join(root, "book", "mod", "textures", "book", "cover.dds"), dds())
     return root
+
+
+def bsa(files: dict, compress=()) -> bytes:
+    """A small SSE (v105) archive. files: {"folder\\\\name.ext": bytes}. Paths in compress
+    are stored as LZ4 frames (with one stored block, which the reader supports)."""
+    folders = {}
+    for path, data in files.items():
+        folder, name = path.replace("/", "\\").rsplit("\\", 1)
+        folders.setdefault(folder.lower(), []).append((name.lower(), data, path in compress))
+    order = sorted(folders)
+    nfold, nfile = len(order), len(files)
+    ldir = sum(len(f) + 1 for f in order)
+    names = b"".join(n.encode("cp1252") + b"\0" for f in order for n, _, _ in folders[f])
+    head_len, rec_len = 36, 24
+    index_len = nfold * rec_len + ldir + nfold + nfile * 16 + len(names)
+    data_at = head_len + index_len
+    blobs, file_recs = b"", []
+    for f in order:
+        recs = []
+        for name, data, packed in folders[f]:
+            if packed:
+                frame = struct.pack("<I", 0x184D2204) + bytes([0x40, 0x40, 0]) + \
+                    struct.pack("<I", 0x80000000 | len(data)) + data + struct.pack("<I", 0)
+                stored = struct.pack("<I", len(data)) + frame
+                size = len(stored) | 0x40000000   # opposite of the archive default (uncompressed)
+            else:
+                stored, size = data, len(data)
+            recs.append(struct.pack("<QII", 0, size, data_at + len(blobs)))
+            blobs += stored
+        file_recs.append(recs)
+    folder_recs = b"".join(struct.pack("<QIIQ", 0, len(folders[f]), 0, 0) for f in order)
+    blocks = b""
+    for f, recs in zip(order, file_recs):
+        blocks += bytes([len(f) + 1]) + f.encode("cp1252") + b"\0" + b"".join(recs)
+    head = b"BSA\0" + struct.pack("<8I", 105, 36, 0x1 | 0x2, nfold, nfile, ldir, len(names), 0)
+    out = head + folder_recs + blocks + names
+    assert len(out) == data_at, (len(out), data_at)
+    return out + blobs

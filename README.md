@@ -17,9 +17,9 @@ Only Python's standard library is used, so there is nothing to install.
 |---|---|---|
 | `release` | Checks a mod and builds the same zips the GitHub release makes | in the repo (Claude's workspace, or any clone) |
 | `doctor` | Shows which tools and folders the kit can find | anywhere |
+| `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 
 Coming next, one pull request each:
-- `vanilla`: pull the vanilla files we reuse into a reference folder;
 - `voice`: recorded lines into lip-synced voice files;
 - `spriggit`: plugins as readable text in the repo.
 
@@ -48,6 +48,21 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 **Info:** each plugin's masters and record counts.
 
 The zip names come from `.github/workflows/release-zip.yml`, so a local build and the GitHub release always agree. Zips are never overwritten without `--force`.
+
+### `vanilla`
+
+```
+python mpm.py vanilla "*mothpriest*" --list                      # what is there
+python mpm.py vanilla "textures/dlc01/clothes/blindmothpriest/*" --out "Moth Robe reference"
+```
+
+It searches only Bethesda's archives (`Skyrim - *.bsa`, Update, the DLCs, Creation Club), in the order the game loads them, so when two archives have the same file you get the one the game uses. Patterns use `*` wildcards; case and `/` or `\` don't matter. Files keep their game paths under `--out`, and are never overwritten without `--force`.
+
+What comes out is Bethesda's: for reference on your PC only, never committed or released.
+
+## On your PC
+
+The PC has no git, so after each merged change the kit is copied (without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
 
 ## Settings
 

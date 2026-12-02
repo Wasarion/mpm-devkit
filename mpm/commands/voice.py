@@ -3,10 +3,10 @@
 The recordings folder holds lines.csv (columns: voicetype, file, text) and one
 folder per voice type with the recorded .wav files:
     lines.csv
-    FemaleNord\\MPLuna_Greet_00000801_1.wav
+    FemaleNord\\MPFollower_Greet_00000801_1.wav
 `file` is the name the Creation Kit gives the line (shown in the dialogue window).
 Out come the game's voice files, where the game looks for them:
-    <mod folder>\\Sound\\Voice\\<Plugin.esp>\\FemaleNord\\MPLuna_Greet_00000801_1.fuz
+    <mod folder>\\Sound\\Voice\\<Plugin.esp>\\FemaleNord\\MPFollower_Greet_00000801_1.fuz
 Runs on the PC with the game (it uses the Creation Kit's LipGen tools).
 """
 import os
@@ -19,7 +19,7 @@ HELP = "turn recorded lines (.wav) into the game's voice files with lip sync (.f
 
 def add_arguments(p):
     p.add_argument("recordings", help="folder with lines.csv and <voicetype>\\<file>.wav")
-    p.add_argument("--plugin", required=True, help='the plugin the lines belong to, e.g. "Moth Priest - Luna.esp"')
+    p.add_argument("--plugin", required=True, help='the plugin the lines belong to, e.g. "Moth Priest - Follower.esp"')
     p.add_argument("--out", required=True, help="the mod folder; files go into Sound\\Voice\\<plugin>\\ inside it")
     p.add_argument("--language", default="USEnglish", help="LipGenerator's language (default USEnglish)")
     p.add_argument("--bitrate", type=int, default=48000, help="audio bitrate (default 48000)")

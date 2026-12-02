@@ -56,7 +56,7 @@ def calls(game):
 def recordings(lines=None):
     """A folder with lines.csv and the recorded wavs."""
     src = tempfile.mkdtemp(prefix="mpm-voice-")
-    lines = lines or [("FemaleNord", "MPLuna_Greet_00000801_1", "Moths fly at night.")]
+    lines = lines or [("FemaleNord", "MPFollower_Greet_00000801_1", "The lamps still burn.")]
     rows = ["voicetype,file,text"] + [f'{v},{f},"{t}"' for v, f, t in lines]
     write(os.path.join(src, "lines.csv"), "\n".join(rows) + "\n")
     for v, f, _ in lines:
@@ -82,7 +82,7 @@ class Fuz(unittest.TestCase):
 class Lines(unittest.TestCase):
     def test_reads_the_csv(self):
         lines = voice.read_lines(os.path.join(recordings(), "lines.csv"))
-        self.assertEqual(lines, [voice.Line("FemaleNord", "MPLuna_Greet_00000801_1", "Moths fly at night.")])
+        self.assertEqual(lines, [voice.Line("FemaleNord", "MPFollower_Greet_00000801_1", "The lamps still burn.")])
 
     def test_excel_style_csv_with_bom(self):
         src = tempfile.mkdtemp()
@@ -117,16 +117,16 @@ class Make(unittest.TestCase):
 
     def make(self, **kw):
         lines = voice.read_lines(os.path.join(self.src, "lines.csv"))
-        return voice.make(lines, self.src, self.mod, "Moth Priest - Luna.esp", self.game, **kw)
+        return voice.make(lines, self.src, self.mod, "Moth Priest - Follower.esp", self.game, **kw)
 
     def test_builds_the_fuz_where_the_game_looks(self):
         made = self.make()
-        target = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Luna.esp", "FemaleNord",
-                              "MPLuna_Greet_00000801_1.fuz")
+        target = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Follower.esp", "FemaleNord",
+                              "MPFollower_Greet_00000801_1.fuz")
         self.assertEqual(made, [target])
         with open(target, "rb") as f:
             lip, xwm = voice.fuz_unpack(f.read())
-        self.assertEqual(lip, b"LIP:Moths fly at night.")
+        self.assertEqual(lip, b"LIP:The lamps still burn.")
         self.assertTrue(xwm.startswith(b"RIFFWAVEDATA-"))
 
     def test_tools_run_in_a_scratch_folder_never_the_mod(self):
@@ -153,9 +153,9 @@ class Make(unittest.TestCase):
 
     def test_wav_and_lip_can_be_kept_for_the_creation_kit(self):
         self.make(keep_wav_lip=True)
-        folder = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Luna.esp", "FemaleNord")
+        folder = os.path.join(self.mod, "Sound", "Voice", "Moth Priest - Follower.esp", "FemaleNord")
         self.assertEqual(sorted(os.listdir(folder)),
-                         ["MPLuna_Greet_00000801_1.fuz", "MPLuna_Greet_00000801_1.lip", "MPLuna_Greet_00000801_1.wav"])
+                         ["MPFollower_Greet_00000801_1.fuz", "MPFollower_Greet_00000801_1.lip", "MPFollower_Greet_00000801_1.wav"])
 
     def test_never_overwrites_without_force(self):
         self.make()
@@ -164,7 +164,7 @@ class Make(unittest.TestCase):
         self.make(force=True)
 
     def test_missing_recording_is_reported_before_anything_runs(self):
-        os.remove(os.path.join(self.src, "FemaleNord", "MPLuna_Greet_00000801_1.wav"))
+        os.remove(os.path.join(self.src, "FemaleNord", "MPFollower_Greet_00000801_1.wav"))
         with self.assertRaises(FileNotFoundError):
             self.make()
         self.assertFalse(os.path.exists(os.path.join(self.game, "calls.jsonl")))
@@ -177,7 +177,7 @@ class Make(unittest.TestCase):
     def test_plugin_name_must_be_a_plugin(self):
         lines = voice.read_lines(os.path.join(self.src, "lines.csv"))
         with self.assertRaises(ValueError):
-            voice.make(lines, self.src, self.mod, "Luna", self.game)
+            voice.make(lines, self.src, self.mod, "Follower", self.game)
 
 
 class Command(unittest.TestCase):
@@ -185,7 +185,7 @@ class Command(unittest.TestCase):
         game, src, mod = fake_game(), recordings(), tempfile.mkdtemp()
         buf = io.StringIO()
         with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
-            code = cli.main(["voice", src, "--plugin", "Moth Priest - Luna.esp", "--out", mod])
+            code = cli.main(["voice", src, "--plugin", "Moth Priest - Follower.esp", "--out", mod])
         self.assertEqual(code, 0, buf.getvalue())
         self.assertIn("1 voice file", buf.getvalue())
 

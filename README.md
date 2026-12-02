@@ -63,20 +63,20 @@ What comes out is Bethesda's: for reference on your PC only, never committed or 
 Put the recordings in a folder like this (`file` is the name the Creation Kit gives each line in its dialogue window):
 
 ```
-Luna recordings\
+Follower recordings\
   lines.csv
-  FemaleNord\MPLuna_Greet_00000801_1.wav
+  FemaleNord\MPFollower_Greet_00000801_1.wav
 ```
 
 `lines.csv` (Excel can save it):
 
 ```
 voicetype,file,text
-FemaleNord,MPLuna_Greet_00000801_1,"Moths fly at night, lay whispers in our dreams."
+FemaleNord,MPFollower_Greet_00000801_1,"The lamps still burn."
 ```
 
 ```
-py mpm.py voice "Luna recordings" --plugin "Moth Priest - Luna.esp" --out "<the mod's folder>" --with-wav-lip
+py mpm.py voice "Follower recordings" --plugin "Moth Priest - Follower.esp" --out "<the mod's folder>" --with-wav-lip
 ```
 
 For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the lip sync from the audio and the text (LipGenerator), compresses the audio (xWMAEncode), and packs both into the `.fuz` the game plays. The files land in `Sound\Voice\<plugin>\<voice type>\` in the mod. `--with-wav-lip` also keeps the `.wav` and `.lip`, which the Creation Kit uses. The tools come with the Creation Kit (`<game>\Tools\LipGen`) and run in a scratch folder that is removed afterwards. Nothing is overwritten without `--force`.

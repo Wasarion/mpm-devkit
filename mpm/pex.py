@@ -36,12 +36,16 @@ def read(data: bytes) -> PexInfo:
     return PexInfo(source, user, machine)
 
 
+# What Moth Priest's compile_papyrus writes in place of the names (empty is fine too).
+PLACEHOLDERS = ("", "anonymous")
+
+
 def problems(info: PexInfo) -> list:
     found = []
     if re.match(r"^([A-Za-z]:[\\/]|[\\/])", info.source):
         found.append("the source name is a full path on someone's PC")
-    if info.user:
+    if info.user.lower() not in PLACEHOLDERS:
         found.append("the Windows user name of the person who compiled it is inside")
-    if info.machine:
+    if info.machine.lower() not in PLACEHOLDERS:
         found.append("the name of the PC it was compiled on is inside")
     return found

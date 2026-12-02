@@ -15,6 +15,10 @@ class PexHeader(unittest.TestCase):
     def test_clean_script_has_no_problems(self):
         self.assertEqual(pex.problems(pex.read(make_pex("MyScript.psc"))), [])
 
+    def test_anonymous_placeholder_is_clean(self):
+        # Moth Priest's compile_papyrus writes "anonymous" in place of the names
+        self.assertEqual(pex.problems(pex.read(make_pex("MyScript.psc", "anonymous", "anonymous"))), [])
+
     def test_user_and_machine_are_reported(self):
         found = pex.problems(pex.read(make_pex("MyScript.psc", "someone", "SOME-PC")))
         self.assertEqual(len(found), 2)

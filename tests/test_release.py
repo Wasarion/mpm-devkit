@@ -24,7 +24,7 @@ class ZipNames(unittest.TestCase):
 
     def test_the_real_workflow_names_every_mod(self):
         names = release.zip_names(REPO)
-        for mod in ("main-menu", "lamp-book", "witch-moth"):
+        for mod in ("main-menu", "lamp-book", "duskwing-moth"):
             self.assertIn(mod, names)
 
     def test_optional_zip_name_capitalises_like_bash(self):

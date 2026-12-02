@@ -24,8 +24,8 @@ Only Python's standard library is used, so there is nothing to install.
 ### `release`
 
 ```
-python tools/mpm.py release witch-moth --check   # only check
-python tools/mpm.py release witch-moth           # check, then build the zips in out/
+python tools/mpm.py release duskwing-moth --check   # only check
+python tools/mpm.py release duskwing-moth           # check, then build the zips in out/
 ```
 
 It checks everything that goes into the zips: `mod/` and each folder in `optional/`.

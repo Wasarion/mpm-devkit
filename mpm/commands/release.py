@@ -13,7 +13,7 @@ MARK = {"error": "ERROR  ", "warning": "WARNING", "info": "info   "}
 
 
 def add_arguments(p):
-    p.add_argument("mod", help="the mod's folder in the repo, e.g. witch-moth")
+    p.add_argument("mod", help="the mod's folder in the repo, e.g. duskwing-moth")
     p.add_argument("--check", action="store_true", help="only check, build no zips")
     p.add_argument("--version", help="the version to release (default: the newest in CHANGELOG.md)")
     p.add_argument("--out", help="where the zips go (default: <repo>/out)")

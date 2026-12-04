@@ -1,0 +1,99 @@
+"""mpm xedit <script> <plugin> [--save] [--param NAME=value] [--timeout s] [--out folder]
+
+Runs an xEdit script on one of our plugins without anyone clicking, through MO2's Mod Dev
+profile, and prints what happened. Read-only unless --save. See mpm/xedit.py for how a run works.
+Exit codes: 0 done, 1 the run found or hit a problem, 2 refused (nothing was started).
+"""
+import os
+import platform
+import tempfile
+
+from .. import plugin, xedit
+
+NAME = "xedit"
+HELP = "run an xEdit script on one of our plugins, unattended, through MO2's Mod Dev profile"
+
+
+def add_arguments(p):
+    p.add_argument("script", help="a bundled script (check_errors) or the path to a .pas script template")
+    p.add_argument("plugin", help="the plugin's name, e.g. \"Moth Priest - Duskwing Moth.esp\"")
+    p.add_argument("--save", action="store_true",
+                   help="let xEdit save what the script changed (without it, xEdit is stopped and saves nothing)")
+    p.add_argument("--param", action="append", default=[], metavar="NAME=value",
+                   help="fills {{NAME}} in the script template (can be given more than once)")
+    p.add_argument("--timeout", type=float, default=600, help="seconds before the run is stopped (default 600)")
+    p.add_argument("--out", help="where the run folders go (default: a folder in your temp folder)")
+
+
+def _params(pairs: list) -> dict:
+    out = {}
+    for pair in pairs:
+        name, sep, value = pair.partition("=")
+        if not sep or not name.isidentifier():
+            raise xedit.Refused(f"--param needs NAME=value, got: {pair}")
+        out[name.upper()] = value
+    return out
+
+
+def _refusal(cfg, args):
+    """Everything checked before xEdit starts. Returns (profile, the plugin's path, its masters) or raises Refused."""
+    if platform.system() != "Windows":
+        raise xedit.Refused("xEdit runs on Windows only")
+    if not (cfg.xedit and os.path.isfile(cfg.xedit)):
+        raise xedit.Refused('xEdit isn\'t found: set "xedit" in mpm.local.json to the path of SSEEdit.exe')
+    if not (cfg.mo2 and os.path.isfile(cfg.mo2)):
+        raise xedit.Refused('MO2 isn\'t found: set "mo2" in mpm.local.json to the path of ModOrganizer.exe')
+    if not cfg.game_dir:
+        raise xedit.Refused('the game folder isn\'t found: set "game_dir" in mpm.local.json')
+    profile = xedit.Profile(xedit.instance_dir(cfg.mo2_instance), cfg.game_dir)
+    path = xedit.check_target(args.plugin, cfg.own_plugins, profile)
+    with open(path, "rb") as f:
+        masters = plugin.read(f.read()).masters
+    missing = xedit.missing_masters(masters, profile)
+    if missing:
+        raise xedit.Refused("masters not in the Mod Dev profile (xEdit would hang without saying why): "
+                            + ", ".join(missing))
+    return profile, path, masters
+
+
+def run(args, cfg) -> int:
+    try:
+        profile, path, masters = _refusal(cfg, args)
+        params = _params(args.param)
+        from .. import xedit_windows   # Windows only
+        if args.save:
+            blocker = xedit.save_blocker(xedit_windows.running)
+            if blocker:
+                raise xedit.Refused(blocker)
+        if xedit_windows.running(xedit.XEDIT_EXE):
+            raise xedit.Refused("xEdit is already open: close it first, so this run can't be mixed up with it")
+        blocker = xedit.mo2_blocker(xedit_windows.running)
+        if blocker:
+            raise xedit.Refused(blocker)
+        out_root = os.path.abspath(args.out) if args.out else os.path.join(tempfile.gettempdir(), "mpm-xedit")
+        report, xedit_args = xedit.prepare(args.script, args.plugin, masters, params, args.save, out_root)
+    except (xedit.Refused, ValueError) as e:
+        print(f"Refused: {e}")
+        return 2
+    print(f"{report.script} on {args.plugin} ({'may save' if args.save else 'read-only'}), from {path}")
+    print(f"  run folder: {report.run_dir}")
+    command = xedit.mo2_command(cfg.mo2, cfg.mo2_instance, cfg.xedit, xedit_args)
+    with open(os.path.join(report.run_dir, "command.txt"), "w", encoding="utf-8") as f:
+        f.write(" ".join(f'"{c}"' if " " in c else c for c in command))
+    process = xedit_windows.start(command)
+    if process is None:
+        report.outcome = "not_started"
+        print("  xEdit didn't start within 2 minutes: look for a message from MO2 on the screen.")
+        return 1
+    exception_log = os.path.join(os.path.dirname(cfg.xedit), "SSEEditException.log")
+    report = xedit.watch(process, report, xedit.load_rules(), args.timeout, exception_log)
+    print(f"  {report.outcome} in {report.seconds:.0f} s")
+    for e in report.events:
+        print(f"  [{e['kind']}] {e['title']!r} {e['detail']}")
+    if report.detail:
+        print("  " + report.detail.replace("\n", "\n  "))
+    for name in report.outputs:
+        print(f"  output: {os.path.join(report.run_dir, name)}")
+    if report.save and report.outcome == "done":
+        print(f"  saved: {profile.find(args.plugin)}")
+    return 0 if report.outcome == "done" else 1

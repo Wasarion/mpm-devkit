@@ -5,6 +5,7 @@ Everything here is made from scratch in the test. No Bethesda files.
 import os
 import struct
 import tempfile
+import zlib
 
 
 def subrecord(sig: bytes, data: bytes) -> bytes:
@@ -21,10 +22,12 @@ def group(label: bytes, body: bytes) -> bytes:
     return b"GRUP" + struct.pack("<I", 24 + len(body)) + label + struct.pack("<iHHI", 0, 0, 0, 0) + body
 
 
-def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,), other=()) -> bytes:
+def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,), other=(),
+           next_id=0x1000, extra=b"") -> bytes:
     """A tiny plugin: a TES4 header, then one MISC group with our own records
-    (object IDs in own_ids) and records from masters (full FormIDs in other)."""
-    hedr = struct.pack("<fiI", 1.7, len(own_ids) + len(other), 0x1000)
+    (object IDs in own_ids) and records from masters (full FormIDs in other).
+    next_id is the header's next object ID; extra is more groups (e.g. navmesh_groups())."""
+    hedr = struct.pack("<fiI", 1.7, len(own_ids) + len(other), next_id)
     body = subrecord(b"HEDR", hedr)
     for m in masters:
         body += subrecord(b"MAST", m.encode("cp1252") + b"\0")
@@ -34,7 +37,26 @@ def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,),
     me = len(masters) << 24
     recs = b"".join(record(b"MISC", me | oid) for oid in own_ids)
     recs += b"".join(record(b"MISC", f) for f in other)
-    return head + group(b"MISC", recs)
+    return head + group(b"MISC", recs) + extra
+
+
+def navmesh_groups(navmeshes=(), index=None, deleted=(), compressed=False, gen_cell=()) -> bytes:
+    """Navmeshes (full FormIDs) and the navmesh index (NAVI) listing the FormIDs in index.
+    index=None leaves the NAVI out. Laid out as Skyrim SE's NAVI: NVER, then one NVMI per
+    navmesh whose first 4 bytes are the navmesh's FormID (xEdit 4.1.5, wbDefinitionsTES5.pas)."""
+    navm = b"".join(record(b"NAVM", f) for f in navmeshes)
+    navm += b"".join(record(b"NAVM", f, flags=0x20) for f in deleted)   # 0x20: deleted
+    navm += b"".join(record(b"NAVM", f, flags=0x80000000) for f in gen_cell)   # never indexed
+    out = group(b"NAVM", navm) if navm else b""   # (really they sit in the cells; the reader doesn't care)
+    if index is not None:
+        body = subrecord(b"NVER", struct.pack("<I", 12))
+        for f in index:
+            body += subrecord(b"NVMI", struct.pack("<I4s3fI", f, b"\0" * 4, 0, 0, 0, 0) + b"\0" * 21)
+        flags = 0
+        if compressed:
+            body, flags = struct.pack("<I", len(body)) + zlib.compress(body), 0x40000
+        out += group(b"NAVI", record(b"NAVI", 0x00012FB4, body, flags))   # Skyrim.esm's one NAVI record
+    return out
 
 
 def _wstring(text: str) -> bytes:

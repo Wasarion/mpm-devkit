@@ -125,6 +125,13 @@ def problems(info: PluginInfo) -> list:
                                      "range: the next record the CK makes will be outside 0x800-0xFFF"))
     elif len(info.own_ids) <= LIGHT_MAX:
         found.append(("warning", f"{len(info.own_ids)} new record(s): it could be a light plugin (ESL flag)"))
+    # The header should name an ID after the newest record (the CK writes the highest + 1). xEdit skips
+    # IDs already taken (TwbFile.NewFormID, 4.1.5f); whether the Creation Kit does isn't known, so: a warning.
+    newest = max(info.own_ids, default=None)
+    if newest is not None and (info.next_id & 0xFFFFFF) <= newest:
+        found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, behind the newest "
+                                 f"record (0x{newest:06X}): a new record the Creation Kit makes might reuse a "
+                                 f"used ID. Set it to 0x{newest + 1:06X} (xEdit: File Header > HEDR)"))
     found += _navmesh_problems(info)
     return found
 

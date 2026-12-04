@@ -30,7 +30,8 @@ class PluginProblems(unittest.TestCase):
         self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, own_ids=(0x800, 0xFFF)))), [])
 
     def test_light_plugin_out_of_range(self):
-        found = plugin.problems(plugin.read(make_plugin(light=True, own_ids=(0x800, 0x1000))))
+        found = plugin.problems(plugin.read(make_plugin(light=True, own_ids=(0x800, 0x1000), next_id=0x1001)))
+        found = [f for f in found if f[0] == "error"]    # (0x1001 also warns: past the range)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][0], "error")
         self.assertIn("0x001000", found[0][1])
@@ -49,6 +50,21 @@ class PluginProblems(unittest.TestCase):
     def test_next_object_id_just_after_the_range_is_fine(self):
         # 0x1000 is what the CK writes once 0xFFF is used: nothing new has been made out of range
         self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, next_id=0x1000))), [])
+
+    def test_next_object_id_behind_the_records_warns(self):
+        # Duskwing Moth 1.0.0: made by a script that left it at 0x800 while its records reach 0x853
+        found = plugin.problems(plugin.read(make_plugin(light=True, own_ids=(0x800, 0x853), next_id=0x800)))
+        self.assertEqual([level for level, _ in found], ["warning"])
+        self.assertIn("0x000853", found[0][1])
+
+    def test_next_object_id_right_after_the_last_record_is_fine(self):
+        self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, own_ids=(0x800, 0x853), next_id=0x854))),
+                         [])
+
+    def test_next_object_id_behind_the_records_of_a_full_plugin_warns_too(self):
+        found = plugin.problems(plugin.read(make_plugin(light=False, own_ids=tuple(range(0x800, 0x800 + 2049)),
+                                                        next_id=0x900)))
+        self.assertTrue(any("behind" in text for _, text in found), found)
 
     def test_next_object_id_of_a_full_plugin_is_not_checked(self):
         found = plugin.problems(plugin.read(make_plugin(light=False, own_ids=(), next_id=0x5000)))

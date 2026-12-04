@@ -1,0 +1,133 @@
+"""Turn recorded voice lines into the game's voice files (.fuz = lip sync + audio).
+
+Uses the tools that came with the Creation Kit, in <game>\\Tools\\LipGen\\LipGenerator:
+  ffmpeg        makes the recording mono, 44.1 kHz, 16-bit (what LipGenerator needs)
+  LipGenerator  makes the .lip (mouth movement) from the audio and the spoken text
+  xWMAEncode    makes the compressed game audio (.xwm)
+The .fuz is then written here: "FUZE", version 1, the .lip's size, the .lip, the .xwm.
+(Checked byte for byte against a vanilla voice file and the CK's fuz_extractor.)
+
+Every tool runs in a new scratch folder, never in the mod or the recordings folder:
+LipGenerator leaves a temporary file in the folder it runs in.
+"""
+import csv
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+from dataclasses import dataclass
+
+LIPGEN = os.path.join("Tools", "LipGen", "LipGenerator")
+TOOLS = {"ffmpeg": "ffmpeg.exe", "lipgen": "LipGenerator.exe", "xwma": "xWMAEncode.exe"}
+BITRATES = (20000, 32000, 48000, 64000, 96000, 160000, 192000)
+_SAFE = re.compile(r"^[A-Za-z0-9_\-. ]+$")
+
+
+@dataclass
+class Line:
+    voicetype: str
+    file: str       # the file name the Creation Kit gives the line, without extension
+    text: str       # what is said (LipGenerator shapes the mouth from it)
+
+
+def fuz_pack(lip: bytes, xwm: bytes) -> bytes:
+    return b"FUZE" + struct.pack("<II", 1, len(lip)) + lip + xwm
+
+
+def fuz_unpack(data: bytes):
+    if len(data) < 12 or data[:4] != b"FUZE":
+        raise ValueError("not a .fuz voice file")
+    (size,) = struct.unpack_from("<I", data, 8)
+    return data[12:12 + size], data[12 + size:]
+
+
+def read_lines(path: str) -> list:
+    """lines.csv with the columns voicetype, file, text (Excel's CSV works too)."""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f)
+        missing = {"voicetype", "file", "text"} - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"lines.csv needs the columns voicetype, file, text (missing: {', '.join(sorted(missing))})")
+        lines, seen = [], set()
+        for n, row in enumerate(reader, start=2):
+            line = Line(row["voicetype"].strip(), row["file"].strip(), (row["text"] or "").strip())
+            for field_name in ("voicetype", "file"):
+                value = getattr(line, field_name)
+                if not value or not _SAFE.match(value) or ".." in value:
+                    raise ValueError(f"lines.csv row {n}: '{value}' is not a plain {field_name} name")
+            if not line.text:
+                raise ValueError(f"lines.csv row {n}: no text for {line.file}")
+            key = (line.voicetype.lower(), line.file.lower())
+            if key in seen:
+                raise ValueError(f"lines.csv row {n}: {line.voicetype}/{line.file} is listed twice")
+            seen.add(key)
+            lines.append(line)
+    return lines
+
+
+def tool_paths(game_dir: str) -> dict:
+    folder = os.path.join(game_dir, LIPGEN)
+    paths = {key: os.path.join(folder, exe) for key, exe in TOOLS.items()}
+    missing = [p for p in paths.values() if not os.path.isfile(p)]
+    if missing:
+        raise FileNotFoundError("the Creation Kit's LipGen tools are missing: " + ", ".join(missing))
+    return paths
+
+
+def _run(cmd: list, cwd: str, what: str) -> None:
+    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()[-1:] or ["no message"]
+        raise RuntimeError(f"{what} failed: {detail[0]}")
+
+
+def make(lines: list, recordings: str, out_mod: str, plugin: str, game_dir: str,
+         force: bool = False, bitrate: int = 48000, language: str = "USEnglish",
+         keep_wav_lip: bool = False) -> list:
+    """Make <out_mod>/Sound/Voice/<plugin>/<voicetype>/<file>.fuz for every line. Returns the .fuz paths."""
+    if not plugin.lower().endswith((".esp", ".esm", ".esl")):
+        raise ValueError(f"'{plugin}' is not a plugin file name (.esp, .esm or .esl)")
+    if bitrate not in BITRATES:
+        raise ValueError(f"bitrate must be one of {', '.join(map(str, BITRATES))}")
+    tools = tool_paths(game_dir)
+    plan = []
+    for line in lines:
+        wav = os.path.join(recordings, line.voicetype, line.file + ".wav")
+        if not os.path.isfile(wav):
+            raise FileNotFoundError(f"no recording for {line.voicetype}/{line.file}: {wav}")
+        folder = os.path.join(out_mod, "Sound", "Voice", plugin, line.voicetype)
+        plan.append((line, wav, folder, os.path.join(folder, line.file + ".fuz")))
+    endings = (".fuz", ".wav", ".lip") if keep_wav_lip else (".fuz",)
+    taken = [os.path.join(folder, line.file + e) for line, _, folder, _ in plan for e in endings
+             if os.path.exists(os.path.join(folder, line.file + e))]
+    if taken and not force:
+        raise FileExistsError(f"{len(taken)} file(s) already there (use --force to replace), e.g. {taken[0]}")
+    made = []
+    scratch = tempfile.mkdtemp(prefix="mpm-voice-")
+    try:
+        for line, wav, folder, fuz in plan:
+            work_wav = os.path.join(scratch, line.file + ".wav")
+            work_lip = os.path.join(scratch, line.file + ".lip")
+            work_xwm = os.path.join(scratch, line.file + ".xwm")
+            _run([tools["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y", "-i", wav,
+                  "-ac", "1", "-ar", "44100", "-sample_fmt", "s16", work_wav], scratch, f"ffmpeg ({line.file})")
+            _run([tools["lipgen"], work_wav, line.text, f"-Language:{language}"], scratch, f"LipGenerator ({line.file})")
+            if not os.path.isfile(work_lip):
+                raise RuntimeError(f"LipGenerator made no .lip for {line.file}")
+            _run([tools["xwma"], "-b", str(bitrate), work_wav, work_xwm], scratch, f"xWMAEncode ({line.file})")
+            with open(work_lip, "rb") as f:
+                lip = f.read()
+            with open(work_xwm, "rb") as f:
+                xwm = f.read()
+            os.makedirs(folder, exist_ok=True)
+            with open(fuz, "wb") as f:
+                f.write(fuz_pack(lip, xwm))
+            if keep_wav_lip:
+                shutil.copyfile(work_wav, os.path.join(folder, line.file + ".wav"))
+                shutil.copyfile(work_lip, os.path.join(folder, line.file + ".lip"))
+            made.append(fuz)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return made

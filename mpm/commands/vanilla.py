@@ -1,0 +1,44 @@
+"""mpm vanilla <pattern> [<pattern> ...] [--list] [--out folder] [--force]
+
+Finds files in the game's own archives and copies them out, keeping their game
+paths. Patterns are like file names with * wildcards, e.g.
+    "meshes/clothes/mothpriest/*"   "*mothpriest*.dds"
+Mod archives are never searched. Run it on the PC with the game (see `mpm doctor`).
+"""
+import os
+
+from .. import vanilla
+
+NAME = "vanilla"
+HELP = "find vanilla files in the game's archives and copy them out for reference"
+
+
+def add_arguments(p):
+    p.add_argument("patterns", nargs="+", help='e.g. "meshes/clothes/mothpriest/*"')
+    p.add_argument("--list", action="store_true", help="only list what matches, copy nothing")
+    p.add_argument("--out", default="vanilla-reference", help="where the files go (default: vanilla-reference)")
+    p.add_argument("--force", action="store_true", help="replace files that are already there")
+
+
+def run(args, cfg) -> int:
+    if not cfg.game_dir:
+        print("The game folder isn't known: set game_dir in mpm.local.json (see `mpm doctor`).")
+        return 1
+    data = os.path.join(cfg.game_dir, "Data")
+    found = vanilla.find(data, args.patterns)
+    if not found:
+        print("Nothing matches in the vanilla archives.")
+        return 1
+    for m in found:
+        print(f"  {m.path}   ({os.path.basename(m.archive)})")
+    print(f"{len(found)} file(s).")
+    if args.list:
+        return 0
+    try:
+        made = vanilla.extract(found, os.path.abspath(args.out), force=args.force)
+    except FileExistsError as e:
+        print(e)
+        return 1
+    print(f"Copied {len(made)} file(s) to {os.path.abspath(args.out)}")
+    print("These are Bethesda's files: for reference only. Never commit or release them.")
+    return 0

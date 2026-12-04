@@ -1,0 +1,60 @@
+"""Settings that differ per PC. None of them are stored in the repo.
+
+They come from, in this order (the first one found wins):
+1. environment variables: MPM_GAME_DIR, MPM_SPRIGGIT;
+2. mpm.local.json (ignored by git), for example:
+       {"game_dir": "X:\\\\Steam\\\\steamapps\\\\common\\\\Skyrim Special Edition",
+        "spriggit": "X:\\\\Modding\\\\Tools\\\\Spriggit\\\\Spriggit.CLI.exe",
+        "private_words": ["my windows user name"]}
+3. Windows' own record of where Skyrim Special Edition is installed (game_dir only).
+
+private_words: words that must never end up in a released file (your user name,
+your PC's name). `mpm release` refuses a mod that contains one.
+"""
+import json
+import os
+from dataclasses import dataclass, field
+
+LOCAL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mpm.local.json")
+
+
+@dataclass
+class Config:
+    game_dir: str = ""
+    spriggit: str = ""
+    private_words: list = field(default_factory=list)
+    source: str = ""        # where the settings came from, for `mpm doctor`
+
+
+def _registry_game_dir() -> str:
+    try:
+        import winreg  # only on Windows
+    except ImportError:
+        return ""
+    for key in (r"SOFTWARE\WOW6432Node\Bethesda Softworks\Skyrim Special Edition",
+                r"SOFTWARE\Bethesda Softworks\Skyrim Special Edition"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                path, _ = winreg.QueryValueEx(k, "installed path")
+                if path:
+                    return path.rstrip("\\/")
+        except OSError:
+            continue
+    return ""
+
+
+def load(path: str = LOCAL_FILE, env=None) -> Config:
+    env = os.environ if env is None else env
+    data = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    cfg = Config(
+        game_dir=env.get("MPM_GAME_DIR") or data.get("game_dir", ""),
+        spriggit=env.get("MPM_SPRIGGIT") or data.get("spriggit", ""),
+        private_words=[w for w in data.get("private_words", []) if w],
+        source=path if data else "",
+    )
+    if not cfg.game_dir and env is os.environ:
+        cfg.game_dir = _registry_game_dir()
+    return cfg

@@ -1,0 +1,33 @@
+"""mpm doctor: shows which tools and folders the kit can find on this PC."""
+import os
+import platform
+import sys
+
+from .. import VERSION, config
+
+NAME = "doctor"
+HELP = "show which tools and folders the kit can find on this PC"
+
+LIPGEN = os.path.join("Tools", "LipGen", "LipGenerator")
+WANTED = [  # (what, path inside the game folder)
+    ("LipGenerator (lip files)", os.path.join(LIPGEN, "LipGenerator.exe")),
+    ("FonixData.cdf (lip files)", os.path.join(LIPGEN, "FonixData.cdf")),
+    ("xWMAEncode (voice audio)", os.path.join(LIPGEN, "xWMAEncode.exe")),
+    ("ffmpeg (audio conversion)", os.path.join(LIPGEN, "ffmpeg.exe")),
+    ("Archive.exe (BSA packing)", os.path.join("Tools", "Archive", "Archive.exe")),
+    ("Skyrim - Meshes0.bsa (vanilla assets)", os.path.join("Data", "Skyrim - Meshes0.bsa")),
+]
+
+
+def run(args, cfg) -> int:
+    print(f"MPM dev kit {VERSION}, Python {platform.python_version()} on {platform.system()}")
+    print(f"Settings file: {cfg.source or 'none (optional: mpm.local.json)'}")
+    print(f"Private words to block in releases: {len(cfg.private_words)}")
+    game = cfg.game_dir
+    print(f"Game folder: {game or 'not found (set game_dir in mpm.local.json)'}")
+    for what, rel in WANTED:
+        ok = bool(game) and os.path.exists(os.path.join(game, rel))
+        print(f"  {'found    ' if ok else 'not found'}  {what}")
+    spriggit = cfg.spriggit and os.path.isfile(cfg.spriggit)
+    print(f"Spriggit: {'found' if spriggit else 'not found (optional; see the README)'}")
+    return 0

@@ -1,0 +1,32 @@
+name: Tests
+
+# The kit's tests, then `release --check` on the real mods (moth-priest-mods, checked out next to the kit).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Wasarion/moth-priest-mods
+          path: mods
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        env:
+          MPM_MODS_REPO: mods
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Check the real mods
+        run: |
+          for mod in main-menu lamp-book duskwing-moth; do
+            python mpm.py release "mods/$mod" --check
+          done

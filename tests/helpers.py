@@ -1,0 +1,121 @@
+"""Small builders for the tests: fake plugins, scripts, textures and repos.
+
+Everything here is made from scratch in the test. No Bethesda files.
+"""
+import os
+import struct
+import tempfile
+
+
+def subrecord(sig: bytes, data: bytes) -> bytes:
+    return sig + struct.pack("<H", len(data)) + data
+
+
+def record(sig: bytes, formid: int, data: bytes = b"", flags: int = 0) -> bytes:
+    # type, data size, flags, FormID, version control, form version, unknown
+    return sig + struct.pack("<IIIIHH", len(data), flags, formid, 0, 44, 0) + data
+
+
+def group(label: bytes, body: bytes) -> bytes:
+    # type, size, label, group type (0 = top), stamp, version control, unknown: 24 bytes
+    return b"GRUP" + struct.pack("<I", 24 + len(body)) + label + struct.pack("<iHHI", 0, 0, 0, 0) + body
+
+
+def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,), other=()) -> bytes:
+    """A tiny plugin: a TES4 header, then one MISC group with our own records
+    (object IDs in own_ids) and records from masters (full FormIDs in other)."""
+    hedr = struct.pack("<fiI", 1.7, len(own_ids) + len(other), 0x1000)
+    body = subrecord(b"HEDR", hedr)
+    for m in masters:
+        body += subrecord(b"MAST", m.encode("cp1252") + b"\0")
+        body += subrecord(b"DATA", b"\0" * 8)
+    flags = (0x200 if light else 0) | (0x1 if master else 0)
+    head = record(b"TES4", 0, body, flags)
+    me = len(masters) << 24
+    recs = b"".join(record(b"MISC", me | oid) for oid in own_ids)
+    recs += b"".join(record(b"MISC", f) for f in other)
+    return head + group(b"MISC", recs)
+
+
+def _wstring(text: str) -> bytes:
+    raw = text.encode("cp1252")
+    return struct.pack(">H", len(raw)) + raw
+
+
+def pex(source="MyScript.psc", user="", machine="") -> bytes:
+    """The start of a compiled Papyrus script (big-endian, as Skyrim SE writes it)."""
+    return (struct.pack(">IBBHQ", 0xFA57C0DE, 3, 2, 1, 0)
+            + _wstring(source) + _wstring(user) + _wstring(machine) + b"\0" * 16)
+
+
+def dds(width=256, height=256, mips=9) -> bytes:
+    head = struct.pack("<4sIIIIIII", b"DDS ", 124, 0x1007 | 0x20000, height, width, 0, 0, mips)
+    return head + b"\0" * (128 - len(head))
+
+
+WORKFLOW = """name: Release zip
+jobs:
+  zip:
+    steps:
+      - run: |
+          case "$MOD" in
+            main-menu) NAME="Moth-Priest-Main-Menu-Logo" ;;
+            book) NAME="Moth-Priest-Test-Book" ;;
+            *) echo "Unknown"; exit 1 ;;
+          esac
+"""
+
+
+def write(path: str, data) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mode = "wb" if isinstance(data, bytes) else "w"
+    with open(path, mode, **({} if isinstance(data, bytes) else {"encoding": "utf-8"})) as f:
+        f.write(data)
+
+
+def fake_repo(changelog="# Changelog\n\n## 1.2.0\n- Something.\n\n## 1.0.0\nFirst.\n") -> str:
+    """A repo with the release workflow and one mod folder, 'book'."""
+    root = tempfile.mkdtemp(prefix="mpm-test-")
+    write(os.path.join(root, ".github", "workflows", "release-zip.yml"), WORKFLOW)
+    write(os.path.join(root, "book", "CHANGELOG.md"), changelog)
+    write(os.path.join(root, "book", "mod", "Test Book.esp"), plugin(light=True))
+    write(os.path.join(root, "book", "mod", "textures", "book", "cover.dds"), dds())
+    return root
+
+
+def bsa(files: dict, compress=()) -> bytes:
+    """A small SSE (v105) archive. files: {"folder\\\\name.ext": bytes}. Paths in compress
+    are stored as LZ4 frames (with one stored block, which the reader supports)."""
+    folders = {}
+    for path, data in files.items():
+        folder, name = path.replace("/", "\\").rsplit("\\", 1)
+        folders.setdefault(folder.lower(), []).append((name.lower(), data, path in compress))
+    order = sorted(folders)
+    nfold, nfile = len(order), len(files)
+    ldir = sum(len(f) + 1 for f in order)
+    names = b"".join(n.encode("cp1252") + b"\0" for f in order for n, _, _ in folders[f])
+    head_len, rec_len = 36, 24
+    index_len = nfold * rec_len + ldir + nfold + nfile * 16 + len(names)
+    data_at = head_len + index_len
+    blobs, file_recs = b"", []
+    for f in order:
+        recs = []
+        for name, data, packed in folders[f]:
+            if packed:
+                frame = struct.pack("<I", 0x184D2204) + bytes([0x40, 0x40, 0]) + \
+                    struct.pack("<I", 0x80000000 | len(data)) + data + struct.pack("<I", 0)
+                stored = struct.pack("<I", len(data)) + frame
+                size = len(stored) | 0x40000000   # opposite of the archive default (uncompressed)
+            else:
+                stored, size = data, len(data)
+            recs.append(struct.pack("<QII", 0, size, data_at + len(blobs)))
+            blobs += stored
+        file_recs.append(recs)
+    folder_recs = b"".join(struct.pack("<QIIQ", 0, len(folders[f]), 0, 0) for f in order)
+    blocks = b""
+    for f, recs in zip(order, file_recs):
+        blocks += bytes([len(f) + 1]) + f.encode("cp1252") + b"\0" + b"".join(recs)
+    head = b"BSA\0" + struct.pack("<8I", 105, 36, 0x1 | 0x2, nfold, nfile, ldir, len(names), 0)
+    out = head + folder_recs + blocks + names
+    assert len(out) == data_at, (len(out), data_at)
+    return out + blobs

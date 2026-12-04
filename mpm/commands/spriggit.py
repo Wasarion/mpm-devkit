@@ -1,0 +1,49 @@
+"""mpm spriggit save <mod folder>
+   mpm spriggit to-text <plugin> --out <folder>
+   mpm spriggit to-plugin <text folder> --out <plugin> [--force]
+
+Needs Spriggit's command-line program (free; GitHub Mutagen-Modding/Spriggit).
+Tell the kit where it is with "spriggit" in mpm.local.json.
+"""
+import os
+
+from .. import spriggit
+
+NAME = "spriggit"
+HELP = "plugins as readable text (for the repo) and back, with Spriggit"
+
+
+def add_arguments(p):
+    sub = p.add_subparsers(dest="action", required=True, metavar="<action>")
+    s = sub.add_parser("save", help="every plugin in <mod>/mod/ as text in <mod>/source/spriggit/")
+    s.add_argument("mod", help="the mod's folder, e.g. lamp-book")
+    t = sub.add_parser("to-text", help="one plugin as text")
+    t.add_argument("plugin")
+    t.add_argument("--out", required=True, help="the folder for the text")
+    b = sub.add_parser("to-plugin", help="text back into a plugin")
+    b.add_argument("text")
+    b.add_argument("--out", required=True, help="the plugin file to write")
+    b.add_argument("--force", action="store_true", help="replace the plugin if it is already there")
+
+
+def run(args, cfg) -> int:
+    exe = cfg.spriggit
+    if not exe or not os.path.isfile(exe):
+        print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
+        return 1
+    try:
+        if args.action == "save":
+            made = spriggit.save(exe, os.path.abspath(args.mod))
+            for path in made:
+                print(f"  saved {path}")
+            print(f"{len(made)} plugin(s) saved as text." if made else "No plugins in this mod's mod/ folder.")
+        elif args.action == "to-text":
+            spriggit.to_text(exe, os.path.abspath(args.plugin), os.path.abspath(args.out))
+            print(f"  saved {os.path.abspath(args.out)}")
+        else:
+            spriggit.to_plugin(exe, os.path.abspath(args.text), os.path.abspath(args.out), force=args.force)
+            print(f"  built {os.path.abspath(args.out)}")
+    except (OSError, RuntimeError) as e:
+        print(e)
+        return 1
+    return 0

@@ -5,6 +5,7 @@ The zip names come from .github/workflows/release-zip.yml, so the two can never 
 import os
 import re
 import struct
+import subprocess
 import zipfile
 
 from . import pex, plugin
@@ -60,6 +61,76 @@ def _release_folders(repo: str, mod: str):
             if os.path.isdir(os.path.join(opt, part)):
                 folders.append((part, os.path.join(opt, part)))
     return folders
+
+
+def spriggit_masters(text: str) -> list:
+    """The masters in Spriggit's RecordData.yaml (the plugin header as text):
+    the '- Master: <name>' lines under 'MasterReferences:'."""
+    masters, inside = [], False
+    for line in text.splitlines():
+        if line.strip() == "MasterReferences:":
+            inside = True
+        elif inside:
+            found = re.match(r"\s*- Master:\s*(.+?)\s*$", line)
+            if found:
+                masters.append(found.group(1))
+            elif not line.startswith("    "):   # anything but a list item's other fields ends the list
+                break
+    return masters
+
+
+def last_release_tag(tags: list, mod: str, version: str):
+    """The newest '<mod>-v<X.Y.Z>' tag that isn't newer than the version being checked."""
+    def number(v):
+        return tuple(int(n) for n in v.split("."))
+    found = [(number(m.group(1)), tag) for tag in tags
+             if (m := re.fullmatch(rf"{re.escape(mod)}-v(\d+\.\d+\.\d+)", tag))
+             and number(m.group(1)) <= number(version)]
+    return max(found)[1] if found else None
+
+
+def _git(repo: str, *args):
+    """git's output as bytes, or None when git isn't there or says no (not a clone, no such file)."""
+    try:
+        done = subprocess.run(["git", "-C", repo, *args], capture_output=True)
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _earlier_masters(repo: str, mod: str, where: str, rel: str, version: str):
+    """[(what we compared with, its masters)]: the Spriggit text in <mod>/source/spriggit/,
+    and the plugin as it was in the last release (its git tag)."""
+    earlier = []
+    yaml = os.path.join(repo, mod, "source", "spriggit", os.path.basename(rel), "RecordData.yaml")
+    if os.path.isfile(yaml):
+        with open(yaml, encoding="utf-8") as f:
+            earlier.append(("the Spriggit text in source/spriggit/", spriggit_masters(f.read())))
+    tags = _git(repo, "tag", "--list", f"{mod}-v*")
+    tag = last_release_tag(tags.decode("utf-8", "replace").split(), mod, version) if tags else None
+    if tag:
+        old = _git(repo, "show", f"{tag}:{mod}/{where}/{rel}")
+        if old:
+            try:
+                earlier.append((f"the last release ({tag})", plugin.read(old).masters))
+            except ValueError:
+                pass
+    return earlier
+
+
+def _check_masters(shown: str, masters: list, earlier: list) -> list:
+    if not earlier:
+        return [("info", f"{shown}: nothing to compare the masters with (no Spriggit text, no release tag)")]
+    out = []
+    for source, before in earlier:
+        added = [m for m in masters if m not in before]
+        if added:
+            out.append(("warning", f"{shown}: master(s) not in {source}: {', '.join(added)}. The Creation Kit adds "
+                                   "a plugin as a master when you touch its navmesh while it's loaded: unless you "
+                                   "meant it, remove it (xEdit: Clean Masters) before release"))
+        else:
+            out.append(("info", f"{shown}: no new master since {source}"))
+    return out
 
 
 def _check_dds(data: bytes):
@@ -127,6 +198,7 @@ def check(repo: str, mod: str, version: str, private_words: list) -> list:
                                     f"{info.overrides} override(s), masters: {', '.join(info.masters) or 'none'}"))
                 for level, problem in plugin.problems(info):
                     out.append((level, f"{shown}: {problem}"))
+                out += _check_masters(shown, info.masters, _earlier_masters(repo, mod, where, rel, version))
             elif low.endswith(".dds"):
                 problem = _check_dds(data)
                 if problem:

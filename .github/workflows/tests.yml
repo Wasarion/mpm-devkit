@@ -18,6 +18,7 @@ jobs:
         with:
           repository: Wasarion/moth-priest-mods
           path: mods
+          fetch-depth: 0   # with the release tags, so `release --check` can compare masters with the last release
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

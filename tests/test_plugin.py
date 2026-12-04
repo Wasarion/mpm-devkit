@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import plugin  # noqa: E402
-from helpers import plugin as make_plugin  # noqa: E402
+from helpers import plugin as make_plugin, navmesh_groups  # noqa: E402
 
 
 class PluginHeader(unittest.TestCase):
@@ -38,6 +38,75 @@ class PluginProblems(unittest.TestCase):
     def test_small_full_plugin_could_be_light(self):
         found = plugin.problems(plugin.read(make_plugin(light=False, own_ids=(0x800,))))
         self.assertEqual([level for level, _ in found], ["warning"])
+
+
+    def test_next_object_id_past_the_light_range_warns(self):
+        # the CK once handed out 0x1010: the next record it makes would be outside the range
+        found = plugin.problems(plugin.read(make_plugin(light=True, next_id=0x1010)))
+        self.assertEqual([level for level, _ in found], ["warning"])
+        self.assertIn("0x001010", found[0][1])
+
+    def test_next_object_id_just_after_the_range_is_fine(self):
+        # 0x1000 is what the CK writes once 0xFFF is used: nothing new has been made out of range
+        self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, next_id=0x1000))), [])
+
+    def test_next_object_id_of_a_full_plugin_is_not_checked(self):
+        found = plugin.problems(plugin.read(make_plugin(light=False, own_ids=(), next_id=0x5000)))
+        self.assertFalse(any("next object ID" in text for _, text in found))
+
+
+# Our plugins have one master here (Skyrim.esm), so our own FormIDs start with 01.
+OWN = 0x01000000
+
+
+class Navmeshes(unittest.TestCase):
+    def check(self, **kw):
+        info = plugin.read(make_plugin(light=True, extra=navmesh_groups(**kw)))
+        return [(level, text) for level, text in plugin.problems(info) if "navmesh" in text]
+
+    def test_reads_navmeshes_and_index(self):
+        info = plugin.read(make_plugin(extra=navmesh_groups(navmeshes=(OWN | 0x900, 0x000ABCDE),
+                                                             index=(OWN | 0x900,))))
+        self.assertEqual(info.new_navmeshes, [OWN | 0x900])   # 0x000ABCDE is Skyrim.esm's: an override
+        self.assertEqual(info.navmesh_index, [OWN | 0x900])
+
+    def test_every_new_navmesh_in_the_index_is_fine(self):
+        self.assertEqual(self.check(navmeshes=(OWN | 0x900, OWN | 0x901), index=(OWN | 0x900, OWN | 0x901)), [])
+
+    def test_navmesh_missing_from_the_index(self):
+        found = self.check(navmeshes=(OWN | 0x900, OWN | 0x901), index=(OWN | 0x900,))
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn("01000901", found[0][1])
+
+    def test_new_navmesh_and_no_index_at_all(self):
+        found = self.check(navmeshes=(OWN | 0x900,))
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn("NAVI", found[0][1])
+
+    def test_compressed_index(self):
+        # the CK often stores the NAVI compressed (zlib)
+        self.assertEqual(self.check(navmeshes=(OWN | 0x900,), index=(OWN | 0x900,), compressed=True), [])
+        found = self.check(navmeshes=(OWN | 0x900,), index=(), compressed=True)
+        self.assertEqual([level for level, _ in found], ["error"])
+
+    def test_deleted_navmesh_needs_no_entry(self):
+        self.assertEqual(self.check(deleted=(OWN | 0x900,), index=()), [])
+
+    def test_navmesh_gen_cell_navmesh_needs_no_entry(self):
+        # flag 0x80000000: Skyrim.esm never indexes these
+        self.assertEqual(self.check(gen_cell=(OWN | 0x900,), index=()), [])
+
+    def test_entry_for_a_file_the_plugin_does_not_have(self):
+        found = self.check(index=(0x05000900,))
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn("05000900", found[0][1])
+
+    def test_entry_for_a_navmesh_we_do_not_have_warns(self):
+        found = self.check(index=(OWN | 0x900,))
+        self.assertEqual([level for level, _ in found], ["warning"])
+
+    def test_no_navmeshes_no_index_is_fine(self):
+        self.assertEqual(self.check(), [])
 
 
 if __name__ == "__main__":

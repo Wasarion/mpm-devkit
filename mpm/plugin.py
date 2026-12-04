@@ -1,13 +1,26 @@
 """Read what a release check needs from a Skyrim SE plugin (.esp/.esm/.esl).
 
-Only reads: the header flags, the masters, and the FormIDs of the records.
+Only reads: the header (flags, masters, next object ID), the FormIDs of the records,
+and the navmesh index (NAVI).
 Format: https://en.uesp.net/wiki/Skyrim_Mod:Mod_File_Format
+
+The checks for what a Creation Kit save quietly changes (header next object ID, navmesh index)
+follow the ideas in AgentCreationKit's plugin/check.py (IronAdamant, MIT License,
+https://github.com/IronAdamant/AgentCreationKit). That code is for Fallout 4; this is our own,
+for Skyrim SE. Skyrim's NAVI layout is from xEdit 4.1.5's wbDefinitionsTES5.pas: an NVER
+(version), then one NVMI per navmesh whose first 4 bytes are that navmesh's FormID.
 """
 import struct
+import zlib
 from dataclasses import dataclass, field
 
 FLAG_MASTER = 0x1
 FLAG_LIGHT = 0x200
+FLAG_DELETED = 0x20
+FLAG_COMPRESSED = 0x40000   # the record's data is zlib, after a 4-byte uncompressed size
+# A navmesh with this record flag ("NavmeshGenCell" in xEdit) is never in a navmesh index: in Skyrim.esm
+# (read 4 Dec 2026), exactly the 505 navmeshes with it are unindexed and all 15461 others are indexed.
+FLAG_NAVMESH_GEN_CELL = 0x80000000
 LIGHT_FIRST, LIGHT_LAST = 0x800, 0xFFF     # the object IDs a light plugin may use
 LIGHT_MAX = LIGHT_LAST - LIGHT_FIRST + 1     # 2048 new records
 
@@ -19,10 +32,38 @@ class PluginInfo:
     masters: list
     own_ids: list = field(default_factory=list)   # object IDs (low 24 bits) of the plugin's own new records
     overrides: int = 0                             # records that change a master's record
+    next_id: int = 0                               # header (HEDR): the object ID the CK gives the next new record
+    new_navmeshes: list = field(default_factory=list)  # FormIDs of the plugin's own navmeshes (NAVM), not deleted
+    navmesh_index: list = None                     # FormIDs listed in the navmesh index (NAVI); None: no NAVI
+
+
+def _subrecords(data: bytes):
+    """Yield (signature, data). An XXXX subrecord gives the size of the next one when it's over 65535 bytes."""
+    i, big = 0, None
+    while i + 6 <= len(data):
+        sig = data[i:i + 4]
+        size = struct.unpack_from("<H", data, i + 4)[0]
+        i += 6
+        if sig == b"XXXX":
+            big = struct.unpack_from("<I", data, i)[0]
+            i += size
+            continue
+        if big is not None:
+            size, big = big, None
+        yield sig, data[i:i + size]
+        i += size
+
+
+def _record_data(data: bytes, offset: int) -> bytes:
+    size, flags = struct.unpack_from("<II", data, offset + 4)
+    body = data[offset + 24:offset + 24 + size]
+    if flags & FLAG_COMPRESSED:
+        body = zlib.decompress(body[4:])
+    return body
 
 
 def _records(data: bytes, start: int, end: int):
-    """Yield (offset, FormID) for every record, inside groups too."""
+    """Yield (offset, signature, flags, FormID) for every record, inside groups too."""
     i = start
     while i + 24 <= end:
         sig = data[i:i + 4]
@@ -33,7 +74,8 @@ def _records(data: bytes, start: int, end: int):
             yield from _records(data, i + 24, i + size)
             i += size
         else:
-            yield i, struct.unpack_from("<I", data, i + 12)[0]
+            flags, formid = struct.unpack_from("<II", data, i + 8)
+            yield i, sig, flags, formid
             i += 24 + size
 
 
@@ -41,21 +83,30 @@ def read(data: bytes) -> PluginInfo:
     if len(data) < 24 or data[:4] != b"TES4":
         raise ValueError("not a Skyrim plugin (no TES4 header)")
     size, flags = struct.unpack_from("<II", data, 4)
-    masters = []
-    pos, end = 24, 24 + size
-    while pos + 6 <= end:
-        sig = data[pos:pos + 4]
-        length = struct.unpack_from("<H", data, pos + 4)[0]
+    masters, next_id = [], 0
+    end = 24 + size
+    for sig, sub in _subrecords(data[24:end]):
         if sig == b"MAST":
-            masters.append(data[pos + 6:pos + 6 + length].split(b"\0", 1)[0].decode("cp1252"))
-        pos += 6 + length
-    info = PluginInfo(master=bool(flags & FLAG_MASTER), light=bool(flags & FLAG_LIGHT), masters=masters)
+            masters.append(sub.split(b"\0", 1)[0].decode("cp1252"))
+        elif sig == b"HEDR" and len(sub) >= 12:
+            next_id = struct.unpack_from("<I", sub, 8)[0]   # version (float), record count, next object ID
+    info = PluginInfo(master=bool(flags & FLAG_MASTER), light=bool(flags & FLAG_LIGHT), masters=masters,
+                      next_id=next_id)
     mine = len(masters)
-    for _offset, formid in _records(data, end, len(data)):
-        if formid >> 24 >= mine:
+    for offset, sig, rec_flags, formid in _records(data, end, len(data)):
+        own = formid >> 24 >= mine
+        if own:
             info.own_ids.append(formid & 0xFFFFFF)
         else:
             info.overrides += 1
+        if sig == b"NAVM" and own and not rec_flags & (FLAG_DELETED | FLAG_NAVMESH_GEN_CELL):
+            info.new_navmeshes.append(formid)
+        elif sig == b"NAVI":
+            if info.navmesh_index is None:
+                info.navmesh_index = []
+            for sub_sig, sub in _subrecords(_record_data(data, offset)):
+                if sub_sig == b"NVMI" and len(sub) >= 4:
+                    info.navmesh_index.append(struct.unpack_from("<I", sub)[0])
     return info
 
 
@@ -67,6 +118,40 @@ def problems(info: PluginInfo) -> list:
         if outside:
             shown = ", ".join(f"0x{i:06X}" for i in outside[:5]) + (" …" if len(outside) > 5 else "")
             found.append(("error", f"light plugin with {len(outside)} record(s) outside 0x800-0xFFF: {shown}"))
+        # The CK gives the next new record this ID. 0x1000 (just after the range) is fine until a record is
+        # made; past it, the CK has already handed out an ID outside the range at least once (it once went to 0x1010).
+        if (info.next_id & 0xFFFFFF) > LIGHT_LAST + 1:
+            found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, past the light "
+                                     "range: the next record the CK makes will be outside 0x800-0xFFF"))
     elif len(info.own_ids) <= LIGHT_MAX:
         found.append(("warning", f"{len(info.own_ids)} new record(s): it could be a light plugin (ESL flag)"))
+    found += _navmesh_problems(info)
+    return found
+
+
+def _ids(formids) -> str:
+    return ", ".join(f"{f:08X}" for f in formids[:5]) + (" …" if len(formids) > 5 else "")
+
+
+def _navmesh_problems(info: PluginInfo) -> list:
+    """Every navmesh the plugin adds needs its entry (NVMI) in the navmesh index (NAVI), or the game can
+    crash entering that cell. The CK writes them when it saves a finalized navmesh."""
+    found = []
+    mine = len(info.masters)
+    if info.navmesh_index is None:
+        if info.new_navmeshes:
+            found.append(("error", f"{len(info.new_navmeshes)} new navmesh(es) but no navmesh index (NAVI): "
+                                   "finalize the navmesh in the Creation Kit and save"))
+        return found
+    no_file = [f for f in info.navmesh_index if f >> 24 > mine]
+    if no_file:
+        found.append(("error", f"navmesh index entries for a file the plugin doesn't have: {_ids(no_file)}"))
+    listed = {f for f in info.navmesh_index if f >> 24 == mine}
+    missing = [f for f in info.new_navmeshes if f not in listed]
+    if missing:
+        found.append(("error", f"{len(missing)} new navmesh(es) missing from the navmesh index (NAVI): "
+                               f"{_ids(missing)}. The game can crash in that cell: finalize the navmesh in the CK"))
+    stray = sorted(listed - set(info.new_navmeshes))
+    if stray:
+        found.append(("warning", f"navmesh index entries for navmeshes the plugin doesn't have: {_ids(stray)}"))
     return found

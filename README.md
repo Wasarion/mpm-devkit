@@ -35,13 +35,17 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - work files: Thumbs.db, .psd, .bak and similar;
 - a path into a Windows user folder (`C:\Users\…`), or one of your private words (see *Settings*), in any file;
 - a compiled script (.pex) that still holds a full source path, a user name or a PC name;
-- a light plugin with records outside the light range (0x800–0xFFF).
+- a light plugin with records outside the light range (0x800–0xFFF);
+- a navmesh the plugin adds that is missing from the navmesh index (NAVI), or a navmesh index without the plugin's navmeshes at all: the game can crash entering that cell.
 
 **Warnings:**
 - the CHANGELOG still says "Not released yet";
 - a full plugin that could be light;
 - a script without its .psc source;
-- a texture without mipmaps, or with a size that isn't a power of two.
+- a texture without mipmaps, or with a size that isn't a power of two;
+- a master the plugin didn't have before: in the Spriggit text in `<mod>/source/spriggit/`, or in the last release (the git tag `<mod>-v<version>`). The Creation Kit quietly adds a plugin as a master when you touch its navmesh while it's loaded;
+- a light plugin whose header says the next new record gets an ID past 0xFFF (the CK would make it out of range);
+- navmesh index entries for navmeshes the plugin doesn't have.
 
 **Info:** each plugin's masters and record counts.
 
@@ -122,5 +126,9 @@ python -m unittest discover -s tests
 ```
 
 To include the checks against the real mods, point `MPM_MODS_REPO` at a clone of moth-priest-mods. On GitHub they run for every pull request, with moth-priest-mods checked out next to the kit, followed by `release --check` on each mod.
+
+## Credits
+
+The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index layout is from xEdit's record definitions.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

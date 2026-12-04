@@ -1,5 +1,7 @@
 import io
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 import zipfile
@@ -108,6 +110,72 @@ class Checks(unittest.TestCase):
     def test_masters_are_listed(self):
         infos = levels(release.check(fake_repo(), "book", "1.2.0", private_words=[]), "info")
         self.assertTrue(any("Skyrim.esm" in i for i in infos))
+
+
+def git(root, *args):
+    subprocess.run(["git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+
+SPRIGGIT_HEADER = """SpriggitSource:
+  PackageName: Spriggit.Yaml.Skyrim
+  Version: 0.41
+ModKey: Test Book.esp
+GameRelease: SkyrimSE
+ModHeader:
+  Flags:
+  - Small
+  Author: SilentSilo45
+  MasterReferences:
+  - Master: Skyrim.esm
+    FileSize: 0
+"""
+
+
+class AddedMasters(unittest.TestCase):
+    """The CK adds a master when a navmesh of another loaded plugin is touched. Compare with before."""
+
+    def esp(self, root, masters):
+        write(os.path.join(root, "book", "mod", "Test Book.esp"), plugin(masters=masters, light=True))
+
+    def test_master_added_since_the_spriggit_text(self):
+        root = fake_repo()
+        write(os.path.join(root, "book", "source", "spriggit", "Test Book.esp", "RecordData.yaml"), SPRIGGIT_HEADER)
+        self.esp(root, ("Skyrim.esm", "Dawnguard.esm"))
+        warnings = levels(release.check(root, "book", "1.2.0", private_words=[]), "warning")
+        self.assertTrue(any("Dawnguard.esm" in w and "Spriggit" in w for w in warnings), warnings)
+
+    def test_same_masters_as_the_spriggit_text(self):
+        root = fake_repo()
+        write(os.path.join(root, "book", "source", "spriggit", "Test Book.esp", "RecordData.yaml"), SPRIGGIT_HEADER)
+        findings = release.check(root, "book", "1.2.0", private_words=[])
+        self.assertEqual(levels(findings, "warning"), [])
+        self.assertTrue(any("no new master" in i for i in levels(findings, "info")))
+
+    def test_spriggit_masters_are_read_from_the_header(self):
+        text = SPRIGGIT_HEADER + "  - Master: Update.esm\n    FileSize: 0\nModStats:\n  - Master: not a master\n"
+        self.assertEqual(release.spriggit_masters(text), ["Skyrim.esm", "Update.esm"])
+
+    @unittest.skipUnless(shutil.which("git"), "git isn't installed")
+    def test_master_added_since_the_last_release(self):
+        root = fake_repo()
+        git(root, "init", "-q")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "1.0.0")
+        git(root, "tag", "book-v1.0.0")
+        self.esp(root, ("Skyrim.esm", "Dawnguard.esm"))
+        warnings = levels(release.check(root, "book", "1.2.0", private_words=[]), "warning")
+        self.assertTrue(any("Dawnguard.esm" in w and "book-v1.0.0" in w for w in warnings), warnings)
+
+    def test_the_newest_release_tag_not_after_this_version_is_used(self):
+        self.assertEqual(release.last_release_tag(["book-v1.0.0", "book-v1.10.0", "book-v1.2.0", "other-v9.0.0",
+                                                   "book-v2.0.0"], "book", "1.10.0"), "book-v1.10.0")
+        self.assertEqual(release.last_release_tag(["book-v1.0.0", "book-v1.2.0"], "book", "1.1.0"), "book-v1.0.0")
+        self.assertIsNone(release.last_release_tag(["book-v2.0.0"], "book", "1.0.0"))
+
+    def test_nothing_to_compare_with_says_so(self):
+        infos = levels(release.check(fake_repo(), "book", "1.2.0", private_words=[]), "info")
+        self.assertTrue(any("nothing to compare the masters with" in i for i in infos), infos)
 
 
 class Zips(unittest.TestCase):

@@ -11,7 +11,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, voice  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import write, fake_tools_run_on_windows  # noqa: E402
+
+
+def setUpModule():
+    fake_tools_run_on_windows()
+
 
 # Stand-ins for the Creation Kit's tools. Each one logs its arguments and the folder it ran in.
 FAKE = {

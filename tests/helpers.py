@@ -4,8 +4,33 @@ Everything here is made from scratch in the test. No Bethesda files.
 """
 import os
 import struct
+import subprocess
+import sys
 import tempfile
+import unittest
 import zlib
+from unittest import mock
+
+_REAL_RUN = subprocess.run
+
+
+def _run_fakes_with_python(cmd, *args, **kwargs):
+    """subprocess.run, but a fake tool (a Python script that starts with '#!') is run as 'python <fake>'."""
+    if isinstance(cmd, (list, tuple)) and cmd and os.path.isfile(cmd[0]):
+        with open(cmd[0], "rb") as f:
+            if f.read(2) == b"#!":
+                cmd = [sys.executable, *cmd]
+    return _REAL_RUN(cmd, *args, **kwargs)
+
+
+def fake_tools_run_on_windows():
+    """Call from setUpModule. The fake tools (ffmpeg.exe, Spriggit.CLI.exe...) are Python scripts with a
+    '#!' line, which Linux runs but Windows can't. On Windows, start them with Python for the rest of
+    that test file. The kit's own code is unchanged; on Linux nothing changes."""
+    if os.name == "nt":
+        patcher = mock.patch("subprocess.run", _run_fakes_with_python)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
 
 
 def subrecord(sig: bytes, data: bytes) -> bytes:

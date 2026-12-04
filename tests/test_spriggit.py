@@ -10,7 +10,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, spriggit  # noqa: E402
-from helpers import fake_repo, write  # noqa: E402
+from helpers import fake_repo, write, fake_tools_run_on_windows  # noqa: E402
+
+
+def setUpModule():
+    fake_tools_run_on_windows()
+
 
 # A stand-in for Spriggit.CLI.exe: logs its arguments and folder, writes a fake result.
 FAKE = r'''

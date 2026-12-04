@@ -21,10 +21,10 @@ WANTED = [  # (what, path inside the game folder)
 
 def run(args, cfg) -> int:
     print(f"MPM dev kit {VERSION}, Python {platform.python_version()} on {platform.system()}")
-    print(f"Settings file: {cfg.source or 'none (optional: tools/mpm.local.json)'}")
+    print(f"Settings file: {cfg.source or 'none (optional: mpm.local.json)'}")
     print(f"Private words to block in releases: {len(cfg.private_words)}")
     game = cfg.game_dir
-    print(f"Game folder: {game or 'not found (set game_dir in tools/mpm.local.json)'}")
+    print(f"Game folder: {game or 'not found (set game_dir in mpm.local.json)'}")
     for what, rel in WANTED:
         ok = bool(game) and os.path.exists(os.path.join(game, rel))
         print(f"  {'found    ' if ok else 'not found'}  {what}")

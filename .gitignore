@@ -1,0 +1,16 @@
+# Per-PC settings (paths, private words): never commit
+mpm.local.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Build output and Bethesda's files (reference only, never committed)
+out/
+vanilla-reference/
+*.bsa
+*.zip
+
+# Windows
+Thumbs.db
+desktop.ini

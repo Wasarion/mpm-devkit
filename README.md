@@ -2,11 +2,11 @@
 
 Small command-line tools for making the Moth Priest mods. They join the tools we already use (the Creation Kit's helpers, Spriggit, our own build scripts), so the boring steps are done the same way every time.
 
-It is kept apart from the Moth Priest plugin for MO2, which stays focused on mod lists.
+It is kept apart from the Moth Priest plugin for MO2, which stays focused on mod lists. The mods themselves are in [moth-priest-mods](https://github.com/Wasarion/moth-priest-mods); the kit moved here from that repo's `tools/` folder on 4 Dec 2026, with its history.
 
 ```
-python tools/mpm.py              # lists the commands
-python tools/mpm.py <command> -h # help for one command
+python mpm.py              # lists the commands
+python mpm.py <command> -h # help for one command
 ```
 
 Only Python's standard library is used, so there is nothing to install.
@@ -15,7 +15,7 @@ Only Python's standard library is used, so there is nothing to install.
 
 | Command | What it does | Runs where |
 |---|---|---|
-| `release` | Checks a mod and builds the same zips the GitHub release makes | in the repo (Claude's workspace, or any clone) |
+| `release` | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 | `doctor` | Shows which tools and folders the kit can find | anywhere |
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
@@ -24,8 +24,8 @@ Only Python's standard library is used, so there is nothing to install.
 ### `release`
 
 ```
-python tools/mpm.py release duskwing-moth --check   # only check
-python tools/mpm.py release duskwing-moth           # check, then build the zips in out/
+python mpm.py release ../moth-priest-mods/duskwing-moth --check   # only check
+python mpm.py release ../moth-priest-mods/duskwing-moth           # check, then build the zips in out/
 ```
 
 It checks everything that goes into the zips: `mod/` and each folder in `optional/`.
@@ -89,17 +89,17 @@ py mpm.py spriggit to-text "My Mod.esp" --out "My Mod text"
 py mpm.py spriggit to-plugin "My Mod text" --out "My Mod rebuilt.esp"
 ```
 
-Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `tools/mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. `to-plugin` never overwrites without `--force`.
+Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. `to-plugin` never overwrites without `--force`.
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: tested with Spriggit 0.41.0, a Lamp Book plugin rebuilt from its text had the same records and values, but the book text got Windows line breaks, one cell's fields came out in a different order, and the header's record count changed.
 
 ## On your PC
 
-The PC has no git, so after each merged change the kit is copied (without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
+Clone this repo (or copy it, without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
 
 ## Settings
 
-Things that differ per PC never go in the repo. Put them in `tools/mpm.local.json`, which git ignores:
+Things that differ per PC never go in the repo. Put them in `mpm.local.json` (next to `mpm.py`), which git ignores:
 
 ```json
 {
@@ -118,9 +118,9 @@ Add one file to `mpm/commands/`, with `NAME`, `HELP`, `add_arguments(parser)` an
 ## Tests
 
 ```
-python -m unittest discover -s tools/tests
+python -m unittest discover -s tests
 ```
 
-They also run on GitHub for every pull request that touches `tools/`.
+To include the checks against the real mods, point `MPM_MODS_REPO` at a clone of moth-priest-mods. On GitHub they run for every pull request, with moth-priest-mods checked out next to the kit, followed by `release --check` on each mod.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

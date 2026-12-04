@@ -10,7 +10,9 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 from mpm import release  # noqa: E402
 from helpers import fake_repo, write, pex, plugin, dds  # noqa: E402
 
-REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+# The mods repo (Wasarion/moth-priest-mods), for the checks against the real mods. GitHub's test run checks it out
+# next to the kit; on a PC without it those tests are skipped.
+REPO = os.environ.get("MPM_MODS_REPO", "")
 
 
 def levels(findings, level):
@@ -22,6 +24,7 @@ class ZipNames(unittest.TestCase):
         names = release.zip_names(fake_repo())
         self.assertEqual(names, {"main-menu": "Moth-Priest-Main-Menu-Logo", "book": "Moth-Priest-Test-Book"})
 
+    @unittest.skipUnless(REPO and os.path.isdir(REPO), "MPM_MODS_REPO isn't set to a clone of moth-priest-mods")
     def test_the_real_workflow_names_every_mod(self):
         names = release.zip_names(REPO)
         for mod in ("main-menu", "lamp-book", "duskwing-moth"):

@@ -3,7 +3,7 @@
    mpm spriggit to-plugin <text folder> --out <plugin> [--force]
 
 Needs Spriggit's command-line program (free; GitHub Mutagen-Modding/Spriggit).
-Tell the kit where it is with "spriggit" in tools/mpm.local.json.
+Tell the kit where it is with "spriggit" in mpm.local.json.
 """
 import os
 
@@ -29,7 +29,7 @@ def add_arguments(p):
 def run(args, cfg) -> int:
     exe = cfg.spriggit
     if not exe or not os.path.isfile(exe):
-        print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in tools/mpm.local.json.")
+        print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
         return 1
     try:
         if args.action == "save":

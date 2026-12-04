@@ -50,9 +50,9 @@ class Config(unittest.TestCase):
         self.assertEqual(cfg.private_words, [])
 
     def test_local_file_is_ignored_by_git(self):
-        repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         with open(os.path.join(repo, ".gitignore"), encoding="utf-8") as f:
-            self.assertIn("tools/mpm.local.json", f.read())
+            self.assertIn("mpm.local.json", f.read().splitlines())
 
     def test_doctor_runs_without_a_game(self):
         with mock.patch.object(config, "load", return_value=config.Config()):

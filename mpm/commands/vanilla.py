@@ -22,7 +22,7 @@ def add_arguments(p):
 
 def run(args, cfg) -> int:
     if not cfg.game_dir:
-        print("The game folder isn't known: set game_dir in tools/mpm.local.json (see `mpm doctor`).")
+        print("The game folder isn't known: set game_dir in mpm.local.json (see `mpm doctor`).")
         return 1
     data = os.path.join(cfg.game_dir, "Data")
     found = vanilla.find(data, args.patterns)

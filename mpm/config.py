@@ -2,7 +2,7 @@
 
 They come from, in this order (the first one found wins):
 1. environment variables: MPM_GAME_DIR, MPM_SPRIGGIT;
-2. tools/mpm.local.json (ignored by git), for example:
+2. mpm.local.json (ignored by git), for example:
        {"game_dir": "X:\\\\Steam\\\\steamapps\\\\common\\\\Skyrim Special Edition",
         "spriggit": "X:\\\\Modding\\\\Tools\\\\Spriggit\\\\Spriggit.CLI.exe",
         "private_words": ["my windows user name"]}

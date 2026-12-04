@@ -46,6 +46,7 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - a texture without mipmaps, or with a size that isn't a power of two;
 - a master the plugin didn't have before: in the Spriggit text in `<mod>/source/spriggit/`, or in the last release (the git tag `<mod>-v<version>`). The Creation Kit quietly adds a plugin as a master when you touch its navmesh while it's loaded;
 - a light plugin whose header says the next new record gets an ID past 0xFFF (the CK would make it out of range);
+- a plugin whose header's next object ID is behind its newest record (a plugin written by a script can leave it so; xEdit skips used IDs, the CK might not);
 - navmesh index entries for navmeshes the plugin doesn't have.
 
 **Info:** each plugin's masters and record counts.

@@ -30,4 +30,8 @@ def run(args, cfg) -> int:
         print(f"  {'found    ' if ok else 'not found'}  {what}")
     spriggit = cfg.spriggit and os.path.isfile(cfg.spriggit)
     print(f"Spriggit: {'found' if spriggit else 'not found (optional; see the README)'}")
+    for what, path in (("xEdit (SSEEdit.exe)", cfg.xedit), ("MO2 (ModOrganizer.exe)", cfg.mo2)):
+        found = bool(path) and os.path.isfile(path)
+        print(f"{what}: {'found' if found else 'not found (for mpm xedit; see the README)'}")
+    print(f"Our own plugins (mpm xedit runs on no others): {', '.join(cfg.own_plugins)}")
     return 0

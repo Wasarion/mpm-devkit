@@ -20,6 +20,7 @@ Only Python's standard library is used, so there is nothing to install.
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
+| `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 
 ### `release`
 
@@ -97,6 +98,25 @@ Commit the text with the plugin: the pull request then shows exactly which recor
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: tested with Spriggit 0.41.0, a Lamp Book plugin rebuilt from its text had the same records and values, but the book text got Windows line breaks, one cell's fields came out in a different order, and the header's record count changed.
 
+### `xedit`
+
+```
+py mpm.py xedit check_errors "Moth Priest - Duskwing Moth.esp"            # xEdit's Check for Errors, read-only
+py mpm.py xedit "my script.pas" "Moth Priest - Duskwing Moth.esp" --save  # a script that changes the plugin
+```
+
+It starts xEdit (SSEEdit) through MO2 in the **Mod Dev** profile, loads only the plugin and its masters, runs the script, and prints what happened. The script's own output (for `check_errors`: `errors.txt`) is in the run folder it names.
+
+- **Read-only unless `--save`.** In script mode xEdit saves every changed plugin when its window closes, without asking, so a read-only run always ends by *stopping* xEdit, never closing it.
+- **Dialogs only from a list.** `mpm/xedit_rules.json` lists the windows it may answer (today: the Module Selection's OK). Any other window is never clicked: it is saved as a picture and a text file (`unknown_*.bmp`, `unknown_*.json`) in the run folder, and the run stops.
+- **It refuses** (exit code 2, nothing started) a plugin that isn't ours (`own_plugins`, default `Moth Priest - *`), one of Bethesda's masters, a plugin or master that isn't in the Mod Dev profile, a run while MO2 or xEdit is already open (an open MO2 could run it in another profile), and a `--save` run while the game or the Creation Kit is open.
+- A script error ("Aborted: Applying script" in xEdit's Messages) stops the run at once, and so does a crash xEdit writes to `SSEEditException.log`.
+- Your own scripts are templates: `{{TARGET}}` becomes the plugin's name, `{{OUT}}` the run folder, and `--param NAME=value` fills `{{NAME}}`. The script must write `DONE.txt` into `{{OUT}}` when it's finished (see `mpm/xedit_scripts/check_errors.pas`).
+
+Settings in `mpm.local.json`: `"xedit"` (the path to SSEEdit.exe), `"mo2"` (the path to ModOrganizer.exe), and if needed `"mo2_instance"` (default `Skyrim Special Edition`) and `"own_plugins"`.
+
+What SSEEdit 4.1.5f does in script mode was found on a throwaway plugin: `-autoload` and `-autoexit` are ignored, so the Module Selection dialog always shows; a missing master makes xEdit wait forever without a dialog (so the kit checks the masters first).
+
 ## On your PC
 
 Clone this repo (or copy it, without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
@@ -130,5 +150,7 @@ To include the checks against the real mods, point `MPM_MODS_REPO` at a clone of
 ## Credits
 
 The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index layout is from xEdit's record definitions.
+
+`mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

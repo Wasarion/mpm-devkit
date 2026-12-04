@@ -1,0 +1,30 @@
+{
+  "_comment": "The only xEdit windows `mpm xedit` acts on, captured on SSEEdit 4.1.5f (4 Dec 2026). Any other window is captured (unknown_*.json/.bmp in the run folder) and the run stops, unclicked. Add a rule only after looking at a captured window and knowing what its button does; never one that agrees to save in a read-only run. Format from AgentCreationKit (IronAdamant, MIT).",
+  "rules": [
+    {
+      "name": "xEdit's main window in script mode",
+      "title": "SSEScript \\d+\\.\\d+\\.\\d+\\w*( x64)?",
+      "cls": "TfrmMain",
+      "action": "main"
+    },
+    {
+      "name": "xEdit's main window while the script runs (its Cancel is never pressed)",
+      "title": "\\[Applying script \".*\"\\].*",
+      "cls": "TfrmMain",
+      "action": "main"
+    },
+    {
+      "name": "Delphi's hidden application window",
+      "title": "",
+      "cls": "TApplication",
+      "action": "ignore"
+    },
+    {
+      "name": "Module Selection: load the plugin list mpm wrote (the target and its masters only)",
+      "title": "Module Selection",
+      "cls": "TfrmModuleSelect",
+      "buttons": ["OK", "Load"],
+      "action": "click:OK"
+    }
+  ]
+}

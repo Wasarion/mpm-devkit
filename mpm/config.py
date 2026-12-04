@@ -10,6 +10,10 @@ They come from, in this order (the first one found wins):
 
 private_words: words that must never end up in a released file (your user name,
 your PC's name). `mpm release` refuses a mod that contains one.
+
+For `mpm xedit`: "xedit" (the path to SSEEdit.exe), "mo2" (the path to ModOrganizer.exe),
+"mo2_instance" (MO2's instance name, default "Skyrim Special Edition") and "own_plugins"
+(name patterns of our own plugins, default ["Moth Priest - *"]; xEdit never runs on any other).
 """
 import json
 import os
@@ -23,6 +27,10 @@ class Config:
     game_dir: str = ""
     spriggit: str = ""
     private_words: list = field(default_factory=list)
+    xedit: str = ""
+    mo2: str = ""
+    mo2_instance: str = "Skyrim Special Edition"
+    own_plugins: list = field(default_factory=lambda: ["Moth Priest - *"])
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -53,6 +61,10 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         game_dir=env.get("MPM_GAME_DIR") or data.get("game_dir", ""),
         spriggit=env.get("MPM_SPRIGGIT") or data.get("spriggit", ""),
         private_words=[w for w in data.get("private_words", []) if w],
+        xedit=data.get("xedit", ""),
+        mo2=data.get("mo2", ""),
+        mo2_instance=data.get("mo2_instance", "Skyrim Special Edition"),
+        own_plugins=[p for p in data.get("own_plugins", ["Moth Priest - *"]) if p],
         source=path if data else "",
     )
     if not cfg.game_dir and env is os.environ:

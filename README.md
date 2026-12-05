@@ -188,6 +188,8 @@ What keeps it safe:
 - `pull` never replaces a repo file with changes that aren't committed (unless `--force`), and never commits. It refuses while the CK is open (a save could be half written).
 - Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied.
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
+
+After `deploy --apply` copies files, it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See "MO2 while it runs" below.
 - `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
 
 With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py deploy duskwing-moth`. A mod without a plugin (Main Menu, say) can have its MO2 mod named once in `mpm.local.json`, instead of `--to` / `--from` every time:
@@ -256,7 +258,7 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
 - A failed step ends its test; the next test still runs. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
 
-What keeps it safe: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
+What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
 ### `ready`
 
@@ -267,7 +269,7 @@ py mpm.py ready --fetch     # ask GitHub what's new first
 
 The check at the start of a modding session. It looks, and changes nothing:
 - **Tools**: the game folder, the Creation Kit, the voice tools, Spriggit, xEdit, MO2.
-- **MO2**: the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging.
+- **MO2**: the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging. While MO2 runs, it also asks MO2 itself (see "MO2 while it runs" below): is the Moth Priest plugin there, so Claude's MO2 tools work; which profile is open right now; is the plugin set to look only.
 - **Mods repo**: the branch, files changed and not committed, commits not pushed or pulled.
 - **Mods**: each mod against its `[WIP]` mod in MO2: in sync, to deploy, edited in MO2 (to pull), files only in MO2, and our files left in MO2's overwrite folder.
 - **Programs**: which of our programs are open.
@@ -300,6 +302,17 @@ It opens in the top-left corner. To have another corner every time, put `"corner
 Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
 
 A modding session can start like this: open MO2 (Mod Dev) and the Claude app; Claude runs `py mpm.py ready` and opens `pyw mpm.py corner`; then work begins.
+
+### MO2 while it runs
+
+mpm reads MO2's files on disk, so it works whether MO2 is open or not. While MO2 runs, mpm also asks MO2 itself, through the Moth Priest MO2 plugin (the same plugin that gives Claude its MO2 tools):
+- **hello**: is MO2 running with the plugin? This shows nothing in MO2.
+- **status**: the profile MO2 has open right now. Its ini only says which profile it opens at start. Used by `ready` and `test`.
+- **refresh**: after `deploy` puts files into a mod.
+
+It finds the plugin through the `"mo2"` setting: `plugins\mo2_mcp\connection.json` next to `ModOrganizer.exe` is there while MO2 runs. The plugin first proves it's really MO2 on that port, and only then does mpm send it the token. The token is new at every MO2 start, lives in your own `LOCALAPPDATA`, and is never printed or kept. Everything stays on 127.0.0.1.
+
+A status or refresh shows in MO2's activity list (the Moth Priest tab), the same as Claude's calls. So the corner window, which checks every 2 minutes, only says hello. With MO2 closed, or without the plugin, everything works as before. See `mpm/mo2live.py`.
 
 ## On your PC
 

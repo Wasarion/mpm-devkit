@@ -39,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, mo2sync, papyrus_log
+from . import config, mo2live, mo2sync, papyrus_log
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
 RECIPE = "mod.json"
@@ -272,6 +272,21 @@ def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
 
 
 # --- running ---------------------------------------------------------------------------------------------
+def check_live_profile(link) -> None:
+    """While MO2 runs with its Moth Priest plugin, the profile it has open now must be Mod Dev
+    (its ini only says which one it opened at start). Without the plugin: nothing to ask."""
+    if link is None:
+        return
+    try:
+        status = link.status()
+    except (mo2live.NotRunning, mo2live.Failed):
+        return
+    profile = status.get("profile") if isinstance(status, dict) else None
+    if profile and profile != mo2sync.PROFILE:
+        raise Refused(f"MO2 has the '{profile}' profile open now: tests run in {mo2sync.PROFILE} only. "
+                      f"Switch MO2 to {mo2sync.PROFILE}, start the game from it and load a save.")
+
+
 def ready(db: DevBench, m) -> None:
     """Refuses unless MO2 has Mod Dev open and the game, with DevBench, has a save loaded."""
     selected = m.selected_profile() if m else None

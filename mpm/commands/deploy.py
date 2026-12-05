@@ -8,7 +8,7 @@ import os
 import time
 import tempfile
 
-from .. import mo2sync
+from .. import mo2live, mo2sync
 
 NAME = "deploy"
 HELP = "copy a mod from the repo into its [WIP] mod in MO2 (shows what it would do; --apply does it)"
@@ -64,6 +64,8 @@ def run(args, cfg) -> int:
         items = mo2sync.deploy(repo, mod, target_dir, backups, force=args.force)
         report(items, plugin_details=False)
         copied = sum(1 for i in items if i.action in ("copy", "replace", "edited_in_mo2"))
+        if copied:
+            mo2live.refresh_after_change(cfg)       # MO2 sees new files only after a refresh
         print(f"Copied {copied} file(s) into {target}, each checked after copying.")
         if os.path.isdir(backups):
             print(f"The files it replaced are kept in {backups}")

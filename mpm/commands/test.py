@@ -7,7 +7,7 @@ See mpm/ingame.py for how to write tests. Exit codes: 0 all passed, 1 some faile
 import os
 import time
 
-from .. import build, ingame, mo2sync, papyrus_log
+from .. import build, ingame, mo2live, mo2sync, papyrus_log
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -36,6 +36,7 @@ def run(args, cfg) -> int:
             return 0
         m = mo2sync.instance_mo2(cfg)
         db = ingame.DevBench(cfg.devbench)
+        ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m)
         shots = ingame.screenshot_dir(cfg, m)
         out = os.path.join(build.builds_dir(cfg), mod, "tests", time.strftime("%Y%m%d-%H%M%S"))

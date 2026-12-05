@@ -3,7 +3,7 @@ import os
 import platform
 import sys
 
-from .. import VERSION, config
+from .. import VERSION, config, papyrus, texconv
 
 NAME = "doctor"
 HELP = "show which tools and folders the kit can find on this PC"
@@ -33,6 +33,17 @@ def run(args, cfg) -> int:
     for what, path in (("xEdit (SSEEdit.exe)", cfg.xedit), ("MO2 (ModOrganizer.exe)", cfg.mo2)):
         found = bool(path) and os.path.isfile(path)
         print(f"{what}: {'found' if found else 'not found (for mpm xedit; see the README)'}")
+    exe = papyrus.compiler(cfg)
+    found = bool(exe) and os.path.isfile(exe)
+    print(f"Papyrus compiler: {'found' if found else 'not found (for mpm compile; comes with the Creation Kit)'}")
+    sources = papyrus.game_sources(cfg)
+    found = bool(sources) and os.path.isfile(os.path.join(sources, papyrus.FLAGS))
+    print(f"  {'found    ' if found else 'not found'}  the game's script sources (Data/Source/Scripts, from the CK's Scripts.zip)")
+    for folder in cfg.papyrus_imports:
+        print(f"  {'found    ' if os.path.isdir(folder) else 'not found'}  more script sources: {folder}")
+    exe = texconv.find(cfg)
+    found = bool(exe) and os.path.isfile(exe)
+    print(f"texconv: {'found' if found else 'not found (for mpm textures; comes with xEdit, or set texconv)'}")
     print(f"Our own plugins (mpm xedit runs on no others): {', '.join(cfg.own_plugins)}")
     print(f"Journal: {cfg.journal or 'off (on when the kit has mpm.local.json)'}")
     return 0

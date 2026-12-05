@@ -42,6 +42,11 @@ bottom-left or bottom-right. Once you drag the window somewhere, it opens there 
 
 "kit_repo": your clone of mpm-devkit. `mpm ready` then says whether this copy of the kit
 matches GitHub's main (when the kit runs from a copy, not from the clone).
+
+For `mpm compile`: "papyrus_compiler" (PapyrusCompiler.exe; default: the game folder's
+"Papyrus Compiler", where the Creation Kit puts it) and "papyrus_imports" (more folders of script
+sources the scripts use, SKSE's for example; the game's own Data\\Source\\Scripts is always used).
+For `mpm textures`: "texconv" (texconv.exe; default: the one in xEdit's "Edit Scripts" folder).
 """
 import json
 import os
@@ -73,6 +78,9 @@ class Config:
     screenshots: str = ""   # where the game writes screenshots; "" = found from Skyrim.ini
     corner: str = ""        # where mpm corner opens; "" = top-left
     kit_repo: str = ""      # a clone of mpm-devkit, so mpm ready can tell if this copy is up to date
+    papyrus_compiler: str = ""  # PapyrusCompiler.exe; "" = the game folder's "Papyrus Compiler"
+    papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
+    texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -113,6 +121,9 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         screenshots=data.get("screenshots", ""),
         corner=data.get("corner", ""),
         kit_repo=data.get("kit_repo", ""),
+        papyrus_compiler=data.get("papyrus_compiler", ""),
+        papyrus_imports=[p for p in data.get("papyrus_imports", []) if p],
+        texconv=data.get("texconv", ""),
         source=path if data else "",
     )
     if "MPM_JOURNAL" in env:

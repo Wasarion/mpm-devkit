@@ -75,6 +75,8 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see what ran and how it went | `py mpm.py journal` |
 | check a mod before a release | `py mpm.py release <mod> --check` |
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
+| compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
+| turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | test a mod in the running game | `py mpm.py test <mod>` |
@@ -112,6 +114,8 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 | `studio` | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 | `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
 | `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
+| `compile` | Compiles Papyrus scripts (.psc to .pex) with the Creation Kit's compiler, and takes your user name, PC name and paths out of them | on the PC with the Creation Kit |
+| `textures` | Turns pictures (PNG...) into game textures (.dds) with texconv | on the PC with xEdit (texconv comes with it) |
 | `build` | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
 | `test` | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | `ready` | Is everything ready to mod? The check at the start of a modding session | on the PC where the kit is set up |
@@ -409,6 +413,30 @@ What keeps it safe:
 - It never replaces a file in `mod/` that the last build didn't make: a plugin the Creation Kit saved (and `mpm pull` brought in), say. It stops and says which file; `--force` replaces it (git still has the old one).
 - The programs run in a scratch folder (`builds\` next to `mpm.py`, or `"builds"` in `mpm.local.json`). What was built is remembered there too, never in the repo. It never commits.
 
+### `compile`
+
+```
+py mpm.py compile main-quest\source\scripts --out scratch\Scripts
+py mpm.py compile one\MPM_Script.psc --out scratch\Scripts --force    # replace the .pex that's there
+```
+
+Compiles each `.psc` (a folder means all the `.psc` in it) with the Creation Kit's own compiler, `PapyrusCompiler.exe`, from the game folder's `Papyrus Compiler` folder. The compiler needs the game's script sources: unpack the Creation Kit's `Scripts.zip` in `Data`, so `Data\Source\Scripts` has them (`py mpm.py doctor` says if they're there). Scripts that use SKSE or another mod's scripts need those sources too: put their folders in `papyrus_imports` in `mpm.local.json`.
+
+The compiler writes the full path of the script, your Windows user name and your PC's name into every `.pex`. Right after compiling, `compile` takes them out (the path becomes the file name, the names become `anonymous`); nothing else in the script changes. When the compile fails, the compiler's own lines say where (`MPM_Script.psc(3,2): variable Foo is undefined`).
+
+In a recipe: `{"name": "scripts", "mpm": ["compile", "{folder}/source/scripts", "--out", "{out}/Scripts"], "inputs": ["source/scripts/*.psc"], "outputs": ["Scripts/MPM_Script.pex"]}`.
+
+### `textures`
+
+```
+py mpm.py textures tablet_d.png tablet_n.png --out scratch\textures             # BC7, the default
+py mpm.py textures tablet_g.png --out scratch\textures --format BC1_UNORM        # no alpha, smaller
+```
+
+Turns each picture into a `.dds` with the same name and all its mipmaps, with Microsoft's texconv. texconv comes with xEdit (in its `Edit Scripts` folder), so `xedit` in `mpm.local.json` is enough; or set `texconv` to another one. Formats: `BC7_UNORM` (colour and normal maps, the best quality), `BC1_UNORM` (no alpha), `BC3_UNORM`, `BC5_UNORM`, `B8G8R8A8_UNORM` (no compression).
+
+In a recipe: `{"name": "textures", "mpm": ["textures", "{work}/tablet_d.png", "--out", "{out}/textures/x"], "outputs": ["textures/x/tablet_d.dds"]}`.
+
 ### `test`
 
 ```
@@ -545,9 +573,12 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 |---|---|---|
 | `mods_repo` | your clone of moth-priest-mods, so commands take a mod by its name (`duskwing-moth`) | most commands |
 | `private_words` | words that must never be in a released mod (your Windows user name, your PC's name); a list, may be `[]` | `release`, `ready`, `studio` |
-| `game_dir` | Skyrim Special Edition's folder (found on its own when installed normally) | `vanilla`, `voice`, `test` |
+| `game_dir` | Skyrim Special Edition's folder (found on its own when installed normally) | `vanilla`, `voice`, `test`, `compile` |
 | `spriggit` | `Spriggit.CLI.exe` | `spriggit`, `dialogue build` |
-| `xedit` | `SSEEdit.exe` | `xedit` |
+| `xedit` | `SSEEdit.exe` | `xedit`, `textures` (texconv is next to it) |
+| `papyrus_compiler` | `PapyrusCompiler.exe`, if it isn't in the game folder's `Papyrus Compiler` | `compile` |
+| `papyrus_imports` | more folders of script sources your scripts use (SKSE's, say); a list | `compile` |
+| `texconv` | `texconv.exe`, if not the one that comes with xEdit | `textures` |
 | `mo2` | `ModOrganizer.exe` | `xedit`, `deploy`, `pull`, `test`, `ready`, `papyrus-log` |
 | `mo2_instance` | MO2's instance name (default `Skyrim Special Edition`) | the same as `mo2` |
 | `mo2_mods` | for a mod without a plugin, its `[WIP]` mod in MO2, e.g. `{"main-menu": "[WIP] Moth Priest - Main Menu"}` | `deploy`, `pull`, `ready` |

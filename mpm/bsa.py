@@ -161,3 +161,121 @@ def _unpack(head: _Header, entry: BsaEntry, raw: bytes, limit: int | None) -> by
     if len(data) != original:
         raise ValueError(f"BSA: {entry.path} unpacked to {len(data)} bytes, expected {original}")
     return data
+
+
+# --- writing (mpm pack) --------------------------------------------------------------------------
+# A Skyrim SE archive (version 105), not compressed: valid for the game, as its own Interface and
+# Voices archives show (they aren't compressed either). The name hash is how the game finds a file;
+# it's the one on UESP, and matched every folder and file name in seven of the game's own archives
+# (about 130,000 names, checked 5 Dec 2026).
+LOOSE_ENDINGS = (".esp", ".esm", ".esl", ".bsa", ".ba2", ".ini")    # plugins, archives, MO2's meta.ini
+LOOSE_FOLDERS = ("skse",)       # SKSE plug-ins (DLLs) can't load from an archive
+CONTENT_FLAGS = [("meshes", 0x1), ("textures", 0x2), ("interface", 0x4), ("sound\voice", 0x10), ("sound", 0x8),
+                 ("shaders", 0x20), ("trees", 0x40), ("fonts", 0x80)]
+CONTENT_MISC = 0x100
+
+
+def name_hash(name: str, folder: bool = False) -> int:
+    """The 64-bit hash an archive keeps for a folder path or a file name (lower case, backslashes)."""
+    name = name.lower().replace("/", "\\")
+    root, ext = (name, "") if folder else os.path.splitext(name)
+    b = root.encode("cp1252")
+    n = len(b)
+    low = ((b[-1] if n else 0) | ((b[-2] << 8) if n > 2 else 0) | (n << 16) | ((b[0] << 24) if n else 0)) & 0xFFFFFFFF
+    low |= {".kf": 0x80, ".nif": 0x8000, ".dds": 0x8080, ".wav": 0x80000000}.get(ext, 0)
+    high = 0
+    for c in b[1:n - 2]:
+        high = (high * 0x1003F + c) & 0xFFFFFFFF
+    tail = 0
+    for c in ext.encode("cp1252"):
+        tail = (tail * 0x1003F + c) & 0xFFFFFFFF
+    return (((high + tail) & 0xFFFFFFFF) << 32) | low
+
+
+def _content_flag(folder: str) -> int:
+    for top, flag in CONTENT_FLAGS:
+        if folder == top or folder.startswith(top + "\\"):
+            return flag
+    return CONTENT_MISC
+
+
+def pack_plan(mod_dir: str):
+    """({archive path: file on disk}, [files that stay loose, as paths in the mod])."""
+    packed, loose = {}, []
+    for top, dirs, files in os.walk(mod_dir):
+        dirs.sort()
+        for name in sorted(files):
+            disk = os.path.join(top, name)
+            rel = os.path.relpath(disk, mod_dir).replace("\\", "/")
+            parts = rel.split("/")
+            if len(parts) == 1 or parts[0].lower() in LOOSE_FOLDERS or name.lower().endswith(LOOSE_ENDINGS):
+                if name.lower() != "meta.ini":
+                    loose.append(rel)
+                continue
+            packed[rel.lower().replace("/", "\\")] = disk
+    return packed, loose
+
+
+def _encoded(text: str, what: str) -> bytes:
+    try:
+        data = text.encode("cp1252")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} '{text}' has letters an archive can't hold (only Western European ones)") from None
+    if len(data) > 254:
+        raise ValueError(f"{what} '{text}' is too long for an archive (254 characters at most)")
+    return data
+
+
+def pack(mod_dir: str, out_path: str, force: bool = False):
+    """Write mod_dir's files (but plugins, top-level files and SKSE) into one archive at out_path.
+    Returns (the archive paths packed, the files left loose)."""
+    if os.path.exists(out_path) and not force:
+        raise FileExistsError(f"already there (use --force to replace): {out_path}")
+    files, loose = pack_plan(mod_dir)
+    if not files:
+        raise ValueError("nothing to pack: the mod has no files in folders (meshes, textures, scripts...)")
+    folders = {}
+    for path in files:
+        folder, name = path.rsplit("\\", 1)
+        folders.setdefault(folder, []).append(name)
+    order = sorted(folders, key=lambda f: name_hash(f, folder=True))
+    for f in order:
+        folders[f].sort(key=name_hash)
+    names = {f: _encoded(f, "folder") for f in order}
+    file_names = b"".join(_encoded(n, "file name") + b"\0" for f in order for n in folders[f])
+    nfold, nfile = len(order), len(files)
+    ldir = sum(len(names[f]) + 1 for f in order)
+    flags = FLAG_DIR_NAMES | FLAG_FILE_NAMES
+    content = 0
+    for f in order:
+        content |= _content_flag(f)
+    blocks_at = 36 + nfold * 24
+    data_at = blocks_at + ldir + nfold + nfile * 16 + len(file_names)
+    folder_recs, blocks, blobs = [], [], []
+    pos, at = blocks_at, data_at
+    for f in order:
+        folder_recs.append(struct.pack("<QIIQ", name_hash(f, folder=True), len(folders[f]), 0, pos + len(file_names)))
+        recs = []
+        for n in folders[f]:
+            path = f + "\\" + n
+            with open(files[path], "rb") as fh:
+                blob = fh.read()
+            if len(blob) >= SIZE_TOGGLE:
+                raise ValueError(f"{path} is too big for an archive")
+            recs.append(struct.pack("<QII", name_hash(n), len(blob), at))
+            blobs.append(blob)
+            at += len(blob)
+        block = bytes([len(names[f]) + 1]) + names[f] + b"\0" + b"".join(recs)
+        blocks.append(block)
+        pos += len(block)
+    if at >= 1 << 32:
+        raise ValueError("more than 4 GB: too big for one archive")
+    head = b"BSA\0" + struct.pack("<8I", 105, 36, flags, nfold, nfile, ldir, len(file_names), content)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    tmp = out_path + ".tmp"
+    with open(tmp, "wb") as out:
+        out.write(head + b"".join(folder_recs) + b"".join(blocks) + file_names)
+        for blob in blobs:
+            out.write(blob)
+    os.replace(tmp, out_path)
+    return sorted(files), loose

@@ -60,6 +60,39 @@ class Recording(unittest.TestCase):
         with open(os.path.join(folder, entry["output"]), encoding="utf-8") as f:
             self.assertEqual(f.read(), "Checking duskwing-moth\nduskwing-moth: 2 warnings\n")
 
+    def test_while_it_runs_its_output_and_a_running_mark_are_already_there(self):
+        # So mpm studio can show a long run (xEdit, voice) as it goes.
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        seen = {}
+
+        def look(args, cfg):
+            print("half way")
+            runs = os.path.join(folder, "runs")
+            marks = [n for n in os.listdir(runs) if n.endswith(".running")]
+            seen["marks"] = marks
+            with open(os.path.join(runs, marks[0][:-len(".running")] + ".txt"), encoding="utf-8") as f:
+                seen["output"] = f.read()
+            with open(os.path.join(runs, marks[0]), encoding="utf-8") as f:
+                seen["mark"] = json.load(f)
+            return 0
+        command = types.SimpleNamespace(NAME="check", HELP="", add_arguments=lambda p: p.add_argument("mod"), run=look)
+        run_cli(folder, ["check", "a"], command)
+        self.assertEqual(len(seen["marks"]), 1)
+        self.assertEqual(seen["output"], "half way\n")
+        self.assertEqual(seen["mark"]["command"], "check")
+        self.assertEqual(seen["mark"]["args"], {"mod": "a"})
+        self.assertEqual([n for n in os.listdir(os.path.join(folder, "runs")) if n.endswith(".running")], [])
+        self.assertEqual(journal.running(folder), [])
+
+    def test_running_lists_marks_and_skips_old_ones(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        write(os.path.join(folder, "runs", "new.running"),
+              json.dumps({"id": "new", "command": "xedit", "args": {}, "started_at": 1000.0}))
+        write(os.path.join(folder, "runs", "old.running"),
+              json.dumps({"id": "old", "command": "voice", "args": {}, "started_at": 1000.0 - 13 * 3600}))
+        write(os.path.join(folder, "runs", "broken.running"), "{not json")
+        self.assertEqual([r["id"] for r in journal.running(folder, now=1060.0)], ["new"])
+
     def test_two_runs_in_the_same_second_get_their_own_ids(self):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
         run_cli(folder, ["check", "a"])
@@ -89,6 +122,16 @@ class Recording(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("a: 2 warnings", out)
         self.assertIn("journal", err.lower())
+
+
+class WhatRan(unittest.TestCase):
+    def test_folders_by_their_name_and_switches_that_were_on(self):
+        entry = {"command": "release", "args": {"mod": "H:/Repos/moth-priest-mods/lamp-book", "check": True,
+                                                "force": False, "out": None, "timeout": 600}}
+        self.assertEqual(journal.what_ran(entry), "release lamp-book --check")
+        entry = {"command": "xedit", "args": {"script": "check_errors", "plugin": "Moth Priest - Lamp.esp"}}
+        self.assertEqual(journal.what_ran(entry), "xedit check_errors Moth Priest - Lamp.esp")
+        self.assertEqual(journal.what_ran({"command": "voice", "args": {"recordings": "C:\\Rec\\dusk\\"}}), "voice dusk")
 
 
 class Reading(unittest.TestCase):

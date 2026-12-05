@@ -23,6 +23,7 @@ Only Python's standard library is used, so there is nothing to install.
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
+| `studio` | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 
 ### `release`
 
@@ -141,9 +142,26 @@ py mpm.py journal -n 50
 py mpm.py journal --run <id>     # everything that run printed
 ```
 
-Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, with what, its exit code, how long, the last line it printed) and its whole output in `journal\runs\<id>.txt`. So you, I and a Claude session that wasn't there can all see what ran and what came of it, without the chat. Later, `mpm studio` will show it as a timeline.
+Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, with what, its exit code, how long, the last line it printed) and its whole output in `journal\runs\<id>.txt`. So you, I and a Claude session that wasn't there can all see what ran and what came of it, without the chat. While a run is going, its output is already in its file, and a mark `journal\runs\<id>.running` says it's going (taken away when it ends), so `mpm studio` can show it live.
 
 The journal is on where the kit is set up on a PC (it has `mpm.local.json`): in a `journal` folder next to `mpm.py`. `"journal"` in `mpm.local.json` puts it elsewhere, and `"journal": ""` turns it off. It's never in the repo (git ignores it), so the paths in it stay on your PC. Reading the journal isn't written in it, and a journal that can't be written never stops a command.
+
+### `studio`
+
+```
+py mpm.py studio                 # opens http://127.0.0.1:8471/ in your browser; Ctrl+C stops it
+py mpm.py studio --no-browser    # only prints the address (e.g. for Claude's browser pane)
+py mpm.py studio --port 8480
+```
+
+A page that shows what's going on while we make a mod, updated every 2 seconds:
+- which of our programs are open (the game, MO2, the Creation Kit, xEdit) and whether Papyrus logging is on;
+- a run that's going right now (a long xEdit or voice run), with its output as it's printed;
+- the journal: the latest runs and what came of them; click one for everything it printed;
+- each mod in the moth-priest-mods clone (`"mods_repo"`): its version, the release checks (every 30 seconds), and its plugins: how much of the light range they use and the header's next object ID;
+- the Papyrus log's entries about our mods, as `papyrus-log show` finds them.
+
+It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
 
 ## On your PC
 

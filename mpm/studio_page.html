@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mpm studio</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --text: #23221f; --muted: #6b6962; --line: #e3e1da;
+    --ok: #2f6d1a; --ok-bg: #e9f2de; --warn: #8a5a0b; --warn-bg: #fbf0d9; --bad: #9d2b2b; --bad-bg: #fbe8e8;
+    --accent: #4b4396; --accent-bg: #eeedfb; --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --card: #1f1f1c; --text: #ecebe6; --muted: #a3a19a; --line: #34332f;
+      --ok: #9fd27a; --ok-bg: #22301a; --warn: #f0c26b; --warn-bg: #362a14; --bad: #f19a9a; --bad-bg: #3a1f1f;
+      --accent: #b9b3f2; --accent-bg: #2a2748;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; font-weight: 600; margin: 0 8px 0 0; }
+  main { padding: 18px 24px 40px; display: grid; gap: 18px; max-width: 1400px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; color: var(--muted); text-transform: none; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .chip { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+  .chip.on { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+  .muted { color: var(--muted); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 6px; white-space: nowrap; }
+  .badge.ok { background: var(--ok-bg); } .badge.warn { background: var(--warn-bg); } .badge.bad { background: var(--bad-bg); }
+  .mods { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .mod h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 4px 0 2px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .two { grid-template-columns: minmax(0, 1fr); } }
+  .row { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+  .row:first-of-type { border-top: 0; }
+  .row:hover, .row.picked { background: var(--accent-bg); border-radius: 6px; }
+  .row .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sum { grid-column: 2 / 4; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  pre { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+        padding: 10px 12px; margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+  .entry { font-family: var(--mono); font-size: 12px; padding: 6px 8px; border-left: 3px solid var(--line); margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+  .entry.error { border-color: var(--bad); } .entry.warning { border-color: var(--warn); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  ul.findings { margin: 4px 0 0; padding-left: 18px; font-size: 12px; }
+  .running { border-color: var(--accent); }
+  .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .empty { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>mpm studio</h1>
+  <span class="chip" id="game">game</span>
+  <span class="chip" id="mo2">MO2</span>
+  <span class="chip" id="ck">Creation Kit</span>
+  <span class="chip" id="xedit">xEdit</span>
+  <span class="chip" id="logging">Papyrus logging</span>
+  <span class="muted" id="updated" style="margin-left:auto;font-size:12px"></span>
+</header>
+<main>
+  <section id="running-box" hidden>
+    <h2>Running now</h2>
+    <div id="running"></div>
+  </section>
+  <section>
+    <h2>Mods <span class="muted" id="mods-note" style="font-weight:400"></span></h2>
+    <div class="mods" id="mods"><div class="empty">Reading the mods…</div></div>
+  </section>
+  <div class="two">
+    <section class="card">
+      <h2>Journal <span class="muted" style="font-weight:400">· click a run to see all it printed</span></h2>
+      <div id="journal"></div>
+      <pre id="output" hidden></pre>
+    </section>
+    <section class="card">
+      <h2>Papyrus: our lines <span class="muted" id="papyrus-note" style="font-weight:400"></span></h2>
+      <div id="papyrus"></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+let picked = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function exitBadge(exit) {
+  if (exit === 0) return el("span", "badge ok", "ok");
+  if (exit === 1) return el("span", "badge warn", "problems");
+  if (exit === 2) return el("span", "badge warn", "refused");
+  return el("span", "badge bad", String(exit));
+}
+function chip(id, label, value, onWord) {
+  const c = document.getElementById(id);
+  c.textContent = value === null || value === undefined ? label + ": ?" : label + (value ? " " + onWord : " closed");
+  c.classList.toggle("on", !!value);
+}
+function minutes(seconds) {
+  return seconds < 90 ? seconds + " s" : Math.round(seconds / 60) + " min";
+}
+
+async function showRun(id, row) {
+  picked = id;
+  document.querySelectorAll(".row").forEach(r => r.classList.toggle("picked", r === row));
+  const out = document.getElementById("output");
+  const r = await fetch("/api/run?id=" + encodeURIComponent(id));
+  out.textContent = r.ok ? await r.text() : "This run's output isn't there any more.";
+  out.hidden = false;
+}
+
+function drawLive(d) {
+  chip("game", "game", d.pc.game, "open");
+  chip("mo2", "MO2", d.pc.mo2, "open");
+  chip("ck", "Creation Kit", d.pc.ck, "open");
+  chip("xedit", "xEdit", d.pc.xedit, "open");
+  const lg = document.getElementById("logging");
+  lg.textContent = "Papyrus logging " + d.pc.papyrus_logging;
+  lg.classList.toggle("on", d.pc.papyrus_logging === "on");
+  document.getElementById("updated").textContent = "kit " + d.kit + " · updated " + new Date().toLocaleTimeString();
+
+  const box = document.getElementById("running-box"), running = document.getElementById("running");
+  running.replaceChildren();
+  box.hidden = d.running.length === 0;
+  for (const r of d.running) {
+    const c = el("div", "card running");
+    const head = el("div");
+    head.append(el("span", "pulse"), el("strong", null, r.what), el("span", "muted", "  · " + minutes(r.seconds)));
+    c.append(head, el("pre", null, r.tail || "(nothing printed yet)"));
+    running.append(c);
+  }
+
+  const j = document.getElementById("journal");
+  j.replaceChildren();
+  if (!d.journal_dir) j.append(el("div", "empty", "The journal is off (the kit has no mpm.local.json)."));
+  else if (d.journal.length === 0) j.append(el("div", "empty", "No runs yet."));
+  for (const e of d.journal) {
+    const row = el("div", "row" + (e.id === picked ? " picked" : ""));
+    row.append(el("span", "muted", (e.started || "").slice(11, 16)), el("span", "what", e.what), exitBadge(e.exit));
+    if (e.summary) row.append(el("span", "sum", e.summary));
+    row.title = (e.started || "") + " · " + e.seconds + " s · " + e.id;
+    row.addEventListener("click", () => showRun(e.id, row));
+    j.append(row);
+  }
+
+  const p = d.papyrus, box2 = document.getElementById("papyrus"), note = document.getElementById("papyrus-note");
+  box2.replaceChildren();
+  if (!p.written) {
+    note.textContent = "";
+    box2.append(el("div", "empty", "No Papyrus log yet. Turn logging on (py mpm.py papyrus-log on), then start the game."));
+  } else {
+    note.textContent = "· log written " + p.written + " · " + p.errors + " error(s), " + p.warnings + " warning(s)"
+      + (p.scripts_known ? "" : " · plugin names only (set mods_repo)");
+    if (p.entries.length === 0) box2.append(el("div", "empty", "Nothing from our mods in this log."));
+    for (const e of p.entries) box2.append(el("div", "entry " + (e.kind || ""), e.lines.join("\n")));
+  }
+}
+
+function drawMods(mods) {
+  const box = document.getElementById("mods");
+  box.replaceChildren();
+  document.getElementById("mods-note").textContent = "· checked " + new Date().toLocaleTimeString() + ", again every 30 s";
+  if (mods.length === 0) box.append(el("div", "empty", "No mods: set \"mods_repo\" in mpm.local.json to your moth-priest-mods clone."));
+  for (const m of mods) {
+    const c = el("div", "card mod");
+    const top = el("div");
+    top.style.cssText = "display:flex;justify-content:space-between;align-items:baseline;gap:8px";
+    top.append(el("h3", null, m.name), el("span", "muted", m.version || "no version"));
+    const state = m.errors ? el("div", "bad", m.errors + " error(s), " + m.warnings + " warning(s)")
+      : m.warnings ? el("div", "warn", m.warnings + " warning(s)") : el("div", "ok", "release checks pass");
+    c.append(top, state);
+    for (const pl of m.plugins) {
+      const p = el("div");
+      p.style.marginTop = "8px";
+      p.append(el("div", null, pl.name));
+      if (pl.error) { p.append(el("div", "bad", pl.error)); c.append(p); continue; }
+      const kind = (pl.light ? "light" : "full") + (pl.master ? " master" : "") + " · " + pl.new + " new, " + pl.overrides + " override(s) · next ID " + pl.next_id;
+      p.append(el("div", "muted", kind));
+      if (pl.light) {
+        const bar = el("div", "bar"), fill = el("div");
+        fill.style.width = Math.min(100, Math.round(100 * pl.new / pl.light_max)) + "%";
+        bar.append(fill);
+        p.append(bar, el("div", "muted", pl.new + " of " + pl.light_max + " light IDs used"));
+      }
+      c.append(p);
+    }
+    if (m.findings.length) {
+      const det = el("details"), list = el("ul", "findings");
+      det.append(el("summary", null, "release check details (" + m.findings.length + ")"));
+      for (const [level, text] of m.findings)
+        list.append(el("li", level === "error" ? "bad" : level === "warning" ? "warn" : "muted", text));
+      det.append(list);
+      c.append(det);
+    }
+    box.append(c);
+  }
+}
+
+async function poll(path, draw, seconds) {
+  try {
+    const r = await fetch(path);
+    if (r.ok) draw(await r.json());
+    else document.getElementById("updated").textContent = "the kit said: " + await r.text();
+  } catch (e) {
+    document.getElementById("updated").textContent = "mpm studio isn't answering (stopped?)";
+  }
+  setTimeout(() => poll(path, draw, seconds), seconds * 1000);
+}
+poll("/api/live", drawLive, 2);
+poll("/api/mods", d => drawMods(d.mods), 30);
+</script>
+</body>
+</html>

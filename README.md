@@ -18,6 +18,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `release` | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 | `doctor` | Shows which tools and folders the kit can find | anywhere |
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
+| `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
@@ -74,6 +75,17 @@ python mpm.py vanilla "textures/dlc01/clothes/blindmothpriest/*" --out "Moth Rob
 It searches only Bethesda's archives (`Skyrim - *.bsa`, Update, the DLCs, Creation Club), in the order the game loads them, so when two archives have the same file you get the one the game uses. Patterns use `*` wildcards; case and `/` or `\` don't matter. Files keep their game paths under `--out`, and are never overwritten without `--force`.
 
 What comes out is Bethesda's: for reference on your PC only, never committed or released.
+
+### `pack`
+
+```
+py mpm.py pack duskwing-moth                 # into builds\duskwing-moth\pack\Moth Priest - Duskwing Moth.bsa
+py mpm.py pack duskwing-moth --out <folder>  # somewhere else
+```
+
+It packs a mod's loose files (meshes, textures, scripts, sounds...) from its `mod` folder into one Skyrim SE archive (BSA, version 105). That's one file instead of hundreds for a big mod. The archive is named after the mod's plugin, so the game loads it together with that plugin. These stay loose, next to it: plugins, files at the top of `mod`, and SKSE plug-ins, which the game can't load from an archive. Then it reads the archive back and checks every file against the original. It writes only into mpm's `builds` folder (or `--out`), never into the repo or MO2, and doesn't replace an archive without `--force`.
+
+The archive isn't compressed. That's valid for the game: its own Interface and Voices archives aren't compressed either, and sounds and voices must never be. Names are kept the way the game finds them, by Bethesda's name hash (from UESP's archive format page). Our hash matched every folder and file name in seven of the game's own archives, about 130,000 names. Names must use Western European letters only, which is all an archive can hold.
 
 ### `voice`
 

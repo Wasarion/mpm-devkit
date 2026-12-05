@@ -16,7 +16,7 @@ WORDS = {"copy": "new", "replace": "update", "edited_in_mo2": "EDITED IN MO2", "
 
 
 def add_arguments(p):
-    p.add_argument("mod", help="the mod's folder in the repo, e.g. duskwing-moth")
+    p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
     p.add_argument("--to", metavar="MO2_MOD", help="the MO2 mod to copy into (default: the one in Mod Dev with its plugin)")
     p.add_argument("--apply", action="store_true", help="really copy (without it: only show what would happen)")
     p.add_argument("--force", action="store_true", help="also replace files that were edited in MO2 (they're backed up)")
@@ -39,9 +39,9 @@ def report(items, plugin_details=True):
 
 def run(args, cfg) -> int:
     try:
-        repo, mod = mo2sync.split_mod(args.mod)
+        repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         m = mo2sync.instance_mo2(cfg)
-        target = mo2sync.pick_target(m, mo2sync.plugins_of(os.path.join(repo, mod, "mod")), args.to)
+        target = mo2sync.pick_target(m, mo2sync.plugins_of(os.path.join(repo, mod, "mod")), args.to or cfg.mo2_mods.get(mod))
         target_dir = m.mod_dir(target)
         print(f"{mod} (repo) -> {target} (MO2, {mo2sync.PROFILE})")
         if not args.apply:

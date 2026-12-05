@@ -50,6 +50,18 @@ class Mo2:
     def mod_dir(self, name: str) -> str:
         return os.path.join(self.mods_dir, name)
 
+    def selected_profile(self):
+        """The profile MO2 opens (ModOrganizer.ini: selected_profile=@ByteArray(Mod Dev)), or None."""
+        path = os.path.join(self.instance_dir, "ModOrganizer.ini")
+        if not os.path.isfile(path):
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.strip().lower().startswith("selected_profile="):
+                    value = line.split("=", 1)[1].strip()
+                    return value[len("@ByteArray("):-1] if value.startswith("@ByteArray(") else value
+        return None
+
     def profiles(self) -> dict:
         """{profile name: set of the mods it has on} (the '+' lines of its modlist.txt)."""
         found = {}
@@ -269,8 +281,11 @@ def ours_in_overwrite(m: Mo2, plugin_names: list, script_names) -> list:
     return found
 
 
-def split_mod(folder: str):
-    """(repo, mod) for a mod's folder in the mods repo, e.g. H:/Repos/moth-priest-mods/duskwing-moth."""
+def split_mod(folder: str, mods_repo: str = ""):
+    """(repo, mod) for a mod's folder in the mods repo, e.g. H:/Repos/moth-priest-mods/duskwing-moth,
+    or just its name (duskwing-moth) when mods_repo is set."""
+    if not os.path.isdir(os.path.join(folder, "mod")) and mods_repo and os.path.isdir(os.path.join(mods_repo, folder, "mod")):
+        folder = os.path.join(mods_repo, folder)
     folder = os.path.abspath(folder)
     if not os.path.isdir(os.path.join(folder, "mod")):
         raise Refused(f"'{folder}' isn't a mod folder of the mods repo (it has no 'mod' folder).")

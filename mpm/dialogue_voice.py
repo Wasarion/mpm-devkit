@@ -96,10 +96,19 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
     return targets
 
 
+def _folder(base: str, *names: str) -> str:
+    """base/names..., each folder found whatever its case (Windows doesn't care, Linux does)."""
+    path = base
+    for name in names:
+        found = [n for n in os.listdir(path) if n.lower() == name.lower()] if os.path.isdir(path) else []
+        path = os.path.join(path, found[0] if found else name)
+    return path
+
+
 def compare(mod_dir: str, plugin: str, lines: list) -> tuple[list, list]:
     """(lines whose .fuz isn't in the mod, .fuz files in the plugin's voice folder no line uses).
     Case doesn't matter, as in the game."""
-    root = os.path.join(mod_dir, "Sound", "Voice", plugin)
+    root = _folder(mod_dir, "Sound", "Voice", plugin)
     have = {}
     if os.path.isdir(root):
         for top, dirs, files in os.walk(root):

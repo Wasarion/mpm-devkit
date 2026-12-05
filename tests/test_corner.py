@@ -119,7 +119,7 @@ class OneWindow(unittest.TestCase):
                 time.sleep(0.05)
             self.assertEqual(woken, [1])
         finally:
-            first.close()
+            corner.release(first)
         self.assertFalse(corner.poke(port))         # nothing open any more
 
 

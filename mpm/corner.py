@@ -163,6 +163,15 @@ def claim(port: int = PORT):
     return sock
 
 
+def release(sock):
+    """Give the port back. shutdown() first: on Linux, close() alone doesn't wake a listen() waiting in accept()."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass            # Windows: a listening socket can't be shut down; close() is enough there
+    sock.close()
+
+
 def listen(sock, wake):
     """Calls wake() each time a second start knocks. Ends when the socket is closed."""
     while True:

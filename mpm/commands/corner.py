@@ -50,4 +50,4 @@ def run(args, cfg) -> int:
         window.root.mainloop()
         return 0
     finally:
-        lock.close()
+        corner.release(lock)

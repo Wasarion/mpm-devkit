@@ -17,7 +17,7 @@ from test_mo2sync import ESP, WIP, git, mo2, mods_repo, same_as_repo  # noqa: E4
 def game_dir():
     """A game folder with the game, the CK and the tools doctor looks for."""
     game = tempfile.mkdtemp(prefix="mpm-game-")
-    for rel in ["SkyrimSE.exe", "CreationKit.exe"] + [rel for _, rel in doctor.WANTED]:
+    for rel in ["SkyrimSE.exe", "CreationKit.exe", "skse64_loader.exe"] + [rel for _, rel in doctor.WANTED]:
         write(os.path.join(game, rel), b"x")
     return game
 
@@ -39,6 +39,9 @@ class Setup:
         self.mo2 = mo2(same_as_repo(self.repo))
         write(os.path.join(self.mo2.instance_dir, "ModOrganizer.ini"),
               "[General]\nselected_profile=@ByteArray(Mod Dev)\n")
+        with open(os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "modlist.txt"), "a", encoding="utf-8") as f:
+            f.write("+DevBench\n")      # for mpm test, on in Mod Dev
+        write(os.path.join(self.mo2.mod_dir("DevBench"), ready.DEVBENCH_DLL), b"x")
         paths = tools()
         self.cfg = config.Config(game_dir=game_dir(), spriggit=paths["Spriggit.CLI.exe"], xedit=paths["SSEEdit.exe"],
                                  mo2=paths["ModOrganizer.exe"], mods_repo=self.repo,

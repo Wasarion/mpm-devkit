@@ -56,10 +56,12 @@ def run(args, cfg) -> int:
         print(f"Named after {plugins[0]}; the other plugin(s) don't load it: " + ", ".join(plugins[1:]))
 
     # read it back: every file must come out as it went in
+    # (the archive's names are lower case; the files on disk keep their own case, which matters off Windows)
+    on_disk = bsa.pack_plan(folder)[0]
     entries = {e.path: e for e in bsa.read_index(target)}
     wrong = []
     for path in packed:
-        with open(os.path.join(folder, *path.split("\\")), "rb") as f:
+        with open(on_disk[path], "rb") as f:
             original = f.read()
         if path not in entries or bsa.read_file(target, entries[path]) != original:
             wrong.append(path)

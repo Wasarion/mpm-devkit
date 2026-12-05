@@ -111,8 +111,9 @@ def line_keys(topic):
         yield line, key + (f"|{seen[key]}" if seen[key] > 1 else "")
 
 
-def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
-    """What to write into the text for these dialogues. ids: what ids.json had (key -> hex)."""
+def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
+    """What to write into the text for these dialogues and stage tables (mpm/stages.py).
+    ids: what ids.json had (key -> hex)."""
     r = Result(ids=dict(ids))   # every ID ids.json had stays in it, so none is ever given to another record
     plugin, light, records = read_text(text_dir)
     by_eid = {rec.editor_id: rec for rec in records.values() if rec.editor_id}
@@ -151,6 +152,26 @@ def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
             r.ids[key] = ids[key]
             return got
         return new_id(key, what)
+
+    for st in quests:      # first, so the dialogue finds its quest made
+        known = st.quest in by_eid
+        quest_id = id_for(st.quest, f"quest {st.quest}", st.quest)
+        if not quest_id:
+            continue
+        if known:
+            rel = by_eid[st.quest].path
+            with open(os.path.join(text_dir, *rel.split("/")), encoding="utf-8") as f:
+                old = f.read()
+            r.notes.append(f"quest {st.quest}: its stages, journal and objectives come from {st.file} now")
+        else:
+            rel = f"Quests/{st.quest} - {quest_id:06X}_{plugin}.yaml"
+            old = f"FormKey: {fk(quest_id)}\nEditorID: {st.quest}\nNextAliasID: 0\n"
+            r.notes.append(f"quest {st.quest} is new: open it in the CK to give it its start and aliases")
+            by_eid[st.quest] = Record(quest_id, st.quest, rel)
+        try:
+            r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts)
+        except ValueError as e:
+            r.errors.append(f"{st.file}: {e}")
 
     for d in dialogues:
         # the speakers and globals the lines name must be in the plugin (or be a master's form key)
@@ -225,6 +246,89 @@ def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
                         r.notes.append(f"{t.editor_id}: the line {rec.form_id:06X} in the plugin isn't in the "
                                        "text, so it goes (made in the CK? write it into the text)")
     return r
+
+
+# The order Spriggit writes a quest's parts in (from official plugins' quests, 5 Dec).
+QUEST_ORDER = ["FormKey", "VersionControl", "EditorID", "Version2", "VirtualMachineAdapter", "Name", "Flags",
+               "Priority", "QuestFormVersion", "Unknown", "Type", "Event", "TextDisplayGlobals", "Filter",
+               "DialogConditions", "UnusedConditions", "Stages", "Objectives", "NextAliasID", "Aliases",
+               "Description"]
+
+
+def _blocks(text: str) -> list:
+    """A record's YAML as [(top-level key, its lines)], in order."""
+    blocks = []
+    for line in text.splitlines(keepends=True):
+        if line.strip() and not line.startswith((" ", "-")):
+            blocks.append([line.split(":", 1)[0], line])
+        elif blocks:
+            blocks[-1][1] += line
+    return blocks
+
+
+def _put(blocks: list, key: str, text) -> None:
+    """Set a top-level part (None takes it away), in Spriggit's order when it's new."""
+    for i, (k, _) in enumerate(blocks):
+        if k == key:
+            if text is None:
+                del blocks[i]
+            else:
+                blocks[i][1] = text
+            return
+    if text is None:
+        return
+    rank = QUEST_ORDER.index(key)
+    for i, (k, _) in enumerate(blocks):
+        if k in QUEST_ORDER and QUEST_ORDER.index(k) > rank:
+            blocks.insert(i, [key, text])
+            return
+    blocks.append([key, text])
+
+
+def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict) -> str:
+    """The quest's YAML with the stage table's name, stages, journal entries, objectives and
+    fragment script; everything else in it (the CK's aliases, flags...) stays as it was."""
+    from . import stages as stages_mod
+    blocks = _blocks(old)
+    vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), "")
+    ours = f"QF_{st.quest}_"
+    others = [n for n in re.findall(r"^  - Name: (\S+)", vmad, re.M) if not n.startswith(ours)]
+    if others or re.search(r"^  Aliases:", vmad, re.M):
+        raise ValueError(f"quest {st.quest} has scripts the stage table doesn't make ("
+                         f"{', '.join(others) or 'alias scripts'}); the build would lose them. "
+                         "Take them out in the CK, or write the stages there")
+    made = stages_mod.fragment_script(st, quest_id)
+    if made:
+        name, source, fragments = made
+        scripts[name] = source
+        lines = ["VirtualMachineAdapter:", "  Scripts:", f"  - Name: {name}", f"  FileName: {name}", "  Fragments:"]
+        for stage, fragment in fragments:
+            lines += ([f"  - Stage: {stage}", "    Unknown2: 1"] if stage else ["  - Unknown2: 1"])
+            lines += [f"    ScriptName: {name}", f"    FragmentName: {fragment}"]
+        _put(blocks, "VirtualMachineAdapter", "\n".join(lines) + "\n")
+    else:
+        _put(blocks, "VirtualMachineAdapter", None)
+    if st.name:
+        _put(blocks, "Name", f"Name:\n  TargetLanguage: English\n  Value: {q(st.name)}\n")
+    out = ["Stages:"]
+    for stage in st.stages:
+        first = [f"- Index: {stage.index}", "  LogEntries:"] if stage.index else ["- LogEntries:"]
+        flag = {"complete": "CompleteQuest", "fail": "FailQuest"}.get(stage.ends)
+        entry = ["  - Flags:", f"    - {flag}"] if flag else ["  - Flags: []"]
+        if stage.journal:
+            entry += ["    Entry:", "      TargetLanguage: English", f"      Value: {q(stage.journal)}"]
+        out += first + entry
+    _put(blocks, "Stages", "\n".join(out) + "\n")
+    objectives = st.objectives()
+    if objectives:
+        out = ["Objectives:"]
+        for stage in objectives:
+            out += [f"- Index: {stage.index}", "  Flags: []", "  DisplayText:", "    TargetLanguage: English",
+                    f"    Value: {q(stage.objective)}"]
+        _put(blocks, "Objectives", "\n".join(out) + "\n")
+    else:
+        _put(blocks, "Objectives", None)
+    return "".join(t if t.endswith("\n") else t + "\n" for _, t in blocks)
 
 
 def _info(form_key, previous, line, speaker_fk, quest_fk, globals_, quest, info_id, scripts) -> str:

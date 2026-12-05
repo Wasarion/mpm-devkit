@@ -18,14 +18,18 @@ speaker, with each response's voice file name the way the CK names it (mpm/dialo
 Into <builds>/<mod>/voice/ or --out; refuses to replace them without --force. check also says which
 lines have no voice file in the mod yet, and which voice files no line uses.
 
-The format is in mpm/dialogue.py and the README.
+A quest's stages, journal entries and objectives go in the same folder as a table, stages.md (or
+<name>.stages.md; see mpm/stages.py): check reads them too, and build makes them in the quest, with the
+quest's fragment script that shows the objectives.
+
+The format is in mpm/dialogue.py, mpm/stages.py and the README.
 Exit codes: 0 ok, 1 problems found, 2 refused (no dialogue folder, no Spriggit, no plugin...).
 """
 import os
 import shutil
 import tempfile
 
-from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, spriggit
+from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, spriggit, stages
 
 NAME = "dialogue"
 HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record"
@@ -47,7 +51,12 @@ def add_arguments(p):
 
 
 def _check(folder):
+    """(dialogues, stage tables, errors) of the folder, with every problem shown."""
     found, problems = dialogue.check_folder(folder)
+    quests, more = stages.check_folder(folder)
+    problems += more + stages.cross_check(found, quests)
+    for s in quests:
+        print(f"{s.file}: quest {s.quest or '?'}, {len(s.stages)} stage(s), {len(s.objectives())} objective(s)")
     for d in found:
         lines = sum(len(t.lines) for t in d.topics)
         print(f"{d.file}: quest {d.quest or '?'}, {len(d.speakers)} speaker(s), "
@@ -55,7 +64,7 @@ def _check(folder):
     for p in sorted(problems, key=lambda p: (p.level != "error", p.file, p.line)):
         mark = "ERROR" if p.level == "error" else "note"
         print(f"  {mark} {p.file}:{p.line}: {p.text}")
-    return found, sum(p.level == "error" for p in problems)
+    return found, quests, sum(p.level == "error" for p in problems)
 
 
 def run(args, cfg) -> int:
@@ -71,20 +80,21 @@ def run(args, cfg) -> int:
     if args.action == "build" and not (cfg.spriggit and os.path.isfile(cfg.spriggit)):
         print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
         return 2
-    found, errors = _check(folder)
-    if not found:
-        print(f"No dialogue files (*.md) in {folder}.")
+    found, quests, errors = _check(folder)
+    if not found and not quests:
+        print(f"No dialogue files (*.md) or stage tables (stages.md) in {folder}.")
         return 2
     if errors:
         print(f"Dialogue has {errors} problem(s) to fix.")
         return 1
     if args.action == "check":
         _voice_status(repo, mod, folder, found)
-        print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s).")
+        print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s), "
+              f"{len(quests)} stage table(s).")
         return 0
     if args.action == "script":
         return _script(args, cfg, mod, folder, found)
-    return _build(args, cfg, repo, mod, folder, found)
+    return _build(args, cfg, repo, mod, folder, found, quests)
 
 
 def _voice_status(repo, mod, folder, found):
@@ -124,7 +134,7 @@ def _script(args, cfg, mod, folder, found) -> int:
     return 0
 
 
-def _build(args, cfg, repo, mod, folder, found) -> int:
+def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
     plugins = mo2sync.plugins_of(os.path.join(repo, mod, "mod"))
     if len(plugins) != 1:
         print(f"{mod}/mod has {len(plugins)} plugins: dialogue build needs exactly one to put the records in.")
@@ -140,7 +150,7 @@ def _build(args, cfg, repo, mod, folder, found) -> int:
     try:
         text = os.path.join(scratch, "text")
         spriggit.to_text(cfg.spriggit, plugin, text)
-        result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path))
+        result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path), quests)
         for note in result.notes:
             print(f"  note: {note}")
         if result.errors:
@@ -150,7 +160,8 @@ def _build(args, cfg, repo, mod, folder, found) -> int:
             return 1
         topics = sum(len(d.topics) for d in found)
         lines = sum(len(t.lines) for d in found for t in d.topics)
-        what = (f"{topics} topic(s), {lines} line(s), {len(result.scripts)} fragment script(s), "
+        stage_count = sum(len(s.stages) for s in quests)
+        what = (f"{topics} topic(s), {lines} line(s), {stage_count} stage(s), {len(result.scripts)} fragment script(s), "
                 f"{result.new} new form ID(s)")
         if not args.apply:
             print(f"Would build {plugins[0]} with {what}. Nothing written: add --apply.")

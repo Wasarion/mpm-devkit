@@ -90,6 +90,7 @@ class Line:
     responses: list = field(default_factory=list)
     conditions: list = field(default_factory=list)
     then_stage: int | None = None
+    then_line: int = 0          # the file line of its 'then:'
     flags: set = field(default_factory=set)
 
 
@@ -246,6 +247,7 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
                     error(n, f"stage {m.group(1)} is past the last one a quest can have ({MAX_STAGE})")
                 else:
                     current.then_stage = int(m.group(1))
+                    current.then_line = n
             else:
                 for word in (w.strip().lower() for w in value.split(",")):
                     if word not in FLAGS:
@@ -297,8 +299,8 @@ def check_folder(folder: str) -> tuple[list, list]:
     found, problems = [], []
     seen: dict[str, str] = {}
     for name in sorted(os.listdir(folder)):
-        if not name.lower().endswith(".md"):
-            continue
+        if not name.lower().endswith(".md") or name.lower() == "stages.md" or name.lower().endswith(".stages.md"):
+            continue    # a quest's stages: mpm/stages.py reads those
         with open(os.path.join(folder, name), encoding="utf-8") as f:
             d, more = parse(f.read(), name)
         found.append(d)

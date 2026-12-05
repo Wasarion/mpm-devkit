@@ -134,5 +134,116 @@ class Command(unittest.TestCase):
         self.assertEqual(papyrus_log.state(folder), "off")
 
 
+# Lines shaped like the real Papyrus.0.log of 4 Dec 2026 (other mods' noise), plus lines our scripts would write.
+NOISE = (
+    "[12/04/2026 - 10:22:47PM] Papyrus log opened (PC)\r\n"
+    "[12/04/2026 - 10:22:51PM] error: Unable to bind script JaxonzConsolePlugIn to JaxonzEnhGrabUpdateQuest "
+    "(10000D62) because their base types do not match\r\n"
+    "[12/04/2026 - 10:23:23PM] warning: Variable ::Heimskr_var on script uskpretroactive203script loaded from save "
+    "not found within the actual object. This variable will be skipped.\r\n"
+)
+OURS_ERROR = (
+    "[12/04/2026 - 10:24:01PM] error: Cannot call Cast() on a None object, aborting function call\r\n"
+    "stack:\r\n"
+    "\t[Active effect 1 on  (00000014)].mpm_duskdreamseffect.OnEffectStart() - \"MPM_DuskDreamsEffect.psc\" Line 12\r\n"
+)
+OURS_TRACE = "[12/04/2026 - 10:24:02PM] MPM_MQ_BookReadScript: the book was read\r\n"
+OURS_PLUGIN = ("[12/04/2026 - 10:24:03PM] warning: Property Moth on script Foo attached to "
+               "(FE00180A) from Moth Priest - Duskwing Moth.esp cannot be initialized\r\n")
+CLOSED = "[12/04/2026 - 10:25:20PM] Log closed\r\n"
+LOG = NOISE + OURS_ERROR + OURS_TRACE + OURS_PLUGIN + CLOSED
+
+
+def mods_repo():
+    """A moth-priest-mods clone, shaped like the real one: scripts in source/scripts (and a built copy in mod/)."""
+    repo = tempfile.mkdtemp(prefix="mpm-mods-")
+    write(os.path.join(repo, "duskwing-moth", "source", "scripts", "MPM_DuskDreamsEffect.psc"), "Scriptname MPM_DuskDreamsEffect\n")
+    write(os.path.join(repo, "duskwing-moth", "mod", "Source", "Scripts", "MPM_DuskDreamsEffect.psc"), "x\n")
+    write(os.path.join(repo, "main-quest", "source", "scripts", "MPM_MQ_BookReadScript.psc"), "x\n")
+    write(os.path.join(repo, ".git", "Other.psc"), "x\n")     # never from inside .git
+    return repo
+
+
+class Show(unittest.TestCase):
+    def test_script_names_from_the_mods_repo(self):
+        self.assertEqual(papyrus_log.script_names(mods_repo()), {"MPM_DuskDreamsEffect", "MPM_MQ_BookReadScript"})
+
+    def test_entries_keep_their_stack_lines(self):
+        entries = papyrus_log.entries(LOG)
+        self.assertEqual(len(entries), 7)
+        self.assertEqual(entries[3], OURS_ERROR.splitlines())
+
+    def test_only_our_entries(self):
+        ours = papyrus_log.ours(LOG, {"MPM_DuskDreamsEffect", "MPM_MQ_BookReadScript"}, ["Moth Priest - *"])
+        self.assertEqual(ours, [OURS_ERROR.splitlines(), OURS_TRACE.splitlines(), OURS_PLUGIN.splitlines()])
+
+    def test_script_names_match_whole_words_in_any_case(self):
+        # "MPM_Dusk" must not match "MPM_DuskDreamsEffect"; the log writes script names in lower case too.
+        self.assertEqual(papyrus_log.ours(LOG, {"MPM_Dusk"}, []), [])
+        self.assertEqual(len(papyrus_log.ours(LOG, {"mpm_duskdreamseffect"}, [])), 1)
+
+    def test_without_script_names_only_plugin_names(self):
+        self.assertEqual(papyrus_log.ours(LOG, set(), ["Moth Priest - *"]), [OURS_PLUGIN.splitlines()])
+
+    def test_kinds(self):
+        kinds = [papyrus_log.kind(e) for e in papyrus_log.entries(LOG)]
+        self.assertEqual(kinds, [None, "error", "warning", "error", None, "warning", None])
+
+
+class ShowCommand(unittest.TestCase):
+    def run_show(self, log_text, repo=None, *argv):
+        log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
+        if log_text is not None:
+            write(log, log_text.encode("cp1252"))
+        cfg = config.Config(mods_repo=repo or "")
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=cfg), \
+                mock.patch.object(papyrus_log, "log_path", return_value=log), \
+                redirect_stdout(buf):
+            code = cli.main(["papyrus-log", "show", *argv])
+        return code, buf.getvalue()
+
+    def test_shows_ours_and_counts(self):
+        code, text = self.run_show(LOG, mods_repo())
+        self.assertEqual(code, 1, text)            # one of our lines is an error
+        self.assertIn("MPM_DuskDreamsEffect.psc\" Line 12", text)
+        self.assertIn("the book was read", text)
+        self.assertNotIn("Jaxonz", text)
+        self.assertIn("1 error, 1 warning", text)
+
+    def test_nothing_of_ours_is_fine(self):
+        code, text = self.run_show(NOISE + CLOSED, mods_repo())
+        self.assertEqual(code, 0, text)
+        self.assertIn("nothing from our mods", text)
+
+    def test_mods_option_wins_over_the_settings(self):
+        code, text = self.run_show(LOG, "/nowhere", "--mods", mods_repo())
+        self.assertIn("the book was read", text)
+
+    def test_without_a_mods_repo_it_says_so(self):
+        code, text = self.run_show(LOG)
+        self.assertIn("plugin names only", text.lower())
+        self.assertNotIn("the book was read", text)
+        self.assertIn("Moth Priest - Duskwing Moth.esp", text)
+
+    def test_a_mods_folder_that_isnt_there_is_refused(self):
+        code, text = self.run_show(LOG, None, "--mods", os.path.join(tempfile.gettempdir(), "no-such-mpm-mods"))
+        self.assertEqual(code, 2)
+
+    def test_no_log_yet(self):
+        code, text = self.run_show(None, mods_repo())
+        self.assertEqual(code, 2)
+        self.assertIn("papyrus-log on", text)
+
+
+class Settings(unittest.TestCase):
+    def test_mods_repo_from_the_environment_or_the_file(self):
+        folder = tempfile.mkdtemp(prefix="mpm-cfg-")
+        path = os.path.join(folder, "mpm.local.json")
+        write(path, '{"mods_repo": "from-file"}')
+        self.assertEqual(config.load(path, env={}).mods_repo, "from-file")
+        self.assertEqual(config.load(path, env={"MPM_MODS_REPO": "from-env"}).mods_repo, "from-env")
+
+
 if __name__ == "__main__":
     unittest.main()

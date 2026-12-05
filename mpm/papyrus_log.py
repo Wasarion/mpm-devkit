@@ -13,8 +13,15 @@ every other line of the file stays as it was (line ends too).
 
 The profile must have its own inis (MO2: "Use profile-specific game INI files"). Without that,
 the inis are the game's shared ones, used by every profile, and this command refuses.
+
+Reading the log (`show`): the log is full of other mods' lines, so we keep only the entries about
+ours. An entry is a line with a time stamp plus the lines under it (an error's "stack:" lines).
+It's ours when one of its lines names one of our scripts (the .psc files in a moth-priest-mods
+clone, as whole words in any case: the game writes script names in lower case too) or one of
+our plugins (the own_plugins patterns, e.g. "Moth Priest - *").
 """
 import os
+import re
 
 from . import xedit
 
@@ -155,3 +162,57 @@ def log_path() -> str:
     except (ImportError, OSError):
         pass
     return os.path.join(documents, LOG)
+
+
+STAMP = re.compile(r"^\[\d\d/\d\d/\d{4} - [^\]]*\]\s*")
+
+
+def read_log(path: str) -> str:
+    with open(path, "rb") as f:
+        return f.read().decode("cp1252", errors="replace")   # the game writes 8-bit text
+
+
+def script_names(repo: str) -> set:
+    """The names of our scripts: every .psc file in the mods repo (never inside .git)."""
+    names = set()
+    for folder, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        names.update(os.path.splitext(n)[0] for n in files if n.lower().endswith(".psc"))
+    return names
+
+
+def entries(text: str) -> list:
+    """The log in entries: a time-stamped line plus the lines under it that have no time stamp."""
+    found = []
+    for line in text.splitlines():
+        if STAMP.match(line) or not found:
+            found.append([line])
+        else:
+            found[-1].append(line)
+    return found
+
+
+def _matcher(scripts, plugin_patterns):
+    words = sorted(scripts, key=len, reverse=True)
+    script_re = re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + r")\b", re.IGNORECASE) if words else None
+    # "Moth Priest - *" -> look for "moth priest - " (the part before the first wildcard)
+    prefixes = [p for p in (re.split(r"[*?\[]", pat)[0].lower() for pat in plugin_patterns) if p.strip()]
+
+    def is_ours(line: str) -> bool:
+        return bool(script_re and script_re.search(line)) or any(p in line.lower() for p in prefixes)
+    return is_ours
+
+
+def ours(text: str, scripts, plugin_patterns) -> list:
+    """Only the entries that are about our scripts or plugins."""
+    is_ours = _matcher(scripts, plugin_patterns)
+    return [e for e in entries(text) if any(is_ours(line) for line in e)]
+
+
+def kind(entry: list):
+    """'error', 'warning' or None (a plain line, such as a Debug.Trace)."""
+    rest = STAMP.sub("", entry[0], count=1).lower()
+    for word in ("error", "warning"):
+        if rest.startswith(word + ":"):
+            return word
+    return None

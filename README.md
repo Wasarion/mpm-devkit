@@ -21,7 +21,7 @@ Only Python's standard library is used, so there is nothing to install.
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
-| `papyrus-log` | Turns Papyrus logging on or off, for testing scripts | on the PC, MO2's Mod Dev profile |
+| `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 
 ### `release`
 
@@ -125,9 +125,12 @@ What SSEEdit 4.1.5f does in script mode was found on a throwaway plugin: `-autol
 py mpm.py papyrus-log on       # the game writes Papyrus.0.log from its next start
 py mpm.py papyrus-log off
 py mpm.py papyrus-log status   # only shows which it is, and where the log is
+py mpm.py papyrus-log show     # only the log's lines about our mods
 ```
 
 It sets `bEnableLogging`, `bEnableTrace` and `bLoadDebugInformation` in a `[Papyrus]` section of the **Mod Dev** profile's own `skyrimcustom.ini`, which wins over `skyrim.ini`. Only those lines change; nothing else in the file, and `skyrim.ini` is never touched. It refuses while the game is running (the game reads its inis only when it starts), and when the profile has no inis of its own (then they'd be every profile's). The log is in `Documents\My Games\Skyrim Special Edition\Logs\Script\`.
+
+`show` reads `Papyrus.0.log` and changes nothing. The log is mostly other mods' lines, so it prints only the entries about ours: an entry (a time-stamped line plus an error's `stack:` lines under it) that names one of our scripts or one of our plugins (`own_plugins`, default `Moth Priest - *`). Our script names are the `.psc` files in a clone of moth-priest-mods: give it with `--mods <folder>`, `MPM_MODS_REPO` or `"mods_repo"` in `mpm.local.json`. Without one it matches plugin names only, and says so. It ends with a count of our errors and warnings. Exit code 1 when one of our entries is an error, 2 when there's no log yet.
 
 ## On your PC
 
@@ -141,7 +144,8 @@ Things that differ per PC never go in the repo. Put them in `mpm.local.json` (ne
 {
   "game_dir": "X:\\Steam\\steamapps\\common\\Skyrim Special Edition",
   "spriggit": "X:\\Modding\\Tools\\Spriggit\\Spriggit.CLI.exe",
-  "private_words": ["your Windows user name", "your PC's name"]
+  "private_words": ["your Windows user name", "your PC's name"],
+  "mods_repo": "X:\\Modding\\Repos\\moth-priest-mods"
 }
 ```
 

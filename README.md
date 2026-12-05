@@ -21,6 +21,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
+| `dialogue` | Reads a quest's dialogue written as text and checks it | anywhere |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
@@ -121,6 +122,54 @@ py mpm.py spriggit to-plugin "My Mod text" --out "My Mod rebuilt.esp"
 Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. `to-plugin` never overwrites without `--force`.
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: tested with Spriggit 0.41.0, a Lamp Book plugin rebuilt from its text had the same records and values, but the book text got Windows line breaks, one cell's fields came out in a different order, and the header's record count changed.
+
+### `dialogue`
+
+```
+py mpm.py dialogue check main-quest     # reads main-quest/dialogue/*.md and shows every problem with its file and line
+```
+
+A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
+
+```
+# Quest: MPM_MQ_Quest
+
+| Speaker | Editor ID | Voice type |
+|---|---|---|
+| Luna | MPM_MQ_Luna | FemaleYoungEager |
+
+## MPM_MQ_LunaAskScroll
+> Player: What is the Scroll of the Last Dusk?
+
+Luna: It was my grandmother's. (whispered)
+Luna: She kept it under the lamp.
+when: stage 20-30
+then: stage 40
+flags: once, goodbye
+
+Luna: I told you already.
+when: stage >= 40, global MPM_MQ_ActiveCompanion = 1
+```
+
+- `# Quest:` names the quest. The table names each speaker: the name used in the lines, the NPC's editor ID and its voice type.
+- `##` starts a topic, and `> Player:` is what the player picks.
+- A paragraph of `Luna: ...` lines is one line of dialogue, and each of its lines is one response, said one after the other. `(...)` at the end is a note for the actor. A blank line starts the next one: the game says the first one whose conditions are true.
+- Under it:
+  - `when:` lists conditions that must all be true: `stage 20`, `stage 20-30`, `stage >= 20` (also `=`, `!=`, `<`, `<=`, `>`), `stage done 10`, `stage not done 10`, or `global <editor ID> = 1`.
+  - `then: stage 40` sets the stage when the line ends.
+  - `flags: once, goodbye` means the line is said only once and ends the conversation.
+- Text before the first topic is a note for the reader. A comment on its own line (`<!-- ... -->`) is skipped.
+
+Anything else inside a topic is an error, so a typo never becomes a silently wrong condition. The check also finds:
+- a speaker missing from the table;
+- two speakers in one line;
+- a topic without a prompt or without lines;
+- the same topic twice across files;
+- letters a plugin can't hold.
+
+Notes, which aren't errors: a speaker who says nothing, and a topic that doesn't start with `MPM_`. Read-only.
+
+What comes next (the plan's step 6): building the quest's records from this text through Spriggit, then the voice files. A probe on 5 Dec showed that Spriggit builds a plugin from its own small text files for a quest, a dialogue branch, a topic and its lines, and reads it back the same.
 
 ### `xedit`
 

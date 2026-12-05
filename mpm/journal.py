@@ -85,7 +85,8 @@ def _new_id(folder: str, started: float, command: str) -> str:
 def _short(value: str) -> str:
     """A path by its last name ("H:/Repos/moth-priest-mods/lamp-book" -> "lamp-book"); other text as it is."""
     if "/" in value or "\\" in value:
-        return os.path.basename(value.rstrip("/\\")) or value
+        # both kinds of slash, also on Linux (GitHub's tests), where basename only knows "/"
+        return value.rstrip("/\\").replace("\\", "/").split("/")[-1] or value
     return value
 
 

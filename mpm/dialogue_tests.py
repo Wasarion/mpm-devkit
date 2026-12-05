@@ -1,0 +1,112 @@
+"""In-game tests made from a quest's dialogue text (mpm/dialogue.py), for mpm test (mpm/ingame.py).
+
+One test per line of dialogue whose speaker has a place in the game (mod.json's "dialogue"):
+
+1. the quest is reset and started, at a stage where the line's conditions are false: the player
+   talks to the speaker, and the topic must not be offered (skipped when no stage makes them false);
+2. the quest is reset and started again, at a stage (and with the globals) that make them true:
+   the topic must be offered, the player picks it, says goodbye, and the quest must be at the
+   line's "then:" stage.
+
+The stages tried are the ones the text uses, and 0 (a quest that has just started): the dialogue
+builder makes exactly those, so the console's setstage finds them. Lines that need "stage done" or
+"stage not done" get no test yet (a note says so): a stage being done depends on the way there.
+
+When a topic has several lines, the game says the first whose conditions are true; a test for a
+later line then fails if an earlier line is also true at the stage chosen. That's worth knowing.
+"""
+from __future__ import annotations
+
+from .dialogue import FORM_KEY
+
+CHECK = {"=": lambda a, b: a == b, "!=": lambda a, b: a != b, "<": lambda a, b: a < b,
+         "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, ">=": lambda a, b: a >= b}
+
+
+def _true(conditions, value) -> bool:
+    return all(CHECK[c.op](value, c.value) for c in conditions)
+
+
+def _stages(d) -> list:
+    """The stages the text uses (as the builder makes them), and 0."""
+    used = {c.value for t in d.topics for line in t.lines for c in line.conditions if c.kind == "stage"}
+    used |= {line.then_stage for t in d.topics for line in t.lines if line.then_stage is not None}
+    return sorted(used | {0})
+
+
+def _global_value(conditions):
+    """A value that makes every condition on one global true, or None."""
+    for c in conditions:
+        for v in (c.value, c.value - 1, c.value + 1):
+            if _true(conditions, v):
+                return v
+    return None
+
+
+def _console(command: str) -> dict:
+    # "capture" makes DevBench wait until the command has run: queued without it, a startquest
+    # could run before the resetquest had finished, and the quest stayed stopped (seen on 5 Dec).
+    return {"tool": "console", "args": {"command": command, "capture": True}}
+
+
+def _quest(quest: str, function: str, want) -> dict:
+    return {"tool": "papyrus", "args": {"action": "call", "script": "Quest", "function": function,
+                                        "self": {"form": quest}},
+            "expect": {"returned": want}}
+
+
+def _start(quest: str, stage: int) -> list:
+    """The quest reset, started and at `stage`, checked before anyone talks."""
+    steps = [_console(f"resetquest {quest}"), _console(f"startquest {quest}")]
+    if stage:
+        steps.append(_console(f"setstage {quest} {stage}"))
+    return steps + [_quest(quest, "IsRunning", True), _quest(quest, "GetStage", stage)]
+
+
+def make(dialogues: list, speakers: dict) -> tuple[list, list]:
+    """(tests in mod.json's form, notes on the lines that got none)."""
+    tests, notes = [], []
+    for d in dialogues:
+        stages = _stages(d)
+        for t in d.topics:
+            for line in t.lines:
+                where = f"{d.file}:{line.line}"
+                ref = speakers.get(line.speaker)
+                if not ref:
+                    notes.append(f"{where}: no test: {line.speaker} has no place in the game in mod.json "
+                                 f"(\"dialogue\": {{\"speakers\": {{\"{line.speaker}\": \"<form key or editor ID>\"}}}})")
+                    continue
+                if any(c.kind in ("stage done", "stage not done") for c in line.conditions):
+                    notes.append(f"{where}: no test: it needs a stage done or not done, which a test can't set yet")
+                    continue
+                on_stage = [c for c in line.conditions if c.kind == "stage"]
+                globals_ = {}
+                for c in line.conditions:
+                    if c.kind == "global":
+                        globals_.setdefault(c.what, []).append(c)
+                values = {g: _global_value(cs) for g, cs in globals_.items()}
+                stage_in = next((s for s in stages if _true(on_stage, s)), None)
+                if stage_in is None or None in values.values():
+                    notes.append(f"{where}: no test: no stage or global value the text uses makes its conditions true")
+                    continue
+                stage_out = next((s for s in stages if not _true(on_stage, s)), None) if on_stage else None
+
+                test = {"name": f"dialogue {t.editor_id}: {line.speaker} ({where})"}
+                if FORM_KEY.match(ref):
+                    object_id, plugin = ref.split(":", 1)
+                    test["forms"] = {"speaker": [plugin, f"0x{object_id.upper()}"]}
+                    who = "{speaker}"
+                else:
+                    who = ref
+                steps = []
+                if stage_out is not None:
+                    steps += _start(d.quest, stage_out)
+                    steps += [{"talk": who}, {"topic": t.prompt, "offered": False}, {"bye": True}]
+                steps += _start(d.quest, stage_in)
+                steps += [_console(f"set {g} to {v}") for g, v in values.items()]
+                steps += [{"talk": who}, {"topic": t.prompt, "offered": True}, {"pick": t.prompt}, {"bye": True}]
+                if line.then_stage is not None:
+                    steps.append(_quest(d.quest, "GetStage", line.then_stage))
+                test["steps"] = steps
+                tests.append(test)
+    return tests, notes

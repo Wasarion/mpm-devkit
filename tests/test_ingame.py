@@ -253,6 +253,7 @@ class Tests(unittest.TestCase):
             [{"name": "x", "steps": [{"tool": "wait", "expect": {"a": "~1"}}]}],   # unknown comparison
             [{"name": "x", "forms": {"f": ["only a plugin"]}, "steps": []}],    # a form needs plugin and ID
             [{"name": "x", "steps": [{"tool": "wait", "args": {"f": "{nothing}"}}]}],  # no such form
+            [{"name": "x", "steps": [{"talk": "{nobody}"}]}],                   # no such form to talk to
             [BOOK, BOOK],                                                        # the same name twice
         ]
         for tests in bad:

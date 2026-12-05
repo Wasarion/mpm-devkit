@@ -25,6 +25,25 @@ A mod's tests are in its mod.json, next to its build steps:
 - {"screenshot": "name"} takes a screenshot and keeps it with the test's results.
 A failed step ends its test; the next test still runs.
 
+Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
+- {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
+  and opens the dialogue with them, as the player does.
+- {"topic": "Have you seen any moths tonight?", "offered": true} checks that the topic is in the
+  list (false: that it isn't).
+- {"pick": "Have you seen any moths tonight?"} chooses that topic: it moves the selection to it with
+  the arrow keys and presses E only once the selected entry is that text, so it never picks another.
+  Then it waits for the line to end.
+- {"bye": true} closes the dialogue. A line's "then:" stage is set when the line ends; with the game
+  in the background a line may only end when the dialogue closes, so check stages after "bye".
+The topic order in the menu changes between conversations: steps find a topic by its text.
+
+A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
+text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
+
+    {"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
+
+(a placed reference: a form key from a master, or the editor ID of one of ours).
+
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
 its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
@@ -49,6 +68,22 @@ COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
 NEVER = {("game", "save"), ("game", "delete"), ("recordings", "delete")}
 SAVE_COMMANDS = {"save", "savegame", "qs", "quicksave", "autosave"}
+KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye")
+
+# the dialogue menu, as SKSE's UI functions see it
+DIALOGUE = "Dialogue Menu"
+TOPICS = "_root.DialogueMenu_mc.TopicListHolder.List_mc"
+STATE = "_root.DialogueMenu_mc.eMenuState"     # 1: the topic list is shown
+LIST_SHOWN = 1
+OWNER = "mpm-test"          # DevBench's owner for the keys we press
+TALK_WAIT = 15.0            # seconds for the dialogue to open and show its topics
+ACTIVATE_WAIT = 4.0         # seconds before asking someone again to talk
+LINE_WAIT = 20.0            # seconds for a picked line to end
+PICK_WAIT = 2.0             # seconds for the menu to take a pick (leave its topic list)
+PICK_TRIES = 3
+MENU_POLL = 0.1
+KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
+MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
 
 
 class Refused(mo2sync.Refused):
@@ -120,8 +155,21 @@ def _strings_in(value):
 
 
 def _check_step(test: str, step) -> None:
-    if not isinstance(step, dict) or ("tool" in step) == ("screenshot" in step):
-        _bad(f"test '{test}': every step needs either \"tool\" (a DevBench tool) or \"screenshot\" (a name)")
+    kinds = [k for k in KINDS if isinstance(step, dict) and k in step]
+    if len(kinds) != 1:
+        _bad(f"test '{test}': every step is one of " + ", ".join(f'"{k}"' for k in KINDS) +
+             " (\"tool\" runs a DevBench tool, \"screenshot\" takes a picture; the others are for dialogue)")
+    kind = kinds[0]
+    if kind in ("talk", "pick", "topic"):
+        if not isinstance(step[kind], str) or not step[kind].strip():
+            _bad(f"test '{test}': \"{kind}\" needs " + ("someone to talk to" if kind == "talk" else "the topic's text"))
+        if kind == "topic" and not isinstance(step.get("offered"), bool):
+            _bad(f"test '{test}': a \"topic\" step says \"offered\": true or false")
+        return
+    if kind == "bye":
+        if step["bye"] is not True:
+            _bad(f"test '{test}': \"bye\" is true (it closes the dialogue)")
+        return
     if "screenshot" in step:
         if not isinstance(step["screenshot"], str) or not step["screenshot"].strip() or re.search(r'[\\/:*?"<>|]', step["screenshot"]):
             _bad(f"test '{test}': a screenshot needs a plain name, like \"moths\"")
@@ -152,7 +200,11 @@ def load_tests(folder: str) -> list:
             data = json.load(f)
     except ValueError as e:
         _bad(f"isn't valid JSON ({e})")
-    tests = data.get("tests") if isinstance(data, dict) else None
+    tests = data.get("tests", []) if isinstance(data, dict) else None
+    if isinstance(data, dict) and "dialogue" in data:
+        if not isinstance(tests, list):
+            _bad("\"tests\" is a list of tests, each with a \"name\" and \"steps\"")
+        tests = tests + _dialogue_tests(folder, data["dialogue"])
     if not isinstance(tests, list) or not tests:
         _bad("has no \"tests\" yet: a list of tests, each with a \"name\" and \"steps\"")
     names = set()
@@ -176,10 +228,33 @@ def load_tests(folder: str) -> list:
                 _bad(f"test '{name}': {object_id!r} isn't an object ID like \"0x804\"")
         for step in test["steps"]:
             _check_step(name, step)
-            for text in _strings_in(step.get("args", {})):
+            for text in [*_strings_in(step.get("args", {})), *([step["talk"]] if "talk" in step else [])]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
                         _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
+    return tests
+
+
+def _dialogue_tests(folder: str, settings) -> list:
+    """The tests made from the mod's dialogue text (mpm/dialogue_tests.py)."""
+    from . import dialogue, dialogue_tests     # here, so mpm test without dialogue needn't read it
+    speakers = settings.get("speakers") if isinstance(settings, dict) else None
+    if not isinstance(speakers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in speakers.items()):
+        _bad("\"dialogue\" is {\"speakers\": {\"<name in the text>\": \"<where they stand>\"}}, "
+             "like {\"speakers\": {\"Jonna\": \"01AA62:Skyrim.esm\"}}")
+    text_dir = os.path.join(folder, "dialogue")
+    found, problems = dialogue.check_folder(text_dir) if os.path.isdir(text_dir) else ([], [])
+    errors = [p for p in problems if p.level == "error"]
+    if errors:
+        _bad(f"the dialogue text has {len(errors)} problem(s): run mpm dialogue check first")
+    if not found:
+        _bad(f"\"dialogue\" is set, but there's no dialogue text in {text_dir}")
+    try:
+        tests, notes = dialogue_tests.make(found, speakers)
+    except ValueError as e:
+        _bad(str(e))
+    for note in notes:
+        print(f"  note: {note}")
     return tests
 
 
@@ -271,6 +346,116 @@ def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
     return target
 
 
+# --- dialogue ----------------------------------------------------------------------------------------------
+def _ui(db: DevBench, function: str, path: str):
+    answer = db.tool("papyrus", {"action": "call", "script": "UI", "function": function, "args": [DIALOGUE, path]})
+    return answer.get("returned")
+
+
+def _dialogue_open(db: DevBench) -> bool:
+    return DIALOGUE in (db.tool("menu", {"action": "list"}).get("openMenus") or [])
+
+
+def _key(db: DevBench, key: str) -> None:
+    db.tool("input", {"action": "tap", "device": "keyboard", "key": key, "owner": OWNER})
+
+
+def topics(db: DevBench) -> list:
+    """The topics the open dialogue offers, in the menu's order."""
+    count = _ui(db, "GetInt", f"{TOPICS}.entryList.length") or 0
+    return [_ui(db, "GetString", f"{TOPICS}.entryList.{i}.text") or "" for i in range(count)]
+
+
+def _until(test, seconds: float) -> bool:
+    deadline = time.time() + seconds
+    while True:
+        if test():
+            return True
+        if time.time() > deadline:
+            return False
+        time.sleep(MENU_POLL)
+
+
+def bye(db: DevBench) -> None:
+    if _dialogue_open(db):
+        db.tool("menu", {"action": "close", "name": DIALOGUE})
+        if not _until(lambda: not _dialogue_open(db), 5):
+            raise Failed("the dialogue didn't close")
+
+
+def talk(db: DevBench, ref: str) -> list:
+    """Goes to `ref` and opens the dialogue with them, as the player does. Returns the topics offered."""
+    bye(db)
+    target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
+    db.tool("console", {"command": f"player.moveto {target}", "capture": True})
+    time.sleep(MOVE_PAUSE)
+    # Just after a goodbye someone may still be finishing their farewell and not talk yet (seen in
+    # the game on 5 Dec): ask again every ACTIVATE_WAIT seconds, for TALK_WAIT seconds in all.
+    deadline = time.time() + TALK_WAIT
+    while True:
+        db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "Activate",
+                            "self": {"form": ref}, "args": [{"form": "0x14"}, False]})
+        if _until(lambda: _dialogue_open(db), min(ACTIVATE_WAIT, max(deadline - time.time(), 0))):
+            break
+        if time.time() >= deadline:
+            raise Failed(f"no dialogue opened with {ref} (is it someone who talks, and are they loaded?)")
+    if not _until(lambda: _ui(db, "GetInt", STATE) == LIST_SHOWN, max(deadline - time.time(), ACTIVATE_WAIT)):
+        raise Failed(f"the dialogue with {ref} opened, but never showed its topics")
+    return topics(db)
+
+
+def _offered(names: list) -> str:
+    return "; offered: " + (", ".join(f"'{n}'" for n in names) if names else "nothing")
+
+
+def pick(db: DevBench, prompt: str) -> None:
+    """Chooses the topic `prompt` and waits for the line to end. Presses E only when the selected
+    entry is that topic, so it never picks another one (that could rent a room or open a shop)."""
+    names = topics(db)
+    if prompt not in names:
+        raise Failed(f"'{prompt}' isn't offered{_offered(names)}")
+    want = names.index(prompt)
+    for _ in range(len(names) + 2):
+        selected = _ui(db, "GetInt", f"{TOPICS}.selectedIndex")
+        if selected == want:
+            break
+        _key(db, "Down" if (selected or 0) < want else "Up")
+        time.sleep(KEY_PAUSE)
+    for _ in range(PICK_TRIES):
+        if _ui(db, "GetInt", f"{TOPICS}.selectedIndex") != want or \
+                _ui(db, "GetString", f"{TOPICS}.entryList.{want}.text") != prompt:
+            raise Failed(f"couldn't select '{prompt}' in the dialogue menu, so nothing was picked")
+        _key(db, "E")
+        # Right after the dialogue opens, the menu may still ignore keys (seen in the game on 5 Dec):
+        # a pick that took leaves the topic list (the line is said); one that didn't is tried again.
+        if _until(lambda: not _dialogue_open(db) or _ui(db, "GetInt", STATE) != LIST_SHOWN, PICK_WAIT):
+            break
+    else:
+        raise Failed(f"the dialogue menu didn't take the pick of '{prompt}' ({PICK_TRIES} tries)")
+    if not _until(lambda: not _dialogue_open(db) or _ui(db, "GetInt", STATE) == LIST_SHOWN, LINE_WAIT):
+        print(f"       the line hadn't ended after {LINE_WAIT:.0f} s (it ends when the dialogue closes)")
+
+
+def _dialogue_step(db: DevBench, step: dict, forms: dict) -> str:
+    """Runs a talk/topic/pick/bye step; returns what to show."""
+    if "talk" in step:
+        ref = _fill(step["talk"], forms)
+        names = talk(db, ref)
+        return f"talk to {ref}: {len(names)} topic(s)"
+    if "topic" in step:
+        names = topics(db)
+        there = step["topic"] in names
+        if there != step["offered"]:
+            raise Failed(f"'{step['topic']}' " + ("isn't offered" if not there else "is offered, and shouldn't be") +
+                         _offered(names))
+        return f"'{step['topic']}' " + ("is offered" if there else "isn't offered") + "  ok"
+    if "pick" in step:
+        pick(db, step["pick"])
+        return f"pick '{step['pick']}'"
+    bye(db)
+    return "bye (the dialogue closed)"
+
+
 # --- running ---------------------------------------------------------------------------------------------
 def check_live_profile(link) -> None:
     """While MO2 runs with its Moth Priest plugin, the profile it has open now must be Mod Dev
@@ -321,6 +506,9 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str) -> bool:
                 kept = screenshot(db, shots, os.path.join(out_dir, step["screenshot"]))
                 print(f"  {number}. screenshot -> {kept}")
                 continue
+            if "tool" not in step:
+                print(f"  {number}. {_dialogue_step(db, step, forms)}")
+                continue
             options = _fill(step.get("args", {}), forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
             answer = db.tool(step["tool"], options)
@@ -331,6 +519,11 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str) -> bool:
                     raise Failed(f"{shown}")
     except Failed as e:
         print(f"  FAILED: {e}")
+        if any(k in step for step in test["steps"] for k in ("talk", "pick")):
+            try:
+                bye(db)         # don't leave the next test in the middle of a conversation
+            except Failed:
+                pass
         return False
     print("  passed")
     return True

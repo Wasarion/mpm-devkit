@@ -34,4 +34,5 @@ def run(args, cfg) -> int:
         found = bool(path) and os.path.isfile(path)
         print(f"{what}: {'found' if found else 'not found (for mpm xedit; see the README)'}")
     print(f"Our own plugins (mpm xedit runs on no others): {', '.join(cfg.own_plugins)}")
+    print(f"Journal: {cfg.journal or 'off (on when the kit has mpm.local.json)'}")
     return 0

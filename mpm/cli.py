@@ -6,12 +6,13 @@ A command is a module there with:
     def add_arguments(parser)   its own options
     def run(args, cfg) -> int   0 = fine, 1 = problems found
 New commands only add a file; this one never needs to change.
+Every run is written in the journal (mpm/journal.py), unless the command says RECORDED = False.
 """
 import argparse
 import importlib
 import pkgutil
 
-from . import VERSION, config
+from . import VERSION, config, journal
 from . import commands as commands_pkg
 
 
@@ -36,4 +37,8 @@ def main(argv: list) -> int:
     if not args.command:
         parser.print_help()
         return 0
-    return commands[args.command].run(args, config.load())
+    module = commands[args.command]
+    cfg = config.load()
+    if not getattr(module, "RECORDED", True):
+        return module.run(args, cfg)
+    return journal.recorded(cfg.journal, args.command, args, lambda: module.run(args, cfg))

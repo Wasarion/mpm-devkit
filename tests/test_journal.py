@@ -1,0 +1,160 @@
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import cli, config, journal  # noqa: E402
+from mpm.commands import journal as journal_command  # noqa: E402
+from helpers import write  # noqa: E402
+
+
+def fake_command(code=0, crash=False):
+    """A stand-in command: prints two lines, then returns `code` (or crashes)."""
+    def add_arguments(p):
+        p.add_argument("mod")
+
+    def run(args, cfg):
+        print(f"Checking {args.mod}")
+        if crash:
+            raise RuntimeError("something broke")
+        print(f"{args.mod}: 2 warnings")
+        return code
+    return types.SimpleNamespace(NAME="check", HELP="a fake check", add_arguments=add_arguments, run=run)
+
+
+def run_cli(folder, argv, command=None):
+    """cli.main with only our fake command (plus the real journal command) and the journal in `folder`."""
+    cfg = config.Config(journal=folder)
+    commands = {"check": command or fake_command(), "journal": journal_command}
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.object(config, "load", return_value=cfg), \
+            mock.patch.object(cli, "load_commands", return_value=commands), \
+            redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def entries(folder):
+    with open(os.path.join(folder, "journal.jsonl"), encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+class Recording(unittest.TestCase):
+    def test_a_run_writes_one_entry_and_its_output(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        code, out, _ = run_cli(folder, ["check", "duskwing-moth"], fake_command(code=1))
+        self.assertEqual(code, 1)                                   # the command's own exit code
+        self.assertIn("duskwing-moth: 2 warnings", out)              # still printed as before
+        [entry] = entries(folder)
+        self.assertEqual(entry["command"], "check")
+        self.assertEqual(entry["args"], {"mod": "duskwing-moth"})
+        self.assertEqual(entry["exit"], 1)
+        self.assertEqual(entry["summary"], "duskwing-moth: 2 warnings")   # the last line printed
+        self.assertGreaterEqual(entry["seconds"], 0)
+        with open(os.path.join(folder, entry["output"]), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "Checking duskwing-moth\nduskwing-moth: 2 warnings\n")
+
+    def test_two_runs_in_the_same_second_get_their_own_ids(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        run_cli(folder, ["check", "b"])
+        first, second = entries(folder)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertNotEqual(first["output"], second["output"])
+
+    def test_a_crash_is_recorded_and_still_raised(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        with self.assertRaises(RuntimeError):
+            run_cli(folder, ["check", "lamp-book"], fake_command(crash=True))
+        [entry] = entries(folder)
+        self.assertEqual(entry["exit"], "crash")
+        self.assertIn("RuntimeError: something broke", entry["summary"])
+
+    def test_no_journal_when_it_is_off(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        code, out, _ = run_cli("", ["check", "a"])
+        self.assertEqual(code, 0)
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_a_journal_that_cant_be_written_never_stops_the_command(self):
+        blocked = os.path.join(tempfile.mkdtemp(prefix="mpm-journal-"), "a file, not a folder")
+        write(blocked, "x")
+        code, out, err = run_cli(blocked, ["check", "a"], fake_command(code=0))
+        self.assertEqual(code, 0)
+        self.assertIn("a: 2 warnings", out)
+        self.assertIn("journal", err.lower())
+
+
+class Reading(unittest.TestCase):
+    def test_newest_first_and_a_limit(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        for mod in ("a", "b", "c"):
+            run_cli(folder, ["check", mod])
+        self.assertEqual([e["args"]["mod"] for e in journal.read(folder)], ["c", "b", "a"])
+        self.assertEqual([e["args"]["mod"] for e in journal.read(folder, limit=2)], ["c", "b"])
+
+    def test_a_broken_line_is_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        with open(os.path.join(folder, "journal.jsonl"), "a", encoding="utf-8") as f:
+            f.write("{not json\n")
+        self.assertEqual(len(journal.read(folder)), 1)
+
+    def test_no_journal_yet(self):
+        self.assertEqual(journal.read(tempfile.mkdtemp(prefix="mpm-journal-")), [])
+
+
+class Command(unittest.TestCase):
+    def test_lists_runs_and_isnt_recorded_itself(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "duskwing-moth"], fake_command(code=1))
+        code, out, _ = run_cli(folder, ["journal"])
+        self.assertEqual(code, 0)
+        self.assertIn("check duskwing-moth", out)
+        self.assertIn("duskwing-moth: 2 warnings", out)
+        self.assertEqual(len(entries(folder)), 1)        # reading the journal adds nothing to it
+
+    def test_shows_one_runs_output(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        run_id = entries(folder)[0]["id"]
+        code, out, _ = run_cli(folder, ["journal", "--run", run_id])
+        self.assertEqual(code, 0)
+        self.assertIn("Checking a\na: 2 warnings", out)
+
+    def test_an_unknown_run(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        code, out, _ = run_cli(folder, ["journal", "--run", "nope"])
+        self.assertEqual(code, 2)
+
+    def test_empty_and_off(self):
+        code, out, _ = run_cli(tempfile.mkdtemp(prefix="mpm-journal-"), ["journal"])
+        self.assertIn("nothing in the journal yet", out.lower())
+        code, out, _ = run_cli("", ["journal"])
+        self.assertIn("off", out)
+
+
+class Settings(unittest.TestCase):
+    def test_where_the_journal_goes(self):
+        folder = tempfile.mkdtemp(prefix="mpm-cfg-")
+        path = os.path.join(folder, "mpm.local.json")
+        # no mpm.local.json (this repo, GitHub's tests): off
+        self.assertEqual(config.load(path, env={}).journal, "")
+        # a kit that's set up on a PC: next to mpm.py
+        write(path, "{}")
+        self.assertEqual(config.load(path, env={}).journal, config.DEFAULT_JOURNAL)
+        write(path, '{"journal": "X:\\\\Logs\\\\mpm"}')
+        self.assertEqual(config.load(path, env={}).journal, "X:\\Logs\\mpm")
+        self.assertEqual(config.load(path, env={"MPM_JOURNAL": "Y:\\j"}).journal, "Y:\\j")
+        write(path, '{"journal": ""}')                                    # turned off on purpose
+        self.assertEqual(config.load(path, env={}).journal, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

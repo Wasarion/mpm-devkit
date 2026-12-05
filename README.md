@@ -22,6 +22,7 @@ Only Python's standard library is used, so there is nothing to install.
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
+| `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
 
 ### `release`
 
@@ -132,6 +133,18 @@ It sets `bEnableLogging`, `bEnableTrace` and `bLoadDebugInformation` in a `[Papy
 
 `show` reads `Papyrus.0.log` and changes nothing. The log is mostly other mods' lines, so it prints only the entries about ours: an entry (a time-stamped line plus an error's `stack:` lines under it) that names one of our scripts or one of our plugins (`own_plugins`, default `Moth Priest - *`). Our script names are the `.psc` files in a clone of moth-priest-mods: give it with `--mods <folder>`, `MPM_MODS_REPO` or `"mods_repo"` in `mpm.local.json`. Without one it matches plugin names only, and says so. It ends with a count of our errors and warnings. Exit code 1 when one of our entries is an error, 2 when there's no log yet.
 
+### `journal`
+
+```
+py mpm.py journal                # the latest 20 runs, newest first
+py mpm.py journal -n 50
+py mpm.py journal --run <id>     # everything that run printed
+```
+
+Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, with what, its exit code, how long, the last line it printed) and its whole output in `journal\runs\<id>.txt`. So you, I and a Claude session that wasn't there can all see what ran and what came of it, without the chat. Later, `mpm studio` will show it as a timeline.
+
+The journal is on where the kit is set up on a PC (it has `mpm.local.json`): in a `journal` folder next to `mpm.py`. `"journal"` in `mpm.local.json` puts it elsewhere, and `"journal": ""` turns it off. It's never in the repo (git ignores it), so the paths in it stay on your PC. Reading the journal isn't written in it, and a journal that can't be written never stops a command.
+
 ## On your PC
 
 Clone this repo (or copy it, without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
@@ -153,7 +166,7 @@ Things that differ per PC never go in the repo. Put them in `mpm.local.json` (ne
 
 ## Adding a command
 
-Add one file to `mpm/commands/`, with `NAME`, `HELP`, `add_arguments(parser)` and `run(args, cfg)`. Nothing else needs to change. Add its tests to `tests/`.
+Add one file to `mpm/commands/`, with `NAME`, `HELP`, `add_arguments(parser)` and `run(args, cfg)`. Nothing else needs to change. Its runs are written in the journal on their own; a command that only reads the journal says `RECORDED = False`. Add its tests to `tests/`.
 
 ## Tests
 

@@ -59,6 +59,12 @@ class Config(unittest.TestCase):
             code, text = run("doctor")
         self.assertEqual(code, 0)
         self.assertIn("not found", text)
+        self.assertIn("Journal: off", text)
+
+    def test_doctor_shows_the_journal(self):
+        with mock.patch.object(config, "load", return_value=config.Config(journal="X:\\mpm\\journal")):
+            code, text = run("doctor")
+        self.assertIn("Journal: X:\\mpm\\journal", text)
 
 
 if __name__ == "__main__":

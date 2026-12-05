@@ -2,7 +2,8 @@
 
 It looks, and changes nothing:
     Tools      the game folder, the Creation Kit, the voice tools, Spriggit, xEdit, MO2
-    MO2        the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging
+    MO2        the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging; while
+               MO2 runs, through its Moth Priest plugin: the profile open now, look-only or not
     Mods repo  the moth-priest-mods clone: branch, uncommitted changes, commits not pushed or pulled
     Mods       each mod against its [WIP] mod in MO2: in sync, to deploy, edited in MO2 (to pull),
                and our files left in MO2's overwrite folder
@@ -22,7 +23,7 @@ import os
 import sys
 from dataclasses import dataclass
 
-from . import build, config, mo2sync, papyrus_log, release, xedit
+from . import build, config, mo2live, mo2sync, papyrus_log, release, xedit
 from . import ingame as ingame_mod
 from .commands.doctor import WANTED
 
@@ -86,6 +87,33 @@ def _mo2(m) -> list:
         out.append(Check("MO2", "info", f"Papyrus logging: {papyrus_log.state(folder)}"))
     except OSError:
         pass
+    return out
+
+
+def mo2_live(mo2_exe: str, full: bool = True) -> list:
+    """MO2 while it runs, through its Moth Priest plugin. full=False only says hello, which shows
+    nothing in MO2 (the corner window checks every 2 minutes); full also asks the open profile."""
+    link = mo2live.find(mo2_exe)
+    if link is None:
+        return []
+    try:
+        version = link.hello()
+        out = [Check("MO2", "ok", f"MO2 is running, with the Moth Priest plugin {version} (Claude's MO2 tools work)")]
+        if not full:
+            return out
+        status = link.status()
+    except mo2live.NotRunning as e:
+        return [Check("MO2", "info", f"MO2 isn't running ({e}): Claude's MO2 tools work once it is")]
+    except (mo2live.Failed, ValueError) as e:
+        return out + [Check("MO2", "info", f"MO2's plugin didn't give its status: {e}")]
+    profile = status.get("profile") if isinstance(status, dict) else None
+    if profile == mo2sync.PROFILE:
+        out.append(Check("MO2", "ok", f"MO2 has {mo2sync.PROFILE} open now"))
+    elif profile:
+        out.append(Check("MO2", "warn", f"MO2 has the '{profile}' profile open now: switch to {mo2sync.PROFILE} "
+                                        "before modding"))
+    if isinstance(status, dict) and (status.get("safety") or {}).get("read_only"):
+        out.append(Check("MO2", "info", "The Moth Priest plugin is set to look only: Claude's MO2 tools can't change anything"))
     return out
 
 
@@ -307,8 +335,9 @@ def fetch(repo: str) -> bool:
     return bool(repo) and release._git(repo, "fetch", "--quiet") is not None
 
 
-def checks(cfg, mo2=None, running=None, health=None) -> list:
-    """Every check, in group order. mo2, running and health can be swapped in the tests."""
+def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:
+    """Every check, in group order. mo2, running and health can be swapped in the tests.
+    full=False (the corner window) asks MO2's plugin nothing that shows in MO2's activity list."""
     m = mo2 or mo2sync.instance_mo2(cfg)
     is_open = running or (lambda exe: globals()["running"](exe))
     health = health or (lambda: ingame_mod.DevBench(cfg.devbench, timeout=3).health())
@@ -316,7 +345,7 @@ def checks(cfg, mo2=None, running=None, health=None) -> list:
         game_open = any(is_open(e) for e in xedit.GAME_EXES)
     except Exception:
         game_open = False
-    return (_tools(cfg) + _mo2(m) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
+    return (_tools(cfg) + _mo2(m) + mo2_live(cfg.mo2, full) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
             + kit_copy(config.KIT_DIR, cfg.kit_repo) + ingame(cfg, m, game_open, health)
             + addons(cfg.mods_repo or ""))
 

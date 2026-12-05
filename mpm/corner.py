@@ -209,7 +209,7 @@ class CornerSource:
         return self.studio.live()
 
     def ready(self):
-        return ready.checks(self.cfg)
+        return ready.checks(self.cfg, full=False)      # only hello to MO2: nothing in its activity list
 
 
 class CornerWindow:

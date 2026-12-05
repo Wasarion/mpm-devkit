@@ -27,6 +27,10 @@ mpm.local.json), so the repo and GitHub's tests never keep one. "" turns it off.
 
 "backups" (or MPM_BACKUPS): where `mpm deploy` keeps the MO2 files it replaces. Default: a
 "backups" folder next to mpm.py, the same way as the journal.
+
+"builds" (or MPM_BUILDS): where `mpm build` runs the steps and keeps what it built. Default: a
+"builds" folder next to mpm.py, the same way as the journal (without mpm.local.json: the
+system's temp folder).
 """
 import json
 import os
@@ -36,6 +40,7 @@ KIT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_FILE = os.path.join(KIT_DIR, "mpm.local.json")
 DEFAULT_JOURNAL = os.path.join(KIT_DIR, "journal")
 DEFAULT_BACKUPS = os.path.join(KIT_DIR, "backups")
+DEFAULT_BUILDS = os.path.join(KIT_DIR, "builds")
 
 
 @dataclass
@@ -51,6 +56,7 @@ class Config:
     journal: str = ""       # the journal's folder; "" = no journal
     backups: str = ""       # where mpm deploy keeps what it replaces; "" = the system's temp folder
     mo2_mods: dict = field(default_factory=dict)   # repo mod -> its MO2 mod, for mods without a plugin
+    builds: str = ""        # where mpm build works and keeps its stamps; "" = the system's temp folder
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -101,6 +107,12 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         cfg.backups = data["backups"]
     elif os.path.isfile(path):
         cfg.backups = DEFAULT_BACKUPS
+    if "MPM_BUILDS" in env:
+        cfg.builds = env["MPM_BUILDS"]
+    elif "builds" in data:
+        cfg.builds = data["builds"]
+    elif os.path.isfile(path):
+        cfg.builds = DEFAULT_BUILDS
     if not cfg.game_dir and env is os.environ:
         cfg.game_dir = _registry_game_dir()
     return cfg

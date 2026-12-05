@@ -26,6 +26,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `studio` | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 | `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
 | `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
+| `build` | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
 | `ready` | Is everything ready to mod? The check at the start of a modding session | on the PC where the kit is set up |
 | `corner` | A small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 
@@ -193,6 +194,37 @@ With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py d
 ```
 "mo2_mods": {"main-menu": "[WIP] Moth Priest - Main Menu"}
 ```
+
+### `build`
+
+```
+py mpm.py build duskwing-moth                  # shows which steps would run, and why
+py mpm.py build duskwing-moth --apply          # runs them
+py mpm.py build duskwing-moth --apply --step plugin     # only that step
+py mpm.py build duskwing-moth --again          # every step, even those that are up to date
+```
+
+A mod's recipe is a `mod.json` in its folder (next to `mod`). It lists the steps that make the mod's files from its sources, in order. For example:
+
+```json
+{"build": [
+  {"name": "plugin",
+   "run": ["{python}", "source/make_plugin.py", "{data}", "{work}/vanilla/strings", "source/spawns.json", "{out}/Moth Priest - Duskwing Moth.esp"],
+   "inputs": ["source/make_plugin.py", "source/espw.py", "source/spawns.json"],
+   "outputs": ["Moth Priest - Duskwing Moth.esp"]},
+  {"name": "check", "mpm": ["release", "--check", "{folder}"], "inputs": ["mod/**"]}
+]}
+```
+
+- A step runs a program (`"run"`) or one of mpm's own commands (`"mpm"`).
+- `"inputs"`: the files it reads, in the mod's folder (`**` means any folders). A step runs again only when one of them changed, its own lines in `mod.json` changed, or what it made last time is missing from `mod/`. A step without inputs (a check) runs every time.
+- `"outputs"`: what the program writes into `{out}`, a fresh scratch folder for each run. When the step worked, they are copied into `mod/`; when it failed, nothing is copied and the steps after it don't run.
+- Placeholders: `{python}`, `{out}`, `{work}` (a scratch folder kept between builds, for in-between files such as vanilla extracts), `{folder}` (the mod's folder), `{repo}`, `{name}`, `{game}` and `{data}` (the game folder and its Data folder).
+
+What keeps it safe:
+- Without `--apply` nothing runs.
+- It never replaces a file in `mod/` that the last build didn't make: a plugin the Creation Kit saved (and `mpm pull` brought in), say. It stops and says which file; `--force` replaces it (git still has the old one).
+- The programs run in a scratch folder (`builds\` next to `mpm.py`, or `"builds"` in `mpm.local.json`). What was built is remembered there too, never in the repo. It never commits.
 
 ### `ready`
 

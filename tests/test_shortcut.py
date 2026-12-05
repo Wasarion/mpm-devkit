@@ -64,22 +64,38 @@ class Make(unittest.TestCase):
                              force=force, powershell=self.fake_powershell)
 
     def test_makes_both_shortcuts_and_the_icon(self):
-        made = self.make()
+        made, kept = self.make()
         self.assertEqual(made, [os.path.join(self.desktop, shortcut.NAME), os.path.join(self.start, shortcut.NAME)])
+        self.assertEqual(kept, [])
         self.assertTrue(os.path.isfile(os.path.join(self.builds, shortcut.ICON)))
         [text] = self.scripts
         self.assertIn(self.pythonw.replace("'", "''"), text)
         self.assertIn(os.path.join(self.kit, "mpm.py"), text)
         self.assertIn(" corner", text)
 
-    def test_refuses_to_replace_without_force(self):
+    def test_makes_the_missing_one_and_keeps_the_other(self):
+        old = os.path.join(self.start, shortcut.NAME)
+        write(old, b"old")
+        made, kept = self.make()
+        self.assertEqual(made, [os.path.join(self.desktop, shortcut.NAME)])
+        self.assertEqual(kept, [old])
+        [text] = self.scripts
+        self.assertNotIn(self.start, text)                # the one there wasn't touched
+        with open(old, "rb") as f:
+            self.assertEqual(f.read(), b"old")
+
+    def test_force_replaces_them(self):
         write(os.path.join(self.start, shortcut.NAME), b"old")
-        with self.assertRaises(FileExistsError) as e:
-            self.make()
-        self.assertIn("--force", str(e.exception))
-        self.assertEqual(self.scripts, [])               # nothing made, not even the other one
-        self.make(force=True)
-        self.assertEqual(len(self.scripts), 1)
+        made, kept = self.make(force=True)
+        self.assertEqual(len(made), 2)
+        self.assertEqual(kept, [])
+
+    def test_all_there_makes_nothing(self):
+        for folder in (self.desktop, self.start):
+            write(os.path.join(folder, shortcut.NAME), b"old")
+        made, kept = self.make()
+        self.assertEqual((made, len(kept)), ([], 2))
+        self.assertEqual(self.scripts, [])
 
     def test_no_pythonw(self):
         os.remove(self.pythonw)
@@ -98,21 +114,25 @@ class Command(unittest.TestCase):
     def test_shortcut_makes_them_and_opens_no_window(self):
         with mock.patch.object(shortcut, "on_windows", return_value=True), \
                 mock.patch.object(shortcut, "places", return_value=["D", "S"]), \
-                mock.patch.object(shortcut, "make", return_value=["D\\Moth window.lnk", "S\\Moth window.lnk"]) as make, \
+                mock.patch.object(shortcut, "make", return_value=(["D\\Moth window.lnk"], ["S\\Moth window.lnk"])) as make, \
                 mock.patch.object(corner, "CornerWindow") as window:
             code, text = self.run_cmd()
         self.assertEqual(code, 0, text)
-        self.assertIn("D\\Moth window.lnk", text)
+        self.assertIn("made D\\Moth window.lnk", text)
+        self.assertIn("kept S\\Moth window.lnk", text)
+        self.assertIn("--force", text)                       # says how to replace the one kept
         self.assertFalse(make.call_args.kwargs["force"])
         window.assert_not_called()
 
-    def test_shortcuts_there_already(self):
+    def test_a_copy_that_isnt_set_up_is_named(self):
         with mock.patch.object(shortcut, "on_windows", return_value=True), \
                 mock.patch.object(shortcut, "places", return_value=["D"]), \
-                mock.patch.object(shortcut, "make", side_effect=FileExistsError("D\\Moth window.lnk is there (add --force)")):
+                mock.patch.object(shortcut, "make", return_value=(["D\\Moth window.lnk"], [])), \
+                mock.patch.object(config, "LOCAL_FILE", os.path.join(tempfile.mkdtemp(), "mpm.local.json")):
             code, text = self.run_cmd()
-        self.assertEqual(code, 2, text)
-        self.assertIn("--force", text)
+        self.assertEqual(code, 0, text)
+        self.assertIn("mpm.local.json", text)
+        self.assertIn("this copy", text)
 
     def test_only_on_windows(self):
         with mock.patch.object(shortcut, "on_windows", return_value=False):

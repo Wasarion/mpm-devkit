@@ -260,7 +260,8 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
 - the journal: the latest runs and what came of them; click one for everything it printed;
 - each mod in the moth-priest-mods clone (`"mods_repo"`): its version, the release checks (every 30 seconds), and its plugins: how much of the light range they use and the header's next object ID;
 - the Papyrus log's entries about our mods, as `papyrus-log show` finds them;
-- **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on.
+- **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on;
+- **Dialogue**: for each mod with dialogue written as text (`dialogue/*.md`), its topics and lines: who says what, the note for the actor, when, then and the flags. Each response shows whether its voice file is in the mod ("♪ voice", "♪ no voice yet", or "not built yet" before `dialogue build --apply` gives it a name). Each line shows its test's last result (passed, failed with why, not run yet) or why it has no test. Topics with a failed test open by themselves; the ones you open stay open.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
 

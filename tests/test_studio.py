@@ -178,6 +178,17 @@ class Server(unittest.TestCase):
         _, _, text = self.get("/api/mods")
         self.assertEqual(json.loads(text)["mods"][0]["name"], "book")
 
+    def test_dialogue_as_json(self):
+        repo = self.studio.cfg.mods_repo
+        write(os.path.join(repo, "book", "dialogue", "q.md"),
+              "# Quest: MPM_Q\n\n| Speaker | Editor ID | Voice type |\n|---|---|---|\n| Luna | MPM_Luna | FemaleYoungEager |\n\n"
+              "## MPM_Q_Hello\n> Player: Hello?\n\nLuna: Hello.\n")
+        _, kind, text = self.get("/api/dialogue")
+        self.assertIn("application/json", kind)
+        [mod] = json.loads(text)["dialogue"]
+        self.assertEqual(mod["mod"], "book")
+        self.assertEqual(mod["topics"][0]["editor_id"], "MPM_Q_Hello")
+
     def test_a_runs_output(self):
         run_id = journal.read(self.folder)[0]["id"]
         _, kind, text = self.get(f"/api/run?id={run_id}")

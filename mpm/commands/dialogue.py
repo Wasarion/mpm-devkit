@@ -1,5 +1,6 @@
 """mpm dialogue check <mod>
    mpm dialogue build <mod> [--apply] [--force]
+   mpm dialogue script <mod> [--out FOLDER] [--force]
 
 check: reads the quest dialogue written as text in <mod>/dialogue/*.md and checks it: every line
 the kit doesn't know, a speaker missing from the table, a condition it can't read, a topic twice.
@@ -12,6 +13,11 @@ plugin and the fragment scripts' sources into <builds>/<mod>/dialogue/, and the 
 into <mod>/dialogue/ids.json (commit that file: it keeps every line's ID, and so its voice file
 name, the same in the next build). It never changes the repo's plugin or MO2.
 
+script: the recording list for the built lines: lines.csv (what mpm voice reads) and a page per
+speaker, with each response's voice file name the way the CK names it (mpm/dialogue_voice.py).
+Into <builds>/<mod>/voice/ or --out; refuses to replace them without --force. check also says which
+lines have no voice file in the mod yet, and which voice files no line uses.
+
 The format is in mpm/dialogue.py and the README.
 Exit codes: 0 ok, 1 problems found, 2 refused (no dialogue folder, no Spriggit, no plugin...).
 """
@@ -19,10 +25,10 @@ import os
 import shutil
 import tempfile
 
-from .. import build, dialogue, dialogue_build, mo2sync, spriggit
+from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, spriggit
 
 NAME = "dialogue"
-HELP = "a quest's dialogue written as text: check it, build its records"
+HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record"
 
 
 def add_arguments(p):
@@ -34,6 +40,10 @@ def add_arguments(p):
     b.add_argument("--apply", action="store_true",
                    help="build the plugin into <builds>/<mod>/dialogue/ and save the IDs in dialogue/ids.json")
     b.add_argument("--force", action="store_true", help="replace a plugin built before")
+    s = sub.add_parser("script", help="the lines to record: lines.csv for mpm voice and a page per speaker")
+    s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
+    s.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
+    s.add_argument("--force", action="store_true", help="replace lines.csv and the pages made before")
 
 
 def _check(folder):
@@ -69,9 +79,49 @@ def run(args, cfg) -> int:
         print(f"Dialogue has {errors} problem(s) to fix.")
         return 1
     if args.action == "check":
+        _voice_status(repo, mod, folder, found)
         print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s).")
         return 0
+    if args.action == "script":
+        return _script(args, cfg, mod, folder, found)
     return _build(args, cfg, repo, mod, folder, found)
+
+
+def _voice_status(repo, mod, folder, found):
+    """With ids.json (after a build): the lines with no voice file in the mod, the voice files no line uses."""
+    ids_path = os.path.join(folder, "ids.json")
+    plugins = mo2sync.plugins_of(os.path.join(repo, mod, "mod"))
+    if not os.path.isfile(ids_path) or len(plugins) != 1:
+        return
+    lines, _ = dialogue_voice.voice_lines(found, dialogue_build.load_ids(ids_path))
+    missing, unused = dialogue_voice.compare(os.path.join(repo, mod, "mod"), plugins[0], lines)
+    if missing:
+        print(f"  note: {len(missing)} response(s) have no voice file yet (mpm dialogue script lists them)")
+    for rel in unused:
+        print(f"  note: no line uses the voice file {rel}")
+
+
+def _script(args, cfg, mod, folder, found) -> int:
+    lines, errors = dialogue_voice.voice_lines(found, dialogue_build.load_ids(os.path.join(folder, "ids.json")))
+    for e in errors:
+        print(f"  ERROR {e}")
+    if errors:
+        print(f"{len(errors)} line(s) have no form ID, so no voice file name yet.")
+        return 1
+    out_dir = args.out or os.path.join(build.builds_dir(cfg), mod, "voice")
+    try:
+        made = dialogue_voice.write_script(out_dir, lines, force=args.force)
+    except (OSError, FileExistsError) as e:
+        print(e)
+        return 2
+    for path in made:
+        print(f"  wrote {path}")
+    plugins = mo2sync.plugins_of(os.path.join(os.path.dirname(folder), "mod"))
+    plugin = plugins[0] if len(plugins) == 1 else "<the plugin>"
+    print(f"Record each line as <voice type>\\<file>.wav in {out_dir}, then: "
+          f"mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
+    print(f"{len(lines)} response(s) to record, for {len({x.speaker for x in lines})} speaker(s).")
+    return 0
 
 
 def _build(args, cfg, repo, mod, folder, found) -> int:

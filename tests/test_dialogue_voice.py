@@ -1,0 +1,181 @@
+"""mpm dialogue script: each dialogue line's voice file name, the way the CK names it, and the recording list
+(lines.csv for mpm voice, plus a page per speaker). Plan step 6d.
+
+The name rule was found on 5 Dec from the game itself: Skyrim.esm's lines (INFO -> topic -> quest editor IDs)
+against the names in Skyrim - Voices_en0.bsa. It gave 34,334 of the 34,818 names; the rest belong to lines
+Bethesda deleted or renamed after recording. The examples below are taken from there."""
+import argparse
+import csv
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import config, dialogue, dialogue_voice, voice  # noqa: E402
+from mpm.commands import dialogue as dialogue_command  # noqa: E402
+from helpers import write  # noqa: E402
+from test_dialogue import GOOD  # noqa: E402
+
+PLUGIN = "Moth Priest - Main Quest.esp"
+IDS = {
+    "MPM_MQ_Quest": "000804",
+    "MPM_MQ_LunaAskScroll": "000806",
+    "MPM_MQ_LunaAskScroll|Luna|It was my grandmother's.": "000807",
+    "MPM_MQ_LunaAskScroll|Luna|I told you already.": "000808",
+    "MPM_MQ_ShelurHello": "00080A",
+    "MPM_MQ_ShelurHello|Shelur|An old priest. Leave me be.": "00080B",
+}
+
+
+class Names(unittest.TestCase):
+    def test_short_names_whole(self):
+        # stables / StablesAcceptTopic, Skyrim.esm 00068CF4: quest + topic are 25 letters, nothing cut
+        self.assertEqual(dialogue_voice.file_name("stables", "StablesAcceptTopic", 0x68CF4, 1).lower(),
+                         "stables_stablesaccepttopic_00068cf4_1")
+
+    def test_long_names_cut_to_25(self):
+        # BardsCollegeFlute / BardsCollegeFluteIntroTopic, 000D93DA response 2: quest cut to 10, topic to 15
+        self.assertEqual(dialogue_voice.file_name("BardsCollegeFlute", "BardsCollegeFluteIntroTopic", 0xD93DA, 2)
+                         .lower(), "bardscolle_bardscollegeflu_000d93da_2")
+        # DA03Start / DA03StartLodBranchTopic2: a short quest keeps its 9 letters, the topic gets the other 16
+        self.assertEqual(dialogue_voice.file_name("DA03Start", "DA03StartLodBranchTopic2", 0xE0D45, 1).lower(),
+                         "da03start_da03startlodbran_000e0d45_1")
+
+    def test_a_line_without_a_topic_name(self):
+        self.assertEqual(dialogue_voice.file_name("DialogueMorthalInitialScene", "", 0x4146C, 1).lower(),
+                         "dialoguemo__0004146c_1")
+        self.assertEqual(dialogue_voice.file_name("DialogueRiverwoodSceneA", "", 0x1970A, 1).lower(),
+                         "dialogueriverwoodscenea__0001970a_1")
+
+    def test_our_names_keep_their_case(self):
+        self.assertEqual(dialogue_voice.file_name("MPM_MQ_Quest", "MPM_MQ_LunaAskScroll", 0x807, 1),
+                         "MPM_MQ_Que_MPM_MQ_LunaAskS_00000807_1")
+
+
+def parsed(text=GOOD):
+    return [dialogue.parse(text, "luna.md")[0]]
+
+
+class Lines(unittest.TestCase):
+    def test_one_file_per_response(self):
+        lines, errors = dialogue_voice.voice_lines(parsed(), IDS)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(lines), 4)   # 2 + 1 + 1 responses
+        first = lines[0]
+        self.assertEqual(first.voice_type, "FemaleYoungEager")
+        self.assertEqual(first.file, "MPM_MQ_Que_MPM_MQ_LunaAskS_00000807_1")
+        self.assertEqual(first.text, "It was my grandmother's.")
+        self.assertEqual(first.note, "whispered")
+        self.assertEqual(lines[1].file, "MPM_MQ_Que_MPM_MQ_LunaAskS_00000807_2")
+        self.assertEqual(lines[3].voice_type, "FemaleOrc")
+
+    def test_a_line_not_built_yet(self):
+        ids = {k: v for k, v in IDS.items() if "I told you" not in k}
+        lines, errors = dialogue_voice.voice_lines(parsed(), ids)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("dialogue build", errors[0])
+        self.assertIn("luna.md:", errors[0])
+
+    def test_where_the_game_looks(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        self.assertEqual(dialogue_voice.game_path(PLUGIN, lines[0]),
+                         os.path.join("Sound", "Voice", PLUGIN, "FemaleYoungEager",
+                                      "MPM_MQ_Que_MPM_MQ_LunaAskS_00000807_1.fuz"))
+
+
+class Script(unittest.TestCase):
+    def test_lines_csv_that_mpm_voice_reads(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        read = voice.read_lines(os.path.join(out, "lines.csv"))
+        self.assertEqual([(x.voicetype, x.file, x.text) for x in read],
+                         [(x.voice_type, x.file, x.text) for x in lines])
+        with open(os.path.join(out, "lines.csv"), encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(rows[0]["note"], "whispered")
+        self.assertEqual(rows[0]["speaker"], "Luna")
+
+    def test_a_page_per_speaker(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("What is the Scroll of the Last Dusk?", page)          # what the player asked
+        self.assertIn("It was my grandmother's.", page)
+        self.assertIn("(whispered)", page)
+        self.assertIn("FemaleYoungEager\\MPM_MQ_Que_MPM_MQ_LunaAskS_00000807_1.wav", page)
+        self.assertNotIn("Leave me be", page)                               # Shelur's line is on her page
+        self.assertTrue(os.path.isfile(os.path.join(out, "Shelur.md")))
+
+    def test_refuses_to_overwrite(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with self.assertRaises(FileExistsError):
+            dialogue_voice.write_script(out, lines)
+        dialogue_voice.write_script(out, lines, force=True)
+
+
+class Compare(unittest.TestCase):
+    def test_lines_without_voice_and_voice_without_line(self):
+        mod = tempfile.mkdtemp(prefix="mpm-voicemod-")
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        for line in lines[:3]:
+            write(os.path.join(mod, dialogue_voice.game_path(PLUGIN, line)), b"FUZE")
+        write(os.path.join(mod, "Sound", "Voice", PLUGIN, "FemaleOrc", "MPM_MQ_Old_00000999_1.fuz"), b"FUZE")
+        missing, unused = dialogue_voice.compare(mod, PLUGIN, lines)
+        self.assertEqual([x.file for x in missing], [lines[3].file])
+        self.assertEqual(unused, [os.path.join("FemaleOrc", "MPM_MQ_Old_00000999_1.fuz")])
+
+    def test_case_doesnt_matter(self):
+        mod = tempfile.mkdtemp(prefix="mpm-voicemod-")
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        for line in lines:
+            write(os.path.join(mod, dialogue_voice.game_path(PLUGIN, line).lower()), b"FUZE")
+        self.assertEqual(dialogue_voice.compare(mod, PLUGIN, lines), ([], []))
+
+
+class Command(unittest.TestCase):
+    def a_mod(self, ids=True):
+        folder = tempfile.mkdtemp(prefix="mpm-dlgmod-")
+        write(os.path.join(folder, "mod", PLUGIN), b"TES4")
+        write(os.path.join(folder, "dialogue", "luna.md"), GOOD.encode())
+        if ids:
+            import json
+            write(os.path.join(folder, "dialogue", "ids.json"), json.dumps(IDS).encode())
+        return folder
+
+    def run_cmd(self, action, folder, **kw):
+        args = argparse.Namespace(action=action, mod=folder, out=kw.get("out"), force=kw.get("force", False))
+        cfg = config.Config(builds=tempfile.mkdtemp(prefix="mpm-builds-"))
+        with redirect_stdout(io.StringIO()) as buf:
+            code = dialogue_command.run(args, cfg)
+        return code, buf.getvalue(), cfg
+
+    def test_script_writes_the_recording_list(self):
+        folder = self.a_mod()
+        code, out, cfg = self.run_cmd("script", folder)
+        self.assertEqual(code, 0, out)
+        made = os.path.join(cfg.builds, os.path.basename(folder), "voice")
+        self.assertTrue(os.path.isfile(os.path.join(made, "lines.csv")), out)
+        self.assertIn("4 response(s) to record", out)
+        self.assertIn("mpm voice", out)
+
+    def test_script_needs_the_ids(self):
+        code, out, _ = self.run_cmd("script", self.a_mod(ids=False))
+        self.assertEqual(code, 1, out)
+        self.assertIn("dialogue build", out)
+
+    def test_check_names_lines_without_voice(self):
+        code, out, _ = self.run_cmd("check", self.a_mod())
+        self.assertEqual(code, 0, out)
+        self.assertIn("4 response(s) have no voice file yet", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -102,6 +102,15 @@ def line_key(topic: str, line) -> str:
     return f"{topic}|{line.speaker}|{line.responses[0].text}"
 
 
+def line_keys(topic):
+    """(line, its key in ids.json) for each line of a topic; a second line with the same key gets |2."""
+    seen = {}
+    for line in topic.lines:
+        key = line_key(topic.editor_id, line)
+        seen[key] = seen.get(key, 0) + 1
+        yield line, key + (f"|{seen[key]}" if seen[key] > 1 else "")
+
+
 def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
     """What to write into the text for these dialogues. ids: what ids.json had (key -> hex)."""
     r = Result(ids=dict(ids))   # every ID ids.json had stays in it, so none is ever given to another record
@@ -200,13 +209,8 @@ def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
                 f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nName:\n  TargetLanguage: English\n"
                 f"  Value: {q(t.prompt)}\nBranch: {fk(branch_id)}\nQuest: {quest_fk}\nSubtypeName: CUST\n")
             previous = "Null"
-            seen_keys = {}
             ours = set()
-            for line in t.lines:
-                key = line_key(t.editor_id, line)
-                seen_keys[key] = seen_keys.get(key, 0) + 1
-                if seen_keys[key] > 1:
-                    key += f"|{seen_keys[key]}"
+            for line, key in line_keys(t):
                 info_id = id_for(key, f"{t.editor_id}'s line at {d.file}:{line.line}")
                 ours.add(info_id)
                 r.files[f"{topic_dir}/Responses/{info_id:06X}_{plugin}.yaml"] = _info(

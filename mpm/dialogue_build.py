@@ -1,0 +1,301 @@
+"""Build a quest's dialogue records from the text (mpm/dialogue.py) into a plugin's Spriggit text.
+
+Spriggit (a separate program, see mpm/spriggit.py) turns the plugin into text; this writes the
+dialogue records into that text as the small YAML files Spriggit reads; Spriggit builds the plugin.
+The layout copies what Spriggit 0.41 wrote for an official plugin's dialogue, and what it built and
+read back unchanged from hand-written files (plan step 6a, 5 Dec):
+
+  Quests/<EditorID> - <ID>_<plugin>.yaml               the quest (made only when the plugin has none)
+  DialogBranches/<topic>Branch - <ID>_<plugin>.yaml    one player branch per topic, with the topic first
+  DialogTopics/<topic> - <ID>_<plugin>/RecordData.yaml the topic (DIAL): the player's prompt
+  DialogTopics/<topic> - <ID>_<plugin>/Responses/<ID>_<plugin>.yaml   one line (INFO) each
+
+Form IDs stay the same between builds: they are kept in the mod's dialogue/ids.json (a line's ID
+is in its voice file's name). A record the plugin already has keeps its ID (found by editor ID).
+A line (it has no editor ID) is known by its topic, speaker and first words: change those and it is
+a new line, with a new ID; it needs a new recording anyway.
+
+"then: stage N" becomes a script fragment, as the CK makes them: a small Papyrus script
+(<quest>_TIF_<ID>, extends TopicInfo) that the line runs when it ends. Its source is returned
+with the build; it needs compiling like our other scripts.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass, field
+
+from . import dialogue
+
+FIRST_ID = 0x800          # the first object ID a plugin may use
+LIGHT_LAST = 0xFFF        # a light plugin (ESL flag, "Small") has 0x800-0xFFF
+FULL_LAST = 0xFFFFFF
+OPS = {"=": "EqualTo", "!=": "NotEqualTo", ">": "GreaterThan", ">=": "GreaterThanOrEqualTo",
+       "<": "LessThan", "<=": "LessThanOrEqualTo"}
+FLAG_NAMES = {"goodbye": "Goodbye", "once": "SayOnce"}
+
+_FORMKEY = re.compile(r"^FormKey:\s*([0-9A-Fa-f]{6}):(.+?)\s*$", re.M)
+_EDITORID = re.compile(r"^EditorID:\s*(.+?)\s*$", re.M)
+
+
+@dataclass
+class Record:
+    form_id: int
+    editor_id: str
+    path: str        # relative to the text folder: the record's file, or its folder's RecordData.yaml
+
+
+@dataclass
+class Result:
+    ids: dict = field(default_factory=dict)          # what ids.json keeps: key -> "000804"
+    files: dict = field(default_factory=dict)        # relative path -> YAML text, to write
+    remove: list = field(default_factory=list)       # relative paths (files or folders) to take away first
+    scripts: dict = field(default_factory=dict)      # fragment script name -> Papyrus source
+    errors: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+    new: int = 0                                     # how many new form IDs
+
+
+def q(text: str) -> str:
+    """A YAML string in double quotes: safe for any text a line can hold (colons, #, quotes)."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def read_text(text_dir: str):
+    """(plugin name, light?, {form ID: Record}) from a plugin's Spriggit text (only our plugin's records)."""
+    with open(os.path.join(text_dir, "RecordData.yaml"), encoding="utf-8") as f:
+        head = f.read()
+    m = re.search(r"^ModKey:\s*(.+?)\s*$", head, re.M)
+    if not m:
+        raise ValueError(f"{text_dir} isn't a plugin's Spriggit text (its RecordData.yaml has no ModKey)")
+    plugin = m.group(1)
+    header = head.split("ModHeader:", 1)[1] if "ModHeader:" in head else ""
+    flags = re.search(r"^  Flags:\n((?:  - .+\n?)+)", header, re.M)    # the header's own flags list
+    light = bool(flags and re.search(r"^  - Small\s*$", flags.group(1), re.M))
+    records = {}
+    for top, dirs, files in os.walk(text_dir):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith(".yaml") or top == text_dir:
+                continue
+            path = os.path.join(top, name)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            fk = _FORMKEY.search(text)
+            if not fk or fk.group(2).lower() != plugin.lower():
+                continue
+            eid = _EDITORID.search(text)
+            records[int(fk.group(1), 16)] = Record(int(fk.group(1), 16), eid.group(1) if eid else "",
+                                                   os.path.relpath(path, text_dir).replace("\\", "/"))
+    return plugin, light, records
+
+
+def _owner(rel: str) -> str:
+    """The folder a record lives in when it's a topic or one of its lines, else the record's file."""
+    parts = rel.split("/")
+    return "/".join(parts[:2]) if parts[0] == "DialogTopics" else rel
+
+
+def line_key(topic: str, line) -> str:
+    return f"{topic}|{line.speaker}|{line.responses[0].text}"
+
+
+def plan(text_dir: str, dialogues: list, ids: dict) -> Result:
+    """What to write into the text for these dialogues. ids: what ids.json had (key -> hex)."""
+    r = Result(ids=dict(ids))   # every ID ids.json had stays in it, so none is ever given to another record
+    plugin, light, records = read_text(text_dir)
+    by_eid = {rec.editor_id: rec for rec in records.values() if rec.editor_id}
+    last = LIGHT_LAST if light else FULL_LAST
+    taken = set(records) | {int(v, 16) for v in ids.values()}
+    next_id = [max(taken | {FIRST_ID - 1}) + 1]
+
+    def fk(form_id: int) -> str:
+        return f"{form_id:06X}:{plugin}"
+
+    def new_id(key: str, what: str) -> int:
+        if next_id[0] > last:
+            r.errors.append(f"no form ID left for {what}: a light plugin has 0x800-0xFFF only"
+                            if light else f"no form ID left for {what}")
+            return 0
+        got = next_id[0]
+        next_id[0] += 1
+        r.new += 1
+        r.ids[key] = f"{got:06X}"
+        return got
+
+    replaced = set()   # owners (topic folders) the text takes over
+
+    def id_for(key: str, what: str, editor_id: str = "") -> int:
+        """The record's ID: the plugin's own (by editor ID), else the one ids.json kept, else a new one."""
+        if editor_id and editor_id in by_eid:
+            rec = by_eid[editor_id]
+            r.ids[key] = f"{rec.form_id:06X}"
+            return rec.form_id
+        if key in ids:
+            got = int(ids[key], 16)
+            rec = records.get(got)
+            if rec and _owner(rec.path) not in replaced:
+                r.errors.append(f"{what}: its ID {ids[key]} (in ids.json) is now used by "
+                                f"{rec.editor_id or rec.path} in the plugin")
+            r.ids[key] = ids[key]
+            return got
+        return new_id(key, what)
+
+    for d in dialogues:
+        # the speakers and globals the lines name must be in the plugin (or be a master's form key)
+        speakers = {}
+        for s in d.speakers.values():
+            if dialogue.FORM_KEY.match(s.editor_id):
+                number, master = s.editor_id.split(":", 1)
+                speakers[s.name] = f"{number.upper()}:{master}"
+            elif s.editor_id in by_eid:
+                speakers[s.name] = fk(by_eid[s.editor_id].form_id)
+            else:
+                r.errors.append(f"{d.file}: {s.name}'s NPC {s.editor_id} isn't in {plugin} "
+                                "(make the NPC first, or give a master's form key)")
+        globals_ = {}
+        for t in d.topics:
+            for line in t.lines:
+                for c in line.conditions:
+                    if c.kind == "global" and c.what not in globals_:
+                        if c.what in by_eid:
+                            globals_[c.what] = fk(by_eid[c.what].form_id)
+                        else:
+                            r.errors.append(f"{d.file}:{line.line}: the global {c.what} isn't in {plugin}")
+        # topics the plugin has already (from an earlier build, or the CK): the text replaces them
+        for t in d.topics:
+            if t.editor_id in by_eid:
+                owner = _owner(by_eid[t.editor_id].path)
+                replaced.add(owner)
+        # the quest
+        made_quest = d.quest not in by_eid
+        quest_id = id_for(d.quest, f"quest {d.quest}", d.quest)
+        if made_quest:
+            stages = sorted({c.value for t in d.topics for line in t.lines for c in line.conditions
+                             if c.kind != "global"} |
+                            {line.then_stage for t in d.topics for line in t.lines if line.then_stage is not None})
+            body = f"FormKey: {fk(quest_id)}\nEditorID: {d.quest}\n"
+            if stages:
+                body += "Stages:\n" + "".join(f"- Index: {n}\n  LogEntries:\n  - Flags: []\n" for n in stages)
+            body += "NextAliasID: 0\n"
+            r.files[f"Quests/{d.quest} - {quest_id:06X}_{plugin}.yaml"] = body
+            r.notes.append(f"quest {d.quest} is new: open it in the CK to give it its start, journal and aliases")
+        quest_fk = fk(quest_id)
+
+        for t in d.topics:
+            branch_eid = t.editor_id + "Branch"
+            branch_id = id_for(branch_eid, f"branch {branch_eid}", branch_eid)
+            topic_id = id_for(t.editor_id, f"topic {t.editor_id}", t.editor_id)
+            if branch_eid in by_eid:
+                r.remove.append(by_eid[branch_eid].path)
+            if t.editor_id in by_eid:
+                r.remove.append(_owner(by_eid[t.editor_id].path))
+            topic_dir = f"DialogTopics/{t.editor_id} - {topic_id:06X}_{plugin}"
+            r.files[f"DialogBranches/{branch_eid} - {branch_id:06X}_{plugin}.yaml"] = (
+                f"FormKey: {fk(branch_id)}\nEditorID: {branch_eid}\nQuest: {quest_fk}\nCategory: Player\n"
+                f"Flags:\n- TopLevel\nStartingTopic: {fk(topic_id)}\n")
+            r.files[f"{topic_dir}/RecordData.yaml"] = (
+                f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nName:\n  TargetLanguage: English\n"
+                f"  Value: {q(t.prompt)}\nBranch: {fk(branch_id)}\nQuest: {quest_fk}\nSubtypeName: CUST\n")
+            previous = "Null"
+            seen_keys = {}
+            ours = set()
+            for line in t.lines:
+                key = line_key(t.editor_id, line)
+                seen_keys[key] = seen_keys.get(key, 0) + 1
+                if seen_keys[key] > 1:
+                    key += f"|{seen_keys[key]}"
+                info_id = id_for(key, f"{t.editor_id}'s line at {d.file}:{line.line}")
+                ours.add(info_id)
+                r.files[f"{topic_dir}/Responses/{info_id:06X}_{plugin}.yaml"] = _info(
+                    fk(info_id), previous, line, speakers.get(line.speaker, ""), quest_fk, globals_,
+                    d.quest, info_id, r.scripts)
+                previous = fk(info_id)
+            if t.editor_id in by_eid:   # lines the plugin had in this topic that the text doesn't
+                owner = _owner(by_eid[t.editor_id].path)
+                for rec in records.values():
+                    if _owner(rec.path) == owner and rec.path.split("/")[2:3] == ["Responses"] \
+                            and rec.form_id not in ours:
+                        r.notes.append(f"{t.editor_id}: the line {rec.form_id:06X} in the plugin isn't in the "
+                                       "text, so it goes (made in the CK? write it into the text)")
+    return r
+
+
+def _info(form_key, previous, line, speaker_fk, quest_fk, globals_, quest, info_id, scripts) -> str:
+    out = [f"FormKey: {form_key}"]
+    if line.then_stage is not None:
+        name = f"{quest}_TIF_{info_id:06X}"
+        scripts[name] = fragment_script(name, line.then_stage)
+        out += ["VirtualMachineAdapter:", "  Scripts:", f"  - Name: {name}", "  ScriptFragments:",
+                "    MutagenObjectType: ScriptFragments", f"    FileName: {name}", "    OnEnd:",
+                "      ExtraBindDataVersion: 1", f"      ScriptName: {name}", "      FragmentName: Fragment_0"]
+    if line.flags:
+        out += ["Flags:", "  Flags:"] + [f"  - {FLAG_NAMES[f]}" for f in sorted(line.flags)]
+    out += [f"PreviousDialog: {previous}", "FavorLevel: None", "Responses:"]
+    for n, resp in enumerate(line.responses, 1):
+        out += ["- EmotionValue: 50", f"  ResponseNumber: {n}", "  Text:", "    TargetLanguage: English",
+                f"    Value: {q(resp.text)}", f"  ScriptNotes: {q(resp.note)}", "  Edits: ''"]
+    out.append("Conditions:")
+    conds = [("GetIsIDConditionData", [f"Object: {speaker_fk}"], "=", 1)] if speaker_fk else []
+    for c in line.conditions:
+        if c.kind == "stage":
+            conds.append(("GetStageConditionData", [f"Quest: {quest_fk}"], c.op, c.value))
+        elif c.kind in ("stage done", "stage not done"):
+            conds.append(("GetStageDoneConditionData", [f"Quest: {quest_fk}", f"Stage: {c.value}"], "=",
+                          1 if c.kind == "stage done" else 0))
+        else:
+            conds.append(("GetGlobalValueConditionData", [f"Global: {globals_.get(c.what, '')}"], c.op, c.value))
+    for kind, fields, op, value in conds:
+        out += ["- MutagenObjectType: ConditionFloat", f"  CompareOperator: {OPS[op]}", "  Data:",
+                f"    MutagenObjectType: {kind}"] + [f"    {x}" for x in fields] + [f"  ComparisonValue: {value}"]
+    return "\n".join(out) + "\n"
+
+
+def fragment_script(name: str, stage: int) -> str:
+    """The Papyrus source of a line's fragment, in the CK's own layout (it reads these back)."""
+    return (";BEGIN FRAGMENT CODE - Do not edit anything between this and the end comment\n"
+            ";NEXT FRAGMENT INDEX 1\n"
+            f"Scriptname {name} Extends TopicInfo Hidden\n\n"
+            ";BEGIN FRAGMENT Fragment_0\n"
+            "Function Fragment_0(ObjectReference akSpeakerRef)\n"
+            "Actor akSpeaker = akSpeakerRef as Actor\n"
+            ";BEGIN CODE\n"
+            f"GetOwningQuest().SetStage({stage})\n"
+            ";END CODE\n"
+            "EndFunction\n"
+            ";END FRAGMENT\n\n"
+            ";END FRAGMENT CODE - Do not edit anything between this and the beginning comment\n")
+
+
+def write(text_dir: str, result: Result) -> None:
+    """Apply the plan to the text folder (a scratch copy: Spriggit builds the plugin from it)."""
+    for rel in result.remove:
+        path = os.path.join(text_dir, *rel.split("/"))
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.isfile(path):
+            os.remove(path)
+    for rel, text in result.files.items():
+        path = os.path.join(text_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+
+def load_ids(path: str) -> dict:
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_ids(path: str, ids: dict, apply: bool) -> bool:
+    """Write ids.json (sorted, one key a line, so a pull request shows each new ID). Only with apply."""
+    if not apply:
+        return False
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(dict(sorted(ids.items())), f, indent=1, ensure_ascii=False)
+        f.write("\n")
+    return True

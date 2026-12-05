@@ -7,13 +7,23 @@ It looks, and changes nothing:
     Mods       each mod against its [WIP] mod in MO2: in sync, to deploy, edited in MO2 (to pull),
                and our files left in MO2's overwrite folder
     Programs   which of our programs are open
+    Kit        whether this copy of the kit matches GitHub's main (with "kit_repo" set)
+    In game    SKSE, and DevBench on in Mod Dev (for `mpm test`); with the game open, whether it answers
+    Python     the add-ons (Pillow, numpy...) the mods' build scripts import, installed or not
+`mpm ready --fetch` asks GitHub first (git fetch: only what GitHub has is fetched, nothing here
+changes), so "not pulled yet" and the kit check are up to date. The Claude session-start hook
+in moth-priest-mods runs it that way.
 Each check is ok, info, warn (worth a look) or bad (blocks modding). The corner window
 (`mpm corner`) shows the same checks.
 """
+import ast
+import importlib.util
 import os
+import sys
 from dataclasses import dataclass
 
-from . import mo2sync, papyrus_log, release, xedit
+from . import build, config, mo2sync, papyrus_log, release, xedit
+from . import ingame as ingame_mod
 from .commands.doctor import WANTED
 
 ORDER = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
@@ -162,11 +172,153 @@ def _programs(is_open) -> list:
     return out or [Check("Programs", "info", "None of our programs is open")]
 
 
-def checks(cfg, mo2=None, running=None) -> list:
-    """Every check, in group order. mo2 and running can be swapped in the tests."""
+# --- the kit itself ------------------------------------------------------------------------------
+NOT_COPIED = ("tests/", ".github/")     # the kit's files that stay in the clone
+
+
+def _same(path: str, blob: str) -> bool:
+    """Is this file the version git keeps as blob? Text copied on Windows may have CRLF line ends."""
+    with open(path, "rb") as f:
+        data = f.read()
+    return blob in (mo2sync.git_blob(data), mo2sync.git_blob(data.replace(b"\r\n", b"\n")))
+
+
+def kit_copy(kit_dir: str, kit_repo: str, ref: str = "origin/main") -> list:
+    """Does the kit we run match GitHub's main? kit_repo is a clone of mpm-devkit."""
+    if not kit_repo:
+        return [Check("Kit", "info", "Can't tell if the kit is up to date: set \"kit_repo\" in mpm.local.json "
+                                     "to your mpm-devkit clone")]
+    if os.path.normcase(os.path.abspath(kit_dir)) == os.path.normcase(os.path.abspath(kit_repo)):
+        return [Check("Kit", "info", "Running from the mpm-devkit clone itself")]
+    listing = release._git(kit_repo, "ls-tree", "-r", ref)
+    if listing is None:
+        return [Check("Kit", "warn", f"Can't read {ref} in {kit_repo} (\"kit_repo\" in mpm.local.json)")]
+    differ = []
+    for line in listing.decode("utf-8", "replace").splitlines():
+        info, _, path = line.partition("\t")
+        blob = info.split()[2]
+        if path.startswith(NOT_COPIED):
+            continue
+        local = os.path.join(kit_dir, *path.split("/"))
+        if not os.path.isfile(local) or not _same(local, blob):
+            differ.append(path)
+    if differ:
+        return [Check("Kit", "warn", f"This copy of the kit differs from GitHub's main in {len(differ)} file(s) "
+                                     f"(e.g. {differ[0]}): copy it again")]
+    return [Check("Kit", "ok", "The kit matches GitHub's main")]
+
+
+# --- in-game testing -------------------------------------------------------------------------------
+DEVBENCH_DLL = os.path.join("SKSE", "Plugins", "devbench.dll")
+
+
+def ingame(cfg, m, game_open: bool, health) -> list:
+    """SKSE and DevBench, which `mpm test` needs. health() asks DevBench; called only with the game open."""
+    out = []
+    game = cfg.game_dir
+    if game and os.path.isdir(game):
+        if os.path.isfile(os.path.join(game, "skse64_loader.exe")):
+            out.append(Check("In game", "ok", "SKSE found"))
+        else:
+            out.append(Check("In game", "warn", "SKSE (skse64_loader.exe) isn't in the game folder: "
+                                                "DevBench and mpm test need it"))
+    try:
+        on = mo2sync.PROFILE in m.profiles() and m.profiles()[mo2sync.PROFILE]
+    except OSError:
+        on = set()
+    devbench = sorted(name for name in on or () if os.path.isfile(os.path.join(m.mod_dir(name), DEVBENCH_DLL)))
+    if not devbench:
+        out.append(Check("In game", "warn", f"DevBench isn't on in {mo2sync.PROFILE}: mpm test needs it "
+                                            "(Nexus mod 181326)"))
+        return out
+    out.append(Check("In game", "ok", f"DevBench is on in {mo2sync.PROFILE}"))
+    if game_open:
+        try:
+            health()
+            out.append(Check("In game", "ok", "DevBench answers in the running game"))
+        except ingame_mod.Refused:
+            out.append(Check("In game", "warn", "The game is open but DevBench doesn't answer (still loading? "
+                                                "started from MO2's Mod Dev?)"))
+    return out
+
+
+# --- Python add-ons for the builds -----------------------------------------------------------------
+PIP_NAMES = {"PIL": "Pillow", "yaml": "PyYAML", "cv2": "opencv-python", "skimage": "scikit-image"}
+
+
+def _imports(path: str) -> set:
+    try:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module.split(".")[0])
+    return found
+
+
+def addons_needed(repo: str) -> dict:
+    """{pip name: [mods]}: what the mods' build scripts import that isn't Python's own or the mod's own."""
+    needed = {}
+    for name in sorted(os.listdir(repo)) if os.path.isdir(repo) else []:
+        folder = os.path.join(repo, name)
+        if not os.path.isfile(os.path.join(folder, build.RECIPE)):
+            continue
+        try:
+            steps = build.load_recipe(folder)
+        except build.Refused:
+            continue
+        scripts = {p for s in steps for p in list(s.run) + list(s.inputs) if p.endswith(".py")}
+        for script in sorted(scripts):
+            path = os.path.join(folder, *script.split("/"))
+            own = {f[:-3] for f in os.listdir(os.path.dirname(path))} if os.path.isdir(os.path.dirname(path)) else set()
+            for module in _imports(path):
+                if module in sys.stdlib_module_names or module in own:
+                    continue
+                pip = PIP_NAMES.get(module, module)
+                if name not in needed.setdefault(pip, []):
+                    needed[pip].append(name)
+    return needed
+
+
+def _installed(module: str) -> bool:
+    return importlib.util.find_spec(module) is not None
+
+
+def addons(repo: str, installed=_installed) -> list:
+    needed = addons_needed(repo)
+    if not needed:
+        return []
+    module_of = {pip: module for module, pip in PIP_NAMES.items()}
+    missing = [pip for pip in needed if not installed(module_of.get(pip, pip))]
+    if missing:
+        return [Check("Python", "warn", "Not installed, but " + "; ".join(f"{', '.join(needed[p])} build(s) need {p}"
+                                                                          for p in missing)
+                      + f": py -m pip install {' '.join(missing)}")]
+    return [Check("Python", "ok", "Add-ons the builds need are installed: " + ", ".join(sorted(needed)))]
+
+
+def fetch(repo: str) -> bool:
+    """Ask GitHub what's new (git fetch). Changes nothing in the working files."""
+    return bool(repo) and release._git(repo, "fetch", "--quiet") is not None
+
+
+def checks(cfg, mo2=None, running=None, health=None) -> list:
+    """Every check, in group order. mo2, running and health can be swapped in the tests."""
     m = mo2 or mo2sync.instance_mo2(cfg)
     is_open = running or (lambda exe: globals()["running"](exe))
-    return _tools(cfg) + _mo2(m) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
+    health = health or (lambda: ingame_mod.DevBench(cfg.devbench, timeout=3).health())
+    try:
+        game_open = any(is_open(e) for e in xedit.GAME_EXES)
+    except Exception:
+        game_open = False
+    return (_tools(cfg) + _mo2(m) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
+            + kit_copy(config.KIT_DIR, cfg.kit_repo) + ingame(cfg, m, game_open, health)
+            + addons(cfg.mods_repo or ""))
 
 
 def worst(found: list) -> str:

@@ -39,6 +39,9 @@ profile's Skyrim.ini (sScreenShotBaseName).
 
 "corner": which corner of the screen `mpm corner` opens in: top-left (the default), top-right,
 bottom-left or bottom-right. Once you drag the window somewhere, it opens there next time.
+
+"kit_repo": your clone of mpm-devkit. `mpm ready` then says whether this copy of the kit
+matches GitHub's main (when the kit runs from a copy, not from the clone).
 """
 import json
 import os
@@ -69,6 +72,7 @@ class Config:
     devbench: str = DEFAULT_DEVBENCH    # DevBench in the running game, for mpm test
     screenshots: str = ""   # where the game writes screenshots; "" = found from Skyrim.ini
     corner: str = ""        # where mpm corner opens; "" = top-left
+    kit_repo: str = ""      # a clone of mpm-devkit, so mpm ready can tell if this copy is up to date
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -108,6 +112,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         devbench=env.get("MPM_DEVBENCH") or data.get("devbench") or DEFAULT_DEVBENCH,
         screenshots=data.get("screenshots", ""),
         corner=data.get("corner", ""),
+        kit_repo=data.get("kit_repo", ""),
         source=path if data else "",
     )
     if "MPM_JOURNAL" in env:

@@ -262,6 +262,7 @@ What keeps it safe: it runs only when MO2 has the Mod Dev profile open and a sav
 
 ```
 py mpm.py ready
+py mpm.py ready --fetch     # ask GitHub what's new first
 ```
 
 The check at the start of a modding session. It looks, and changes nothing:
@@ -270,6 +271,11 @@ The check at the start of a modding session. It looks, and changes nothing:
 - **Mods repo**: the branch, files changed and not committed, commits not pushed or pulled.
 - **Mods**: each mod against its `[WIP]` mod in MO2: in sync, to deploy, edited in MO2 (to pull), files only in MO2, and our files left in MO2's overwrite folder.
 - **Programs**: which of our programs are open.
+- **Kit**: whether this copy of the kit matches GitHub's `main`, file by file. It needs `"kit_repo"` in `mpm.local.json`: your clone of mpm-devkit.
+- **In game**: SKSE in the game folder, and DevBench on in Mod Dev, which `mpm test` needs. With the game open, it also checks that DevBench answers.
+- **Python**: the add-ons (Pillow, numpy...) that the mods' build scripts import, and whether they're installed. If one is missing, it gives the `pip install` line.
+
+`--fetch` runs `git fetch` in the mods repo and the kit clone first. That asks GitHub what's new and changes none of your files, so "commits not pulled yet" and the kit check are up to date. The Claude session-start hook in moth-priest-mods runs `ready --fetch` when a Claude session opens there, and opens the corner window.
 
 Each line is marked `ok`, `LOOK` (worth a look; what to do is in the line) or `STOP` (blocks modding). It ends with "Ready to mod." (exit 0) or "Not ready: ..." (exit 1).
 

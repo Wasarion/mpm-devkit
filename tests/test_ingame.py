@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, ingame, mo2sync, papyrus_log  # noqa: E402
+from mpm import cli, config, ingame, mo2sync, papyrus_log, testrun  # noqa: E402
 from helpers import write  # noqa: E402
 
 PLUGIN = "Moth Priest - Test Moth.esp"
@@ -203,6 +203,40 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(kept), 1, text)
         self.assertTrue(kept[0].endswith("the moth.png"))
         self.assertIn(kept[0], text)
+
+    def results(self):
+        """The results.json of the newest test run (for the studio and the corner window)."""
+        runs = testrun.latest(self.builds)
+        self.assertEqual(len(runs), 1)
+        return runs[0]
+
+    def test_results_are_kept_for_the_studio(self):
+        self.fake.answers["wait"] = lambda body: (409, {"error": "hostiles nearby"})
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        d = self.results()
+        self.assertEqual((d["mod"], d["state"], d["passed"], d["failed"]), ("moth", "done", 1, 1))
+        moths, book = d["tests"]
+        self.assertEqual(moths["state"], "failed")
+        self.assertIn("hostiles nearby", moths["failure"])
+        self.assertEqual(moths["steps"][-1]["state"], "failed")
+        self.assertTrue(moths["steps"][-1]["text"].startswith("wait"))
+        self.assertEqual(book["state"], "passed")
+        self.assertEqual({s["state"] for s in book["steps"]}, {"ok"})
+
+    def test_a_screenshot_is_listed_in_the_results(self):
+        def capture(body):
+            write(os.path.join(self.shots, "Step-SkyrimSE001.png"), b"\x89PNG picture")
+            return 504, {"error": "no new screenshot appeared within 3000ms"}
+        self.fake.answers["capture"] = capture
+        self.recipe([{"name": "picture", "steps": [{"screenshot": "the moth"}]}])
+        self.run_cli("moth")
+        self.assertEqual(self.results()["tests"][0]["screenshots"], ["picture/the moth.png"])
+
+    def test_a_refusal_before_the_tests_leaves_no_results(self):
+        self.fake.state = {"playerLoaded": False}
+        self.run_cli("moth")
+        self.assertEqual(testrun.latest(self.builds), [])
 
     def test_a_screenshot_that_never_appears(self):
         self.recipe([{"name": "picture", "steps": [{"screenshot": "the moth"}]}])

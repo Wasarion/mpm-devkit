@@ -15,11 +15,18 @@ from mpm import config, corner, ready  # noqa: E402
 from mpm.commands import corner as corner_command  # noqa: E402
 
 
-def live(running=(), journal=(), papyrus=None, pc=None):
+def live(running=(), journal=(), papyrus=None, pc=None, tests=()):
     return {"kit": "0.1.0", "pc": pc or {"game": False, "mo2": True, "ck": False, "xedit": False,
                                          "papyrus_logging": "off"},
             "running": list(running), "journal": list(journal),
-            "papyrus": papyrus or {"written": None, "entries": [], "errors": 0, "warnings": 0}}
+            "papyrus": papyrus or {"written": None, "entries": [], "errors": 0, "warnings": 0},
+            "tests": list(tests)}
+
+
+def test_run(state="done", passed=2, failed=0, tests=None):
+    return {"mod": "lamp-book", "run": "20261205-213000", "started": "2026-12-05 21:30:00", "state": state,
+            "passed": passed, "failed": failed, "papyrus_errors": [],
+            "tests": tests or [{"name": "opens", "state": "passed", "steps": [], "steps_planned": 1}]}
 
 
 OK = [ready.Check("Tools", "ok", "Game folder found"), ready.Check("Mods", "ok", "book: in sync")]
@@ -67,6 +74,33 @@ class View(unittest.TestCase):
         self.assertIn("MO2", v["programs_on"])
         self.assertNotIn("CK", v["programs_on"])
         self.assertIn("Papyrus log on", v["programs_on"])
+
+    def test_the_last_test_run(self):
+        v = corner.view(live(tests=[test_run()]), OK)
+        self.assertEqual(v["tests"], "Tests: lamp-book 2/2 passed (21:30)")
+        self.assertEqual(v["tests_status"], "ok")
+        self.assertEqual(v["tests_failed"], "")
+
+    def test_a_failed_test_is_named(self):
+        tests = [{"name": "opens", "state": "passed", "steps": []},
+                 {"name": "moths at night", "state": "failed", "failure": "count = 0, wanted >= 1", "steps": []}]
+        v = corner.view(live(tests=[test_run(passed=1, failed=1, tests=tests)]), OK)
+        self.assertEqual(v["tests"], "Tests: lamp-book 1/2 passed (21:30)")
+        self.assertEqual(v["tests_status"], "bad")
+        self.assertEqual(v["tests_failed"], "✗ moths at night: count = 0, wanted >= 1")
+
+    def test_no_tests_run_yet(self):
+        v = corner.view(live(), OK)
+        self.assertEqual(v["tests"], "")
+
+    def test_a_test_run_going_shows_its_step(self):
+        tests = [{"name": "opens", "state": "running", "steps_planned": 3,
+                  "steps": [{"text": "talk to {jonna}", "state": "running"}]}]
+        run = {"what": "test lamp-book", "seconds": 12, "tail": "Test 'opens'\n"}
+        v = corner.view(live(running=[run], tests=[test_run(state="running", tests=tests)]), OK)
+        self.assertEqual(v["status"], "busy")
+        self.assertEqual(v["progress"], "Test 1/1 'opens' · step 1/3: talk to {jonna}")
+        self.assertEqual(v["tests"], "Tests: lamp-book running…")
 
     def test_not_checked_yet(self):
         v = corner.view(live(), None)

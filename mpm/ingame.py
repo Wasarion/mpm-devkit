@@ -489,10 +489,37 @@ def _short(options: dict) -> str:
     return text if len(text) <= 90 else text[:87] + "..."
 
 
-def run_test(db: DevBench, test: dict, out_dir: str, shots: str) -> bool:
-    """Runs one test, printing each step. True when every step and expectation passed."""
+class _NoRecord:
+    """Stands in for a testrun.Record when nobody keeps the results."""
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+def _what(step: dict, forms: dict) -> str:
+    """What a step is about to do, for the studio and the corner window while it runs."""
+    if "screenshot" in step:
+        return f"screenshot '{step['screenshot']}'"
+    if "tool" in step:
+        return f"{step['tool']} {_short(_fill(step.get('args', {}), forms))}"
+    if "talk" in step:
+        return f"talk to {_fill(step['talk'], forms)}"
+    if "topic" in step:
+        return f"'{step['topic']}' " + ("offered?" if step["offered"] else "not offered?")
+    if "pick" in step:
+        return f"pick '{step['pick']}'"
+    return "bye"
+
+
+def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
+    """Runs one test, printing each step. True when every step and expectation passed.
+    record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
+    record = record or _NoRecord()
+    record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0))
     forms = {}
     try:
+        if test.get("forms"):
+            record.step("find " + ", ".join(test["forms"]))
         for alias, (plugin, object_id) in test.get("forms", {}).items():
             answer = db.tool("papyrus", {"action": "call", "script": "Game", "function": "GetFormFromFile",
                                          "args": [int(object_id, 16), plugin]})
@@ -501,24 +528,35 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str) -> bool:
                 raise Failed(f"the game has no {object_id} in {plugin} (is the plugin on in {mo2sync.PROFILE}?)")
             forms[alias] = returned["formId"]
             print(f"    {alias} = {forms[alias]} ({plugin} {object_id})")
+        if test.get("forms"):
+            record.ok("found " + ", ".join(f"{a} = {f}" for a, f in forms.items()))
         for number, step in enumerate(test["steps"], 1):
+            record.step(_what(step, forms))
             if "screenshot" in step:
                 kept = screenshot(db, shots, os.path.join(out_dir, step["screenshot"]))
                 print(f"  {number}. screenshot -> {kept}")
+                record.shot(kept)
+                record.ok()
                 continue
             if "tool" not in step:
-                print(f"  {number}. {_dialogue_step(db, step, forms)}")
+                shown = _dialogue_step(db, step, forms)
+                print(f"  {number}. {shown}")
+                record.ok(shown)
                 continue
             options = _fill(step.get("args", {}), forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
             answer = db.tool(step["tool"], options)
+            checked = []
             for path, want in step.get("expect", {}).items():
                 ok, shown = check(answer, path, want)
                 print(f"       {'ok  ' if ok else 'FAIL'} {shown}")
                 if not ok:
                     raise Failed(f"{shown}")
+                checked.append(shown)
+            record.ok(_what(step, forms) + "".join(f"\n  ok {c}" for c in checked))
     except Failed as e:
         print(f"  FAILED: {e}")
+        record.fail(str(e))
         if any(k in step for step in test["steps"] for k in ("talk", "pick")):
             try:
                 bye(db)         # don't leave the next test in the middle of a conversation
@@ -526,6 +564,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str) -> bool:
                 pass
         return False
     print("  passed")
+    record.passed()
     return True
 
 

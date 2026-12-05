@@ -259,7 +259,8 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
 - a run that's going right now (a long xEdit or voice run), with its output as it's printed;
 - the journal: the latest runs and what came of them; click one for everything it printed;
 - each mod in the moth-priest-mods clone (`"mods_repo"`): its version, the release checks (every 30 seconds), and its plugins: how much of the light range they use and the header's next object ID;
-- the Papyrus log's entries about our mods, as `papyrus-log show` finds them.
+- the Papyrus log's entries about our mods, as `papyrus-log show` finds them;
+- **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
 
@@ -351,6 +352,7 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - A step runs one of DevBench's tools (`console`, `inspect`, `papyrus`, `menu`, `wait`, `capture`...) with its options in `"args"`. `"expect"` checks the answer: a path in it (`count`, `refs.0.base.name`) and what it must be: a value, or `>=1`, `<3`, `==2`, `!=0`.
 - `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
 - A failed step ends its test; the next test still runs. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
+- Each run keeps a `results.json` next to its screenshots (`builds\<mod>\tests\<when>\`), written again after every step: each test, its steps, why one failed, its screenshots. `studio` and `corner` read it, so they show a run while it's going. See `mpm/testrun.py`.
 
 **Dialogue.** Four more kinds of step talk to people, the way the player does:
 
@@ -405,6 +407,7 @@ A small dark window, with the Moth Priest moth in its title bar, that stays on t
 - a coloured dot and a headline: green "Ready to mod", yellow "Ready, with N thing(s) to look at", red "Not ready", purple "Running: ..." with the run's latest line;
 - the `ready` checks that need a look, worst first;
 - the last run in the journal and what came of it;
+- the newest `test` run: "Tests: lamp-book 2/2 passed (21:30)", and the first test that failed with why. While `mpm test` runs, the line under the headline says which test and step it's on ("Test 1/2 'opens' · step 3/6: talk to {jonna}");
 - our Papyrus errors and warnings, with the latest one;
 - which of our programs are open.
 

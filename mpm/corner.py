@@ -7,6 +7,8 @@ and shows only what matters at a glance:
     - a run that's going right now, with its latest line (a long xEdit or voice run);
     - the start-of-session checks that need a look (`mpm ready`), worst first;
     - the last run and what came of it (from the journal);
+    - the newest `mpm test` run: how many passed, the first that failed and why; while tests
+      run, the test and step they're on (from its results.json, see mpm/testrun.py);
     - our Papyrus errors and warnings, with the latest one;
     - which of our programs are open;
     - buttons: open the full studio page, check again.
@@ -33,7 +35,7 @@ import threading
 import time
 import webbrowser
 
-from . import papyrus_log, ready, studio
+from . import papyrus_log, ready, studio, testrun
 
 LIVE_SECONDS = 2
 READY_SECONDS = 120
@@ -90,6 +92,34 @@ def view(live: dict, checks) -> dict:
         v["status"] = "busy"
         v["headline"] = f"Running: {run['what']} · {_seconds(run.get('seconds', 0))}"
         v["progress"] = _last_line(run.get("tail", ""))
+
+    tests = live.get("tests") or []
+    v["tests"], v["tests_status"], v["tests_failed"] = "", "info", ""
+    if tests:
+        t = tests[0]
+        if t.get("state") == "running":
+            v["tests"], v["tests_status"] = f"Tests: {t.get('mod')} running…", "busy"
+            if live.get("running"):
+                v["progress"] = testrun.progress(t) or v["progress"]
+        else:
+            total = t.get("passed", 0) + t.get("failed", 0)
+            when = (t.get("started") or "")[11:16]
+            if t.get("state") == "stopped":
+                v["tests"] = f"Tests: {t.get('mod')} stopped ({when})"
+            else:
+                v["tests"] = f"Tests: {t.get('mod')} {t.get('passed', 0)}/{total} passed ({when})"
+            failed = [x for x in t.get("tests", []) if x.get("state") == "failed"]
+            if failed:
+                v["tests_status"] = "bad"
+                v["tests_failed"] = f"✗ {failed[0].get('name')}: {failed[0].get('failure', '')}"
+            elif t.get("state") == "stopped" or t.get("papyrus_errors"):
+                v["tests_status"] = "warn"
+                if t.get("state") == "stopped":
+                    v["tests_failed"] = "stopped before the end"
+                else:
+                    v["tests_failed"] = f"{len(t['papyrus_errors'])} Papyrus error(s) during the tests"
+            else:
+                v["tests_status"] = "ok"
 
     journal = live.get("journal") or []
     if journal:
@@ -268,6 +298,10 @@ class CornerWindow:
         self.last.pack(fill="x", pady=(6, 0))
         self.last_summary = self._label(box, size=8, color=MUTED)
         self.last_summary.pack(fill="x")
+        self.tests = self._label(box)
+        self.tests.pack(fill="x", pady=(6, 0))
+        self.tests_failed = self._label(box, size=8, color=STATUS["bad"], mono=True)
+        self.tests_failed.pack(fill="x")
         self.papyrus = self._label(box)
         self.papyrus.pack(fill="x", pady=(6, 0))
         self.papyrus_last = self._label(box, size=8, color=STATUS["bad"], mono=True)
@@ -301,6 +335,8 @@ class CornerWindow:
         self.ready_line.configure(text=v["ready"])
         self.last.configure(text=v["last"])
         self.last_summary.configure(text=v["last_summary"])
+        self.tests.configure(text=v["tests"], fg=FG if v["tests_status"] == "info" else STATUS[v["tests_status"]])
+        self.tests_failed.configure(text=v["tests_failed"], fg=STATUS["bad"] if v["tests_status"] == "bad" else STATUS["warn"])
         self.papyrus.configure(text=v["papyrus"])
         self.papyrus_last.configure(text=v["papyrus_last"])
         self.programs.configure(text=v["programs_on"])

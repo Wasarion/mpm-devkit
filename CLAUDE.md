@@ -21,4 +21,4 @@ The MPM dev kit is Wasarion's (Mercury71, SilentSilo45 on Nexus) set of command-
 
 ## Plans
 
-The plan for this kit is the project doc "t36 - MPM dev kit" in Wasarion's Step Guide project (a copy is in `H:\Modding\Documents\Moth Priest\Plans\` on his PC). Next steps there: `mpm xedit` (unattended xEdit runs with a dialog allowlist) and CK save checks in `release --check`.
+The plan for this kit is the project doc "t36 - MPM dev kit" in Wasarion's Step Guide project (a copy is in `H:\Modding\Documents\Moth Priest\Plans\` on his PC). What comes next is in its "Roadmap" section (and the ideas added under it); what's done is noted there with each PR. Read it before picking the next task, and add each merged PR to it.

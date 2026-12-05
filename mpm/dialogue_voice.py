@@ -1,0 +1,113 @@
+"""The voice files for the dialogue written as text (mpm/dialogue.py): their names and a recording list.
+
+The game finds a line's voice at Sound\\Voice\\<plugin>\\<voice type>\\<name>.fuz, one file per response.
+The CK names it from the quest's and the topic's editor IDs, the line's form ID and the response number:
+
+    <quest>_<topic>_<form ID, 8 hex digits>_<response>
+
+Quest and topic together get 25 letters at most: when they are longer, the quest is cut to 10 and
+the topic to what's left (25 minus the quest's length). Found on 5 Dec from the game itself:
+Skyrim.esm's lines against the names in Skyrim - Voices_en0.bsa, 34,334 of 34,818 names; the rest
+belong to lines Bethesda deleted or renamed after recording.
+
+The form ID part is the object ID alone (no load order). For a light plugin, whether the game
+looks for 00000xxx (as here) is still to be seen in the game.
+"""
+from __future__ import annotations
+
+import csv
+import os
+from dataclasses import dataclass
+
+from .dialogue_build import line_keys
+
+NAME_BUDGET = 25    # letters for quest + topic in a voice file's name
+QUEST_CUT = 10
+
+
+@dataclass
+class VoiceLine:
+    speaker: str
+    voice_type: str
+    file: str        # the name without .fuz/.wav
+    text: str
+    note: str
+    topic: str       # the topic's editor ID
+    prompt: str      # what the player said before it
+    where: str       # file:line in the dialogue text
+
+
+def file_name(quest: str, topic: str, object_id: int, response: int) -> str:
+    q = quest[:QUEST_CUT] if len(quest) + len(topic) > NAME_BUDGET else quest
+    return f"{q}_{topic[:NAME_BUDGET - len(q)]}_{object_id & 0xFFFFFF:08X}_{response}"
+
+
+def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
+    """Every response to record, in the text's order, and the lines that have no form ID yet."""
+    out, errors = [], []
+    for d in dialogues:
+        for t in d.topics:
+            for line, key in line_keys(t):
+                where = f"{d.file}:{line.line}"
+                if key not in ids:
+                    errors.append(f"{where}: this line has no form ID yet: run 'mpm dialogue build --apply' first")
+                    continue
+                speaker = d.speakers[line.speaker]
+                for n, resp in enumerate(line.responses, 1):
+                    out.append(VoiceLine(line.speaker, speaker.voice_type,
+                                         file_name(d.quest, t.editor_id, int(ids[key], 16), n),
+                                         resp.text, resp.note, t.editor_id, t.prompt, where))
+    return out, errors
+
+
+def game_path(plugin: str, line: VoiceLine) -> str:
+    """Where the game looks for the line, inside the mod's folder."""
+    return os.path.join("Sound", "Voice", plugin, line.voice_type, line.file + ".fuz")
+
+
+def write_script(out_dir: str, lines: list, force: bool = False) -> list:
+    """lines.csv (what mpm voice reads: voicetype, file, text, plus speaker and note) and a page per speaker
+    to record from. Refuses to replace them without force. Returns the files written."""
+    speakers = sorted({x.speaker for x in lines})
+    targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, s + ".md") for s in speakers]
+    there = [t for t in targets if os.path.exists(t)]
+    if there and not force:
+        raise FileExistsError(f"{there[0]} is there already (add --force to replace it)")
+    os.makedirs(out_dir, exist_ok=True)
+    with open(targets[0], "w", encoding="utf-8-sig", newline="") as f:   # utf-8-sig: Excel opens it right
+        w = csv.writer(f)
+        w.writerow(["voicetype", "file", "text", "speaker", "note"])
+        for x in lines:
+            w.writerow([x.voice_type, x.file, x.text, x.speaker, x.note])
+    for s in speakers:
+        mine = [x for x in lines if x.speaker == s]
+        page = [f"# {s}: lines to record", "",
+                f"Voice type {mine[0].voice_type}. Save each recording as the .wav named under it, in the "
+                "recordings folder next to lines.csv; then `mpm voice` makes the game's files.", ""]
+        topic = None
+        for x in mine:
+            if x.topic != topic:
+                topic = x.topic
+                page += [f"## {x.topic}", "", f"> Player: {x.prompt}", ""]
+            page += [f"**{x.text}**" + (f" ({x.note})" if x.note else ""),
+                     f"`{x.voice_type}\\{x.file}.wav`", ""]
+        with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(page))
+    return targets
+
+
+def compare(mod_dir: str, plugin: str, lines: list) -> tuple[list, list]:
+    """(lines whose .fuz isn't in the mod, .fuz files in the plugin's voice folder no line uses).
+    Case doesn't matter, as in the game."""
+    root = os.path.join(mod_dir, "Sound", "Voice", plugin)
+    have = {}
+    if os.path.isdir(root):
+        for top, dirs, files in os.walk(root):
+            for name in files:
+                if name.lower().endswith(".fuz"):
+                    rel = os.path.relpath(os.path.join(top, name), root)
+                    have[rel.lower()] = rel
+    wanted = {os.path.join(x.voice_type, x.file + ".fuz").lower() for x in lines}
+    missing = [x for x in lines if os.path.join(x.voice_type, x.file + ".fuz").lower() not in have]
+    unused = sorted(rel for low, rel in have.items() if low not in wanted)
+    return missing, unused

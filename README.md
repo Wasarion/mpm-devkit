@@ -21,7 +21,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
-| `dialogue` | Reads a quest's dialogue written as text, checks it, and builds its records into the plugin (with Spriggit) | check anywhere; build where Spriggit is installed |
+| `dialogue` | Reads a quest's dialogue written as text, checks it, builds its records into the plugin (with Spriggit), and lists its lines to record | check anywhere; build where Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
@@ -129,6 +129,7 @@ The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not 
 py mpm.py dialogue check main-quest            # reads main-quest/dialogue/*.md and shows every problem with its file and line
 py mpm.py dialogue build main-quest            # shows what it would make in the plugin
 py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
+py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
 ```
 
 A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
@@ -191,7 +192,15 @@ How IDs stay the same:
 
 Tried on 5 Dec with Spriggit 0.41: the example above (with two vanilla speakers) built into a plugin, and read back with every field kept. The fragment script compiled with the CK's Papyrus compiler.
 
-Next (the plan's step 6): the voice files' names and a recording list (`lines.csv` for `mpm voice`), then in-game tests of the dialogue.
+**`script`** lists the lines to record, after a build has given them their IDs:
+- `lines.csv` is the file `mpm voice` reads: voice type, file name, text, plus the speaker and the note.
+- There's one page per speaker (`Luna.md`), with each topic's prompt, every response with its note, and the `.wav` name to save it as.
+
+They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Record each response as `<voice type>\<file>.wav` in that folder, then run `mpm voice` on it, as the command says at the end. `check` also says how many responses have no voice file in the mod yet, and which voice files no line uses.
+
+**The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule was checked on 5 Dec against the game itself: Skyrim.esm's lines against `Skyrim - Voices_en0.bsa` matched 34,334 of 34,818 names, and the rest belong to lines Bethesda deleted or renamed after recording. Tried on the PC: the list, then test tones as recordings, then `mpm voice` made the four `.fuz` files under those names, and `check` then found none missing.
+
+Next (the plan's step 6e): in-game tests of the dialogue.
 
 ### `xedit`
 

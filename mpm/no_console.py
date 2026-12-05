@@ -7,7 +7,7 @@ crash, or words argparse doesn't know) it shows the end of it in a Windows messa
 With a console it only runs the command, as before.
 
 It can't help when pyw is given a wrong path to mpm.py: then Python stops before the kit runs.
-Use the full path (pyw H:\\path\\to\\mpm\\mpm.py corner) or the Moth window shortcut.
+Use the full path (pyw X:\\path\\to\\mpm\\mpm.py corner) or the Moth window shortcut.
 """
 import io
 import os

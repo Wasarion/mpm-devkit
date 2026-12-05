@@ -95,9 +95,27 @@ def pex(source="MyScript.psc", user="", machine="") -> bytes:
             + _wstring(source) + _wstring(user) + _wstring(machine) + b"\0" * 16)
 
 
-def dds(width=256, height=256, mips=9) -> bytes:
+DXGI = {"BC1": 71, "BC1_SRGB": 72, "BC3": 77, "BC4": 80, "BC5": 83, "BC6H": 95, "BC7": 98, "BC7_SRGB": 99,
+        "RGBA16F": 10}
+
+
+def dds(width=256, height=256, mips=9, fmt="DXT5", cube=False) -> bytes:
+    """A DDS header (no pixels). fmt: a FourCC (DXT1, DXT5, ATI2...), a DX10 format (BC7, BC7_SRGB...),
+    or "raw24" / "raw32A" for uncompressed."""
     head = struct.pack("<4sIIIIIII", b"DDS ", 124, 0x1007 | 0x20000, height, width, 0, 0, mips)
-    return head + b"\0" * (128 - len(head))
+    head += b"\0" * (76 - len(head))
+    if fmt.startswith("raw"):
+        alpha = fmt.endswith("A")
+        pf = struct.pack("<II4sI", 32, 0x40 | (0x1 if alpha else 0), b"\0\0\0\0", 32 if alpha else 24)
+    else:
+        four = b"DX10" if fmt in DXGI else fmt.encode("ascii")
+        pf = struct.pack("<II4sI", 32, 0x4, four, 0)
+    pf += b"\0" * (32 - len(pf))
+    caps = struct.pack("<IIII", 0x1000, 0xFE00 if cube else 0, 0, 0) + b"\0" * 4
+    data = head + pf + caps
+    if fmt in DXGI:
+        data += struct.pack("<IIIII", DXGI[fmt], 3, 0x4 if cube else 0, 1, 0)
+    return data
 
 
 WORKFLOW = """name: Release zip

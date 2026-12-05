@@ -53,6 +53,8 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - a full plugin that could be light;
 - a script without its .psc source;
 - a texture without mipmaps, or with a size that isn't a power of two;
+- a texture in an sRGB format, in a format Skyrim SE's textures don't use (BC6H, float), or larger than 4096;
+- a normal map (`_n`) in BC4, which has one channel where a normal map needs three. A normal map without alpha (BC1, BC5, 24-bit) is only a note: Skyrim keeps the shine (specular) mask in a normal map's alpha, so without it the surface stays matte. An environment map (`_e`) that isn't a cube map is a note too. These rules follow what the game's own textures use: in a sample of about 8,000 vanilla textures, every normal map was BC3 with alpha, nearly all `_e` were cube maps, none was sRGB, and one was larger than 4096;
 - a master the plugin didn't have before: in the Spriggit text in `<mod>/source/spriggit/`, or in the last release (the git tag `<mod>-v<version>`). The Creation Kit quietly adds a plugin as a master when you touch its navmesh while it's loaded;
 - a light plugin whose header says the next new record gets an ID past 0xFFF (the CK would make it out of range);
 - a plugin whose header's next object ID is behind its newest record (a plugin written by a script can leave it so; xEdit skips used IDs, the CK might not);

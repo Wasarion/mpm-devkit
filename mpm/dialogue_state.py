@@ -1,0 +1,144 @@
+"""What the studio's Dialogue panel shows: each mod's dialogue text, line by line.
+
+For each mod with a dialogue/ folder (the text of mpm/dialogue.py), it reads:
+    - the topics and their lines: who says what, the note for the actor, when (the
+      conditions, as written), then (the stage it sets) and the flags;
+    - each response's voice file: there in the mod ("have"), not yet ("missing"), or no name
+      yet because the line has no form ID ("no id": run `mpm dialogue build --apply` first);
+    - each line's test (mpm/dialogue_tests.py): passed / failed in the mod's newest `mpm test`
+      run, "not run" yet, or "none" with why no test can be made for it;
+    - the problems `mpm dialogue check` would show.
+It only reads.
+"""
+import json
+import os
+
+from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, testrun
+
+DIALOGUE_DIR = "dialogue"
+RECIPE = "mod.json"
+
+
+def _when(conditions) -> str:
+    """The conditions as the text writes them ("stage 20-30, global MPM_X = 1")."""
+    parts, stages = [], [c for c in conditions if c.kind == "stage"]
+    if len(stages) == 2 and [c.op for c in stages] == [">=", "<="]:
+        parts.append(f"stage {stages[0].value}-{stages[1].value}")
+    else:
+        parts += [f"stage {c.value}" if c.op == "=" else f"stage {c.op} {c.value}" for c in stages]
+    for c in conditions:
+        if c.kind in ("stage done", "stage not done"):
+            parts.append(f"{c.kind} {c.value}")
+        elif c.kind == "global":
+            parts.append(f"global {c.what} {c.op} {c.value}")
+    return ", ".join(parts)
+
+
+def _speakers(mod_dir: str) -> dict:
+    try:
+        with open(os.path.join(mod_dir, RECIPE), encoding="utf-8") as f:
+            settings = json.load(f).get("dialogue") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    speakers = settings.get("speakers") if isinstance(settings, dict) else None
+    return speakers if isinstance(speakers, dict) else {}
+
+
+def _voices(mod_dir: str, found: list) -> dict:
+    """{(where, response number): (state, file)}; empty when the lines have no form IDs yet."""
+    ids = dialogue_build.load_ids(os.path.join(mod_dir, DIALOGUE_DIR, "ids.json"))
+    plugins = mo2sync.plugins_of(os.path.join(mod_dir, "mod"))
+    if not ids or len(plugins) != 1:
+        return {}
+    lines, _ = dialogue_voice.voice_lines(found, ids)
+    missing, _ = dialogue_voice.compare(os.path.join(mod_dir, "mod"), plugins[0], lines)
+    gone = {id(x) for x in missing}
+    out, number = {}, {}
+    for x in lines:
+        number[x.where] = number.get(x.where, 0) + 1
+        out[(x.where, number[x.where])] = ("missing" if id(x) in gone else "have",
+                                           f"{x.voice_type}\\{x.file}.fuz")
+    return out
+
+
+def _tests(found: list, speakers: dict, last_run) -> dict:
+    """{where: {"state", "why"}} for each line."""
+    try:
+        tests, notes = dialogue_tests.make(found, speakers)
+    except ValueError as e:
+        return {"": {"state": "none", "why": str(e)}}
+    results = {t.get("name"): t for t in (last_run or {}).get("tests", [])}
+    out = {}
+    for note in notes:
+        where, _, why = note.partition(": no test: ")
+        out[where] = {"state": "none", "why": why}
+    for t in tests:
+        where = t["name"].rsplit("(", 1)[-1].rstrip(")")
+        ran = results.get(t["name"])
+        if ran and ran.get("state") in ("passed", "failed"):
+            out[where] = {"state": ran["state"], "why": ran.get("failure", "")}
+        else:
+            out[where] = {"state": "not run", "why": "run mpm test to try it in the game"}
+    return out
+
+
+def mod_dialogue(repo: str, mod: str, builds: str):
+    """The panel's data for one mod, or None when it has no dialogue folder."""
+    mod_dir = os.path.join(repo, mod)
+    folder = os.path.join(mod_dir, DIALOGUE_DIR)
+    if not os.path.isdir(folder):
+        return None
+    found, problems = dialogue.check_folder(folder)
+    errors = [f"{p.file}:{p.line}: {p.text}" for p in problems if p.level == "error"]
+    voices = _voices(mod_dir, found) if not errors else {}
+    last_run = next((r for r in testrun.latest(builds) if r.get("mod") == mod), None)
+    speakers = _speakers(mod_dir)
+    if not speakers:
+        tests = {}
+        none = {"state": "none", "why": "no speaker has a place in the game in mod.json "
+                                        "(\"dialogue\": {\"speakers\": {...}})"}
+    else:
+        tests = _tests(found, speakers, last_run) if not errors else {}
+        none = {"state": "none", "why": "fix the dialogue text's problems first" if errors else ""}
+
+    topics, counts = [], {"topics": 0, "lines": 0, "responses": 0, "voiced": 0,
+                          "tests": 0, "passed": 0, "failed": 0}
+    for d in found:
+        for t in d.topics:
+            lines = []
+            for line in t.lines:
+                where = f"{d.file}:{line.line}"
+                responses = []
+                for n, r in enumerate(line.responses, 1):
+                    state, file = voices.get((where, n), ("no id", ""))
+                    responses.append({"text": r.text, "note": r.note, "voice": state, "file": file})
+                    counts["responses"] += 1
+                    counts["voiced"] += state == "have"
+                test = tests.get(where, none)
+                counts["tests"] += test["state"] != "none"
+                counts["passed"] += test["state"] == "passed"
+                counts["failed"] += test["state"] == "failed"
+                lines.append({"speaker": line.speaker, "where": where, "responses": responses,
+                              "when": _when(line.conditions), "then": line.then_stage,
+                              "flags": sorted(line.flags), "test": test})
+            counts["lines"] += len(lines)
+            topics.append({"editor_id": t.editor_id, "quest": d.quest, "prompt": t.prompt,
+                           "where": f"{d.file}:{t.line}", "lines": lines})
+    counts["topics"] = len(topics)
+    return {"mod": mod, "files": [{"file": d.file, "quest": d.quest} for d in found],
+            "errors": errors, "topics": topics, "counts": counts,
+            "test_run": (last_run or {}).get("run", "")}
+
+
+def all_mods(repo: str, builds: str) -> list:
+    """The panel's data for every mod in the repo that has dialogue text."""
+    if not repo or not os.path.isdir(repo):
+        return []
+    found = []
+    for name in sorted(os.listdir(repo)):
+        if name.startswith("."):
+            continue
+        state = mod_dialogue(repo, name, builds)
+        if state is not None:
+            found.append(state)
+    return found

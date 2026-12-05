@@ -10,10 +10,13 @@ only reads: it never changes a file and never starts a program. It shows
       (how much of the light range they use, the header's next object ID);
     - the Papyrus log's entries about our mods (as `mpm papyrus-log show`);
     - each mod's newest `mpm test` run: its tests, their steps, where one failed, its
-      screenshots (from the run's results.json, see mpm/testrun.py), also while it runs.
+      screenshots (from the run's results.json, see mpm/testrun.py), also while it runs;
+    - each mod's dialogue written as text: its topics and lines, which have a voice file,
+      and each line's test and its last result (mpm/dialogue_state.py).
 The page (studio_page.html) asks for these as JSON every few seconds:
     /api/live   programs, running runs, journal, Papyrus (cheap: every 2 s)
     /api/mods   the mods and their checks (slower: every 30 s)
+    /api/dialogue   each mod's dialogue text: topics, lines, voice files, tests (every 10 s)
     /api/run?id=<id>   everything one run printed (only ids the journal knows)
     /api/shot?mod=<mod>&run=<run>&name=<name>   a test run's screenshot (only ones its results list)
 """
@@ -24,7 +27,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, build, journal, papyrus_log, plugin, release, testrun, xedit
+from . import VERSION, build, dialogue_state, journal, papyrus_log, plugin, release, testrun, xedit
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
 HOST = "127.0.0.1"          # this PC only: nothing on the network can see the page
@@ -33,6 +36,7 @@ JOURNAL_ENTRIES = 50
 PAPYRUS_ENTRIES = 100
 PC_SECONDS = 5              # how long the list of open programs is kept before asking Windows again
 MODS_SECONDS = 20
+DIALOGUE_SECONDS = 8
 SCRIPTS_SECONDS = 60
 MO2_EXE = "ModOrganizer.exe"
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
@@ -166,6 +170,10 @@ class Studio:
     def mods(self) -> list:
         return self._cached("mods", MODS_SECONDS, lambda: mods_state(self.cfg.mods_repo, self.cfg.private_words))
 
+    def dialogue(self) -> list:
+        return self._cached("dialogue", DIALOGUE_SECONDS,
+                            lambda: dialogue_state.all_mods(self.cfg.mods_repo, build.builds_dir(self.cfg)))
+
     def run_output(self, run_id: str):
         """Everything a run printed, for an id the journal knows (never any other file); else None."""
         folder = self.cfg.journal
@@ -209,6 +217,8 @@ def make_server(studio: Studio, port: int, host: str = HOST):
                         self._send(200, f.read(), "text/html; charset=utf-8")
                 elif url.path == "/api/live":
                     self._json(studio.live())
+                elif url.path == "/api/dialogue":
+                    self._json({"dialogue": studio.dialogue()})
                 elif url.path == "/api/mods":
                     self._json({"mods": studio.mods()})
                 elif url.path == "/api/shot":

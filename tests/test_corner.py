@@ -124,6 +124,25 @@ class Placement(unittest.TestCase):
             f.write("not json")
         self.assertIsNone(corner.load_position(path))
 
+    def test_never_taller_than_the_screen(self):
+        self.assertEqual(corner.fit_height(300, 1080), 300)
+        self.assertEqual(corner.fit_height(2000, 1080), 1080 - 16 - 64)
+
+    def test_a_height_you_chose_is_kept(self):
+        self.assertEqual(corner.fit_height(600, 1080, chosen=400), 400)
+        self.assertEqual(corner.fit_height(300, 1080, chosen=400), 300)     # shorter content: no empty space
+        self.assertEqual(corner.fit_height(600, 1080, chosen=20), corner.MIN_HEIGHT)
+
+    def test_the_height_is_kept_with_the_place(self):
+        path = os.path.join(tempfile.mkdtemp(), "corner.json")
+        self.assertIsNone(corner.load_height(path))
+        corner.save_position(path, 500, 120)
+        corner.save_height(path, 420)
+        self.assertEqual(corner.load_height(path), 420)
+        corner.save_position(path, 600, 130)            # moving it keeps the height
+        self.assertEqual(corner.load_height(path), 420)
+        self.assertEqual(corner.load_position(path), (600, 130))
+
     def test_a_kept_place_off_the_screen_isnt_used(self):
         # e.g. it was on a second monitor that isn't there now
         self.assertEqual(corner.start_position("top-left", (500, 120), 1920, 1080, 340, 300), (500, 120))
@@ -182,6 +201,17 @@ class Command(unittest.TestCase):
         self.assertEqual(config.Config().corner, "")
 
 
+class Studio(unittest.TestCase):
+    def test_the_studio_and_its_journal(self):
+        self.assertEqual(corner.studio_url(), "http://127.0.0.1:8471/")
+        self.assertEqual(corner.studio_url(corner.JOURNAL_PART), "http://127.0.0.1:8471/#journal-box")
+
+    def test_the_page_has_the_journal_part(self):
+        page = os.path.join(os.path.dirname(corner.__file__), "studio_page.html")
+        with open(page, encoding="utf-8") as f:
+            self.assertIn(f'id="{corner.JOURNAL_PART}"', f.read())
+
+
 class Icon(unittest.TestCase):
     def test_the_moth_icons_are_there(self):
         self.assertTrue(corner.ICONS)
@@ -210,6 +240,31 @@ class Window(unittest.TestCase):
             self.assertIn("Ready", w.headline.cget("text"))
             self.assertTrue(w.root.attributes("-topmost"))
             self.assertEqual(len(w.icons), len(corner.ICONS))     # the moth in the title bar
+        finally:
+            w.root.destroy()
+
+    def test_the_buttons(self):
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            texts = [b.cget("text") for b in w.buttons.winfo_children() if b.winfo_class() == "Button"]
+            self.assertEqual(texts, ["Open studio", "Journal", "Check again"])
+            with mock.patch.object(corner.webbrowser, "open") as browser:
+                w.open_journal()
+            browser.assert_called_once_with(corner.studio_url(corner.JOURNAL_PART))
+        finally:
+            w.root.destroy()
+
+    def test_a_scrollbar_when_it_doesnt_fit(self):
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            w.show(corner.view(live(), OK))
+            w.root.update()
+            self.assertFalse(w.scrollbar.winfo_ismapped())      # all of it fits: no scrollbar
+            w.chosen_h = corner.MIN_HEIGHT                      # made short by hand
+            w.show(corner.view(live(), OK))
+            w.root.update()
+            self.assertTrue(w.scrollbar.winfo_ismapped())
+            self.assertTrue(w.buttons.winfo_ismapped())         # the buttons stay in sight
         finally:
             w.root.destroy()
 

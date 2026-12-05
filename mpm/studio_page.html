@@ -117,7 +117,7 @@
     <div class="mods" id="mods"><div class="empty">Reading the mods…</div></div>
   </section>
   <div class="two">
-    <section class="card">
+    <section class="card" id="journal-box">
       <h2>Journal <span class="muted" style="font-weight:400">· click a run to see all it printed</span></h2>
       <div id="journal"></div>
       <pre id="output" hidden></pre>
@@ -376,10 +376,21 @@ function drawMods(mods) {
   }
 }
 
+// Opened at a part of the page (the moth window's Journal button opens /#journal-box): the parts
+// above it fill in as they load and push it down, so keep it in view until you scroll or click.
+let keepInView = location.hash.length > 1;
+for (const what of ["wheel", "keydown", "mousedown", "touchstart"])
+  window.addEventListener(what, () => { keepInView = false; }, { passive: true });
+function stayAtPart() {
+  if (!keepInView) return;
+  const part = document.getElementById(location.hash.slice(1));
+  if (part) part.scrollIntoView({ block: "start" });
+}
+
 async function poll(path, draw, seconds) {
   try {
     const r = await fetch(path);
-    if (r.ok) draw(await r.json());
+    if (r.ok) { draw(await r.json()); stayAtPart(); }
     else document.getElementById("updated").textContent = "the kit said: " + await r.text();
   } catch (e) {
     document.getElementById("updated").textContent = "mpm studio isn't answering (stopped?)";

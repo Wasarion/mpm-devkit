@@ -19,3 +19,5 @@ desktop.ini
 journal/
 # Files mpm deploy replaced in MO2 (kept on the PC only)
 backups/
+# What mpm build ran and made (kept on the PC only)
+builds/

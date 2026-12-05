@@ -9,7 +9,7 @@ python mpm.py              # lists the commands
 python mpm.py <command> -h # help for one command
 ```
 
-Only Python's standard library is used, so there is nothing to install.
+Today only Python's standard library is used, so there is nothing to install. Other languages (C++, Rust…) may be used where they are clearly better for a task; such a part says in this README what it needs to build and run.
 
 ## Commands
 

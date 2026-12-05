@@ -12,7 +12,7 @@ The MPM dev kit is Wasarion's (Mercury71, SilentSilo45 on Nexus) set of command-
   ```
   With `MPM_MODS_REPO` pointing at a clone of moth-priest-mods, the checks against the real mods run too (GitHub's test run always does this).
 - New commands need tests in `tests/`. Write the failing test first.
-- Only Python's standard library (the PC runs Python 3.14; GitHub's tests run 3.12). External programs (xEdit, the Creation Kit's tools, Spriggit) are run as separate programs, never bundled.
+- Use the language that's best for the task. Python with only its standard library is the default (the PC runs Python 3.14; GitHub's tests run 3.12): it needs no installs and Wasarion can read it. When another language is clearly better (C++ or Rust for speed or for reading binary game files, say), use it, and say in the PR why, what it needs installed to build and run, and how GitHub's tests build and test it. Keep each such part a separate program in its own folder that `mpm` runs, with tests like the rest. Python packages from outside the standard library follow the same rule: only when clearly better, and said in the PR. External programs (xEdit, the Creation Kit's tools, Spriggit) are run as separate programs, never bundled.
 - Programs that change files run in a scratch folder, refuse to overwrite without `--force`, and change nothing unless asked (read-only by default).
 - Mod work happens in the MO2 profile **Mod Dev** only. Never the Step Guide 3.0 profile, never another author's plugin as a target.
 - Never commit `mpm.local.json` (paths, private words), and never put personal paths, usernames or email addresses in the repo.

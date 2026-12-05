@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, journal, studio  # noqa: E402
+from mpm import cli, config, journal, studio, testrun  # noqa: E402
 from mpm.commands import studio as studio_command  # noqa: E402
 from helpers import fake_repo, plugin, write  # noqa: E402
 
@@ -42,13 +42,27 @@ def a_run(folder, mod="book", code=0):
         journal.recorded(folder, "release", args, run)
 
 
-def make_studio(log_text=None, running=()):
+def make_studio(log_text=None, running=(), builds=None):
     folder = tempfile.mkdtemp(prefix="mpm-journal-")
     log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
     if log_text is not None:
         write(log, log_text.encode("cp1252"))
-    cfg = config.Config(journal=folder, mods_repo=mods_repo())
+    cfg = config.Config(journal=folder, mods_repo=mods_repo(), builds=builds or tempfile.mkdtemp(prefix="mpm-builds-"))
     return studio.Studio(cfg, log_path=lambda: log, running=lambda exe: exe in running), folder
+
+
+def a_test_run(builds, mod="book", stamp="20261205-213000"):
+    """One finished `mpm test` run with a screenshot, as testrun writes it."""
+    r = testrun.Record(os.path.join(builds, mod, "tests", stamp), mod, ["opens"])
+    r.start_test("opens", steps=1)
+    r.step("screenshot 'the page'")
+    picture = os.path.join(r.folder, "opens", "the page.png")
+    write(picture, b"PNG picture")
+    r.shot(picture)
+    r.ok("screenshot 'the page'")
+    r.passed()
+    r.finish(1, 0, [])
+    return r
 
 
 class Mods(unittest.TestCase):
@@ -107,6 +121,14 @@ class Live(unittest.TestCase):
         self.assertFalse(pc["mo2"])
         self.assertFalse(pc["ck"])
 
+    def test_the_newest_test_run_of_each_mod(self):
+        builds = tempfile.mkdtemp(prefix="mpm-builds-")
+        a_test_run(builds, "book", "20261205-100000")
+        a_test_run(builds, "book", "20261205-120000")
+        s, _ = make_studio(builds=builds)
+        [run] = s.live()["tests"]
+        self.assertEqual((run["mod"], run["run"], run["passed"]), ("book", "20261205-120000", 1))
+
     def test_a_runs_output_only_by_a_known_id(self):
         s, folder = make_studio()
         a_run(folder)
@@ -162,6 +184,15 @@ class Server(unittest.TestCase):
         self.assertIn("text/plain", kind)
         self.assertIn("0 error(s)", text)
         self.assertEqual(self.status_of("/api/run?id=nope"), 404)
+
+    def test_a_test_runs_picture(self):
+        run = a_test_run(self.studio.cfg.builds)
+        with urllib.request.urlopen(f"{self.base}/api/shot?mod=book&run={run.run}&name=opens/the%20page.png", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.headers.get("Content-Type"), "image/png")
+            self.assertEqual(r.read(), b"PNG picture")
+        self.assertEqual(self.status_of(f"/api/shot?mod=book&run={run.run}&name=results.json"), 404)
+        self.assertEqual(self.status_of("/api/shot?mod=..&run=..&name=mpm.local.json"), 404)
 
     def test_unknown_paths_and_changes_are_refused(self):
         self.assertEqual(self.status_of("/mpm.local.json"), 404)

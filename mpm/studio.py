@@ -8,11 +8,14 @@ only reads: it never changes a file and never starts a program. It shows
     - the journal: the latest runs and what came of them (click one for all it printed);
     - each mod in the moth-priest-mods clone: its version, the release checks, its plugins
       (how much of the light range they use, the header's next object ID);
-    - the Papyrus log's entries about our mods (as `mpm papyrus-log show`).
+    - the Papyrus log's entries about our mods (as `mpm papyrus-log show`);
+    - each mod's newest `mpm test` run: its tests, their steps, where one failed, its
+      screenshots (from the run's results.json, see mpm/testrun.py), also while it runs.
 The page (studio_page.html) asks for these as JSON every few seconds:
     /api/live   programs, running runs, journal, Papyrus (cheap: every 2 s)
     /api/mods   the mods and their checks (slower: every 30 s)
     /api/run?id=<id>   everything one run printed (only ids the journal knows)
+    /api/shot?mod=<mod>&run=<run>&name=<name>   a test run's screenshot (only ones its results list)
 """
 import json
 import os
@@ -21,7 +24,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, journal, papyrus_log, plugin, release, xedit
+from . import VERSION, build, journal, papyrus_log, plugin, release, testrun, xedit
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
 HOST = "127.0.0.1"          # this PC only: nothing on the network can see the page
@@ -32,6 +35,7 @@ PC_SECONDS = 5              # how long the list of open programs is kept before 
 MODS_SECONDS = 20
 SCRIPTS_SECONDS = 60
 MO2_EXE = "ModOrganizer.exe"
+PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
 
 
 def mods_state(repo: str, private_words: list) -> list:
@@ -147,7 +151,17 @@ class Studio:
                             "tail": _tail(os.path.join(folder, journal.RUNS, mark["id"] + ".txt"), TAIL_LINES)})
         entries = [dict(e, what=journal.what_ran(e)) for e in journal.read(folder, JOURNAL_ENTRIES)] if folder else []
         return {"kit": VERSION, "journal_dir": folder, "mods_repo": self.cfg.mods_repo,
-                "pc": self.pc(), "running": running, "journal": entries, "papyrus": self.papyrus()}
+                "pc": self.pc(), "running": running, "journal": entries, "papyrus": self.papyrus(),
+                "tests": testrun.latest(build.builds_dir(self.cfg))}
+
+    def picture(self, mod: str, run: str, name: str):
+        """(bytes, content type) of a screenshot a test run lists; else None."""
+        path = testrun.picture(build.builds_dir(self.cfg), mod, run, name)
+        kind = PICTURES.get(os.path.splitext(path or "")[1].lower())
+        if not kind:
+            return None
+        with open(path, "rb") as f:
+            return f.read(), kind
 
     def mods(self) -> list:
         return self._cached("mods", MODS_SECONDS, lambda: mods_state(self.cfg.mods_repo, self.cfg.private_words))
@@ -197,6 +211,13 @@ def make_server(studio: Studio, port: int, host: str = HOST):
                     self._json(studio.live())
                 elif url.path == "/api/mods":
                     self._json({"mods": studio.mods()})
+                elif url.path == "/api/shot":
+                    q = parse_qs(url.query)
+                    found = studio.picture(*(q.get(k, [""])[0] for k in ("mod", "run", "name")))
+                    if found is None:
+                        self._send(404, b"No such picture.", "text/plain; charset=utf-8")
+                    else:
+                        self._send(200, *found)
                 elif url.path == "/api/run":
                     text = studio.run_output(parse_qs(url.query).get("id", [""])[0])
                     if text is None:

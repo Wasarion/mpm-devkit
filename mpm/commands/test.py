@@ -7,7 +7,7 @@ See mpm/ingame.py for how to write tests. Exit codes: 0 all passed, 1 some faile
 import os
 import time
 
-from .. import build, ingame, mo2live, mo2sync, papyrus_log
+from .. import build, ingame, mo2live, mo2sync, papyrus_log, testrun
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -43,11 +43,18 @@ def run(args, cfg) -> int:
         log = papyrus_log.log_path()
         since = ingame.log_size(log)
         print(f"{mod}: {len(chosen)} test(s), in the game through DevBench ({cfg.devbench})")
-        passed = 0
-        for t in chosen:
-            print(f"Test '{t['name']}'")
-            passed += ingame.run_test(db, t, os.path.join(out, t["name"]), shots)
-        errors = ingame.new_log_errors(log, since, papyrus_log.script_names(repo), cfg.own_plugins)
+        record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
+        passed, finished = 0, False
+        try:
+            for t in chosen:
+                print(f"Test '{t['name']}'")
+                passed += ingame.run_test(db, t, os.path.join(out, t["name"]), shots, record)
+            errors = ingame.new_log_errors(log, since, papyrus_log.script_names(repo), cfg.own_plugins)
+            record.finish(passed, len(chosen) - passed, errors)
+            finished = True
+        finally:
+            if not finished:
+                record.stop()
         if since < 0:
             print("Papyrus log: none (turn it on with py mpm.py papyrus-log on, then restart the game).")
         elif errors:

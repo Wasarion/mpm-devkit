@@ -51,6 +51,22 @@
   .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
   .empty { color: var(--muted); font-style: italic; }
+  .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+  .test { border-top: 1px solid var(--line); padding: 8px 0 4px; }
+  .test:first-of-type { border-top: 0; }
+  .test-head { display: flex; gap: 8px; align-items: baseline; }
+  .test-head .name { font-weight: 600; flex: 1; }
+  .steps { list-style: none; margin: 6px 0 0; padding: 0; font-family: var(--mono); font-size: 12px; }
+  .steps li { padding: 2px 0 2px 20px; position: relative; white-space: pre-wrap; word-break: break-word; }
+  .steps li::before { position: absolute; left: 2px; }
+  .steps li.ok::before { content: "✓"; color: var(--ok); }
+  .steps li.failed::before { content: "✗"; color: var(--bad); }
+  .steps li.running::before { content: "●"; color: var(--accent); animation: pulse 1.2s infinite; }
+  .failure { color: var(--bad); font-size: 13px; margin-top: 4px; }
+  .shots { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .shots a { display: block; }
+  .shots img { width: 160px; height: 90px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+  .badge.busy { background: var(--accent-bg); color: var(--accent); }
 </style>
 </head>
 <body>
@@ -67,6 +83,10 @@
   <section id="running-box" hidden>
     <h2>Running now</h2>
     <div id="running"></div>
+  </section>
+  <section id="tests-box" hidden>
+    <h2>Tests <span class="muted" style="font-weight:400">· the newest <code>mpm test</code> run of each mod</span></h2>
+    <div class="tests" id="tests"></div>
   </section>
   <section>
     <h2>Mods <span class="muted" id="mods-note" style="font-weight:400"></span></h2>
@@ -152,6 +172,8 @@ function drawLive(d) {
     j.append(row);
   }
 
+  drawTests(d.tests || []);
+
   const p = d.papyrus, box2 = document.getElementById("papyrus"), note = document.getElementById("papyrus-note");
   box2.replaceChildren();
   if (!p.written) {
@@ -162,6 +184,66 @@ function drawLive(d) {
       + (p.scripts_known ? "" : " · plugin names only (set mods_repo)");
     if (p.entries.length === 0) box2.append(el("div", "empty", "Nothing from our mods in this log."));
     for (const e of p.entries) box2.append(el("div", "entry " + (e.kind || ""), e.lines.join("\n")));
+  }
+}
+
+const STATE = { passed: ["ok", "passed"], failed: ["bad", "failed"], running: ["busy", "running"],
+                waiting: ["", "waiting"], stopped: ["warn", "stopped"] };
+const opened = new Set();     // the tests whose steps you opened stay open while the page updates
+
+let shownTests = "";
+function drawTests(runs) {
+  const now = JSON.stringify(runs);
+  if (now === shownTests) return;     // unchanged: keep the pictures as they are
+  shownTests = now;
+  const box = document.getElementById("tests");
+  box.replaceChildren();
+  document.getElementById("tests-box").hidden = runs.length === 0;
+  for (const r of runs) {
+    const c = el("div", "card" + (r.state === "running" ? " running" : ""));
+    const top = el("div", "test-head");
+    const total = r.passed + r.failed;
+    const result = r.state === "running" ? el("span", "badge busy", "running")
+      : r.state === "stopped" ? el("span", "badge warn", "stopped")
+      : el("span", "badge " + (r.failed || r.papyrus_errors.length ? "bad" : "ok"), r.passed + "/" + total + " passed");
+    const title = el("h3", "name", r.mod);
+    title.style.margin = "0";
+    top.append(title, el("span", "muted", (r.started || "").slice(0, 16)), result);
+    c.append(top);
+    if (r.papyrus_errors.length) c.append(el("div", "failure", r.papyrus_errors.length + " Papyrus error(s) from our mods during the tests"));
+    for (const t of r.tests) {
+      const key = r.mod + "/" + r.run + "/" + t.name;
+      const row = el("div", "test");
+      const head = el("div", "test-head");
+      const [cls, word] = STATE[t.state] || ["", t.state];
+      head.append(el("span", "name", t.name), el("span", "badge " + cls, word));
+      row.append(head);
+      if (t.failure) row.append(el("div", "failure", t.failure));
+      if (t.steps.length) {
+        const det = el("details");
+        det.open = opened.has(key) || t.state === "running" || t.state === "failed";
+        det.addEventListener("toggle", () => det.open ? opened.add(key) : opened.delete(key));
+        det.append(el("summary", null, t.steps.length + " of " + (t.steps_planned || t.steps.length) + " step(s)"));
+        const list = el("ul", "steps");
+        for (const s of t.steps) list.append(el("li", s.state, s.text));
+        det.append(list);
+        row.append(det);
+      }
+      if (t.screenshots.length) {
+        const shots = el("div", "shots");
+        for (const name of t.screenshots) {
+          const url = "/api/shot?mod=" + encodeURIComponent(r.mod) + "&run=" + encodeURIComponent(r.run) + "&name=" + encodeURIComponent(name);
+          const a = el("a"), img = el("img");
+          a.href = url; a.target = "_blank"; a.title = name;
+          img.src = url; img.alt = name; img.loading = "lazy";
+          a.append(img);
+          shots.append(a);
+        }
+        row.append(shots);
+      }
+      c.append(row);
+    }
+    box.append(c);
   }
 }
 

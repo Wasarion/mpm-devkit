@@ -1,0 +1,132 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import testrun  # noqa: E402
+from helpers import write  # noqa: E402
+
+
+def a_record(builds, mod="moth", stamp="20261205-213000", names=("moths at night", "read the book")):
+    return testrun.Record(os.path.join(builds, mod, "tests", stamp), mod, list(names))
+
+
+def saved(record):
+    with open(record.path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
+
+    def test_written_from_the_start(self):
+        r = a_record(self.builds)
+        d = saved(r)
+        self.assertEqual(d["mod"], "moth")
+        self.assertEqual(d["run"], "20261205-213000")
+        self.assertEqual(d["state"], "running")
+        self.assertEqual([t["name"] for t in d["tests"]], ["moths at night", "read the book"])
+        self.assertEqual({t["state"] for t in d["tests"]}, {"waiting"})
+
+    def test_each_step_as_it_goes(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=2)
+        r.step("wait {\"hours\": 3}")
+        d = saved(r)
+        test = d["tests"][0]
+        self.assertEqual(test["state"], "running")
+        self.assertEqual(test["steps_planned"], 2)
+        self.assertEqual(test["steps"], [{"text": "wait {\"hours\": 3}", "state": "running"}])
+        r.ok("wait {\"hours\": 3}  ok")
+        r.step("inspect refs")
+        r.fail("count = 0, wanted >= 1")
+        test = saved(r)["tests"][0]
+        self.assertEqual(test["state"], "failed")
+        self.assertEqual([s["state"] for s in test["steps"]], ["ok", "failed"])
+        self.assertEqual(test["steps"][0]["text"], "wait {\"hours\": 3}  ok")
+        self.assertEqual(test["failure"], "count = 0, wanted >= 1")
+
+    def test_a_pass_screenshots_and_the_end(self):
+        r = a_record(self.builds)
+        r.start_test("read the book", steps=1)
+        r.step("screenshot 'the page'")
+        r.shot(os.path.join(r.folder, "read the book", "the page.png"))
+        r.ok("screenshot 'the page'")
+        r.passed()
+        r.finish(passed=1, failed=1, papyrus_errors=[["error: Cannot call Foo()"]])
+        d = saved(r)
+        test = d["tests"][1]
+        self.assertEqual(test["state"], "passed")
+        self.assertEqual(test["screenshots"], ["read the book/the page.png"])
+        self.assertEqual(d["state"], "done")
+        self.assertEqual((d["passed"], d["failed"]), (1, 1))
+        self.assertEqual(d["papyrus_errors"], [["error: Cannot call Foo()"]])
+        self.assertTrue(d["finished"])
+
+    def test_stopped_before_the_end(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.stop()
+        d = saved(r)
+        self.assertEqual(d["state"], "stopped")
+        self.assertEqual(d["tests"][0]["state"], "stopped")
+        self.assertEqual(d["tests"][1]["state"], "waiting")
+
+    def test_a_failure_before_any_step(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.fail("the game has no 0x804")
+        test = saved(r)["tests"][0]
+        self.assertEqual(test["state"], "failed")
+        self.assertEqual(test["failure"], "the game has no 0x804")
+
+
+class Reading(unittest.TestCase):
+    def setUp(self):
+        self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
+
+    def test_the_newest_run_of_each_mod_newest_first(self):
+        a_record(self.builds, "moth", "20261205-100000").finish(1, 0, [])
+        a_record(self.builds, "moth", "20261205-120000").finish(0, 2, [])
+        a_record(self.builds, "book", "20261205-110000").finish(2, 0, [])
+        write(os.path.join(self.builds, "moth", "tests", "20261205-130000", "notes.txt"), "no results here")
+        write(os.path.join(self.builds, "book", "tests", "20261205-140000", testrun.RESULTS), "{broken")
+        runs = testrun.latest(self.builds)
+        self.assertEqual([(r["mod"], r["run"]) for r in runs], [("moth", "20261205-120000"), ("book", "20261205-110000")])
+
+    def test_no_builds_folder(self):
+        self.assertEqual(testrun.latest(os.path.join(self.builds, "nope")), [])
+
+    def test_a_picture_only_when_the_run_lists_it(self):
+        r = a_record(self.builds)
+        r.start_test("read the book", steps=1)
+        picture = os.path.join(r.folder, "read the book", "the page.png")
+        write(picture, b"\x89PNG")
+        r.shot(picture)
+        r.finish(1, 0, [])
+        write(os.path.join(r.folder, "other.png"), b"\x89PNG")
+        self.assertEqual(testrun.picture(self.builds, "moth", r.run, "read the book/the page.png"), picture)
+        self.assertIsNone(testrun.picture(self.builds, "moth", r.run, "other.png"))
+        self.assertIsNone(testrun.picture(self.builds, "moth", "..", "read the book/the page.png"))
+        self.assertIsNone(testrun.picture(self.builds, "..", r.run, "read the book/the page.png"))
+        self.assertIsNone(testrun.picture(self.builds, "moth", "20991231-000000", "x.png"))
+
+    def test_progress_line(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.step("wait")
+        r.ok("wait  ok")
+        r.passed()
+        r.start_test("read the book", steps=3)
+        r.step("talk to {jonna}")
+        d = saved(r)
+        self.assertEqual(testrun.progress(d), "Test 2/2 'read the book' · step 1/3: talk to {jonna}")
+        r.finish(2, 0, [])
+        self.assertEqual(testrun.progress(saved(r)), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,6 +21,9 @@ our script names are read from.
 "journal" (or MPM_JOURNAL): the folder where every run is written down (see mpm/journal.py).
 Default: a "journal" folder next to mpm.py, but only where the kit is set up on a PC (it has
 mpm.local.json), so the repo and GitHub's tests never keep one. "" turns it off.
+
+"backups" (or MPM_BACKUPS): where `mpm deploy` keeps the MO2 files it replaces. Default: a
+"backups" folder next to mpm.py, the same way as the journal.
 """
 import json
 import os
@@ -29,6 +32,7 @@ from dataclasses import dataclass, field
 KIT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_FILE = os.path.join(KIT_DIR, "mpm.local.json")
 DEFAULT_JOURNAL = os.path.join(KIT_DIR, "journal")
+DEFAULT_BACKUPS = os.path.join(KIT_DIR, "backups")
 
 
 @dataclass
@@ -42,6 +46,7 @@ class Config:
     own_plugins: list = field(default_factory=lambda: ["Moth Priest - *"])
     mods_repo: str = ""     # a clone of moth-priest-mods
     journal: str = ""       # the journal's folder; "" = no journal
+    backups: str = ""       # where mpm deploy keeps what it replaces; "" = the system's temp folder
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -85,6 +90,12 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         cfg.journal = data["journal"]
     elif os.path.isfile(path):
         cfg.journal = DEFAULT_JOURNAL
+    if "MPM_BACKUPS" in env:
+        cfg.backups = env["MPM_BACKUPS"]
+    elif "backups" in data:
+        cfg.backups = data["backups"]
+    elif os.path.isfile(path):
+        cfg.backups = DEFAULT_BACKUPS
     if not cfg.game_dir and env is os.environ:
         cfg.game_dir = _registry_game_dir()
     return cfg

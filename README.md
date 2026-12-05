@@ -24,6 +24,8 @@ Only Python's standard library is used, so there is nothing to install.
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
 | `studio` | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
+| `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
+| `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
 
 ### `release`
 
@@ -162,6 +164,27 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
 - the Papyrus log's entries about our mods, as `papyrus-log show` finds them.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
+
+### `deploy` and `pull`
+
+```
+py mpm.py deploy <mods repo>\duskwing-moth            # shows what it would copy into MO2
+py mpm.py deploy <mods repo>\duskwing-moth --apply    # copies it
+py mpm.py pull <mods repo>\duskwing-moth              # shows what the CK changed in MO2
+py mpm.py pull <mods repo>\duskwing-moth --apply      # brings it into the repo (never commits)
+py mpm.py deploy <mods repo>\main-menu --to "[WIP] Moth Priest - Main Menu"    # a mod without a plugin
+```
+
+Each mod in the repo has a working copy in MO2, like `[WIP] Moth Priest - Duskwing Moth`, that is on in the Mod Dev profile only. `deploy` copies the repo's `mod` folder into it, to test what's in the repo in the game or the CK. `pull` brings it back: the Creation Kit saves into that MO2 mod, so this is how its work gets into the repo, where git shows what changed before you commit. For a plugin, `pull` also says what changed in words: masters the CK added, new and removed records (by object ID), the next object ID, and what `release --check` would say about it.
+
+What keeps it safe:
+- The MO2 mod is found by our plugin in it (or named with `--to` / `--from`), and must be on in Mod Dev and in no other profile. The released mods that Step Guide 3.0 uses are never touched.
+- Both only show what they would do, until `--apply`.
+- `deploy` never overwrites a file that was edited in MO2. A file there that differs from the repo, and isn't any version git has of it (a CK save, say), stops it: pull it first, or use `--force`. Every file it replaces is copied to `backups\` next to `mpm.py` first. It refuses while the game or the CK is open.
+- `pull` never replaces a repo file with changes that aren't committed (unless `--force`), and never commits. It refuses while the CK is open (a save could be half written).
+- Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied.
+- Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
+- `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
 
 ## On your PC
 

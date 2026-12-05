@@ -402,6 +402,7 @@ Each line is marked `ok`, `LOOK` (worth a look; what to do is in the line) or `S
 ```
 pyw mpm.py corner                      # no console window; opens top-left
 pyw mpm.py corner --where top-right    # another corner
+py mpm.py corner --shortcut            # "Moth window" shortcuts on the Desktop and in the Start menu
 ```
 
 A small dark window, with the Moth Priest moth in its title bar, that stays on top in a corner of the screen, beside MO2, the CK and the browser, and shows at a glance:
@@ -417,6 +418,8 @@ It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("C
 It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead).
 
 Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
+
+`--shortcut` makes a **Moth window** shortcut, with the moth icon, on your Desktop and in the Start menu (right-click it there to pin it to the taskbar). It opens the window (or brings it forward) without a console. It doesn't open the window itself. The shortcuts start this kit's `mpm.py` with Python's `pythonw.exe`; the icon is `builds\moth.ico`, made from the moth pictures. Windows makes the shortcuts, through PowerShell (nothing to install). Shortcuts that are there already are only replaced with `--force`. Windows only.
 
 A modding session can start like this: open MO2 (Mod Dev) and the Claude app; Claude runs `py mpm.py ready` and opens `pyw mpm.py corner`; then work begins.
 

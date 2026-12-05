@@ -1,4 +1,5 @@
 """mpm corner [--where top-left]
+   mpm corner --shortcut [--force]
 
 Opens the small window that stays in a corner of the screen and shows what the kit is doing:
 ready to mod or not, a run going now, the last result, our Papyrus errors, programs open.
@@ -6,12 +7,16 @@ It runs until you close it. Start it with pyw instead of py to have no console w
     pyw mpm.py corner
 Only one is open at a time: starting it again brings the open one to the front. Drag it
 anywhere and it opens there next time (the place is kept in the "builds" folder, corner.json).
+--shortcut makes "Moth window" shortcuts on the Desktop and in the Start menu, with the moth
+icon, that open it (mpm/shortcut.py); it doesn't open the window. Shortcuts that are there
+already are only replaced with --force.
 See mpm/corner.py. Exit codes: 0 closed (or brought forward), 2 no window possible here.
 """
 import os
+import subprocess
 import threading
 
-from .. import build
+from .. import build, shortcut
 
 NAME = "corner"
 HELP = "a small window in a corner of the screen that shows what the kit is doing"
@@ -22,9 +27,35 @@ def add_arguments(p):
     p.add_argument("--where", choices=["top-left", "top-right", "bottom-left", "bottom-right"],
                    help="which corner of the screen (default top-left, or the \"corner\" setting); "
                         "you can move it afterwards")
+    p.add_argument("--shortcut", action="store_true",
+                   help="make \"Moth window\" shortcuts on the Desktop and in the Start menu that open it")
+    p.add_argument("--force", action="store_true", help="with --shortcut: replace shortcuts that are there")
+
+
+def _shortcut(args, cfg) -> int:
+    if not shortcut.on_windows():
+        print("Refused: shortcuts are made on Windows only.")
+        return 2
+    kit = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        made = shortcut.make(shortcut.places(), kit, build.builds_dir(cfg), shortcut.pythonw(),
+                             force=args.force)
+    except (FileExistsError, FileNotFoundError) as e:
+        print(f"Refused: {e}")
+        return 2
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"Couldn't make the shortcuts: {e}")
+        return 1
+    for path in made:
+        print(f"  made {path}")
+    print("Click \"Moth window\" on the Desktop or in the Start menu to open the corner window "
+          "(right-click it in the Start menu to pin it to the taskbar).")
+    return 0
 
 
 def run(args, cfg) -> int:
+    if getattr(args, "shortcut", False):
+        return _shortcut(args, cfg)
     from .. import corner
     where = args.where or cfg.corner or corner.DEFAULT_WHERE
     if where not in corner.CORNERS:

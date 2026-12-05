@@ -1,0 +1,287 @@
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import cli, config, ingame, mo2sync, papyrus_log  # noqa: E402
+from helpers import write  # noqa: E402
+
+PLUGIN = "Moth Priest - Test Moth.esp"
+MOTHS = {"name": "moths at night",
+         "forms": {"spawner": [PLUGIN, "0x804"]},
+         "steps": [
+             {"tool": "wait", "args": {"hours": 3}},
+             {"tool": "inspect", "args": {"kind": "refs", "formId": "{spawner}"}, "expect": {"count": ">=1"}},
+         ]}
+BOOK = {"name": "read the book", "steps": [{"tool": "menu", "args": {"action": "readBook", "formId": "0x800"}}]}
+
+
+class FakeDevBench:
+    """A pretend DevBench on 127.0.0.1: answers /api/health and /api/tool/<name> from self.answers."""
+
+    def __init__(self):
+        self.calls = []
+        self.health = {"ok": True}
+        self.state = {"playerLoaded": True, "plugin": "devbench", "version": "1.39.0"}
+        self.answers = {
+            "inspect": lambda body: (200, self.state) if body.get("kind") == "state" else (200, {"count": 2, "refs": []}),
+            "papyrus": lambda body: (200, {"called": True, "returned": {"formId": "0xFE045804"}}),
+            "wait": lambda body: (200, {"completed": True}),
+            "menu": lambda body: (200, {"queued": True}),
+            "capture": lambda body: (504, {"code": 504, "error": "no new screenshot appeared"}),
+        }
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, data):
+                body = json.dumps(data).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path == "/api/health":
+                    self._send(200, fake.health)
+                else:
+                    self._send(404, {"error": "no such page"})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                name = self.path.rsplit("/", 1)[-1]
+                fake.calls.append((name, body))
+                answer = fake.answers.get(name)
+                self._send(*(answer(body) if answer else (404, {"error": f"unknown tool {name}"})))
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def tools_called(self):
+        return [name for name, _ in self.calls]
+
+
+def mo2_instance(profile="Mod Dev"):
+    inst = tempfile.mkdtemp(prefix="mpm-mo2-")
+    write(os.path.join(inst, "ModOrganizer.ini"), f"[General]\nselected_profile=@ByteArray({profile})\n")
+    write(os.path.join(inst, "profiles", "Mod Dev", "Skyrim.ini"), "[Display]\nbAllowScreenshot=1\n")
+    return mo2sync.Mo2(inst)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeDevBench()
+        self.addCleanup(self.fake.close)
+        self.repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        self.moth = os.path.join(self.repo, "moth")
+        os.makedirs(os.path.join(self.moth, "mod"))
+        self.recipe([MOTHS, BOOK])
+        self.mo2 = mo2_instance()
+        self.shots = tempfile.mkdtemp(prefix="mpm-shots-")
+        self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
+        self.log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
+        write(self.log, "[12/05/2026 - 08:00:00PM] Papyrus log opened (PC)\n")
+
+    def recipe(self, tests, build=None):
+        data = {"tests": tests}
+        if build:
+            data["build"] = build
+        with open(os.path.join(self.moth, "mod.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def run_cli(self, *argv, url=None):
+        cfg = config.Config(builds=self.builds, devbench=url or self.fake.url, screenshots=self.shots,
+                            mods_repo=self.repo)
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=cfg), \
+                mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2), \
+                mock.patch.object(papyrus_log, "log_path", return_value=self.log), \
+                redirect_stdout(buf):
+            code = cli.main(["test", *argv])
+        return code, buf.getvalue()
+
+    # --- listing and readiness ---------------------------------------------------------------------
+    def test_list_needs_no_game(self):
+        code, text = self.run_cli("moth", "--list", url="http://127.0.0.1:9")
+        self.assertEqual(code, 0, text)
+        self.assertIn("moths at night", text)
+        self.assertIn("read the book", text)
+
+    def test_no_game_running(self):
+        code, text = self.run_cli("moth", url="http://127.0.0.1:9")
+        self.assertEqual(code, 2, text)
+        self.assertIn("isn't running", text)
+
+    def test_no_save_loaded(self):
+        self.fake.state = {"playerLoaded": False}
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 2, text)
+        self.assertIn("load a save", text)
+        self.assertNotIn("wait", self.fake.tools_called())
+
+    def test_only_with_mo2_on_mod_dev(self):
+        self.mo2 = mo2_instance(profile="Step Guide 3.0")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Mod Dev", text)
+        self.assertNotIn("wait", self.fake.tools_called())
+
+    # --- running ---------------------------------------------------------------------------------
+    def test_tests_pass(self):
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 passed, 0 failed", text)
+        # the form was looked up by plugin and object ID, and put in the step's options
+        papyrus = [b for n, b in self.fake.calls if n == "papyrus"][0]
+        self.assertEqual(papyrus["args"], [0x804, PLUGIN])
+        refs = [b for n, b in self.fake.calls if n == "inspect" and b.get("kind") == "refs"][0]
+        self.assertEqual(refs["formId"], "0xFE045804")
+        self.assertIn("count = 2", text)
+
+    def test_a_failing_expectation(self):
+        self.fake.answers["inspect"] = lambda body: (200, self.fake.state) if body.get("kind") == "state" \
+            else (200, {"count": 0, "refs": []})
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("count = 0", text)
+        self.assertIn("FAILED", text)
+        self.assertIn("1 passed, 1 failed", text)        # the next test still ran
+
+    def test_a_tool_error_fails_the_test(self):
+        self.fake.answers["wait"] = lambda body: (409, {"error": "hostiles nearby"})
+        code, text = self.run_cli("moth", "--test", "moths at night")
+        self.assertEqual(code, 1, text)
+        self.assertIn("hostiles nearby", text)
+        self.assertNotIn("refs", [b.get("kind") for n, b in self.fake.calls if n == "inspect"])   # stopped there
+
+    def test_a_form_the_game_doesnt_have(self):
+        self.fake.answers["papyrus"] = lambda body: (200, {"called": True, "returned": None})
+        code, text = self.run_cli("moth", "--test", "moths at night")
+        self.assertEqual(code, 1, text)
+        self.assertIn(PLUGIN, text)
+        self.assertNotIn("wait", self.fake.tools_called())
+
+    def test_one_test_only(self):
+        code, text = self.run_cli("moth", "--test", "read the book")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("wait", self.fake.tools_called())
+        code, text = self.run_cli("moth", "--test", "nothing")
+        self.assertEqual(code, 2, text)
+
+    def test_a_screenshot_is_kept_with_the_results(self):
+        def capture(body):
+            write(os.path.join(self.shots, "Step-SkyrimSE001.png"), b"\x89PNG picture")
+            return 504, {"error": "no new screenshot appeared within 3000ms"}
+        self.fake.answers["capture"] = capture
+        self.recipe([{"name": "picture", "steps": [{"screenshot": "the moth"}]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        kept = [os.path.join(top, f) for top, _, files in os.walk(self.builds) for f in files if f.endswith(".png")]
+        self.assertEqual(len(kept), 1, text)
+        self.assertTrue(kept[0].endswith("the moth.png"))
+        self.assertIn(kept[0], text)
+
+    def test_a_screenshot_that_never_appears(self):
+        self.recipe([{"name": "picture", "steps": [{"screenshot": "the moth"}]}])
+        with mock.patch.object(ingame, "SCREENSHOT_WAIT", 0.2):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn(self.shots, text)
+
+    def test_papyrus_errors_from_our_mods_during_the_tests(self):
+        def wait(body):
+            with open(self.log, "a", encoding="cp1252") as f:
+                f.write("[12/05/2026 - 08:01:00PM] error: Cannot call Foo() on a None object\n"
+                        f"\tstack:\n\t\t[{PLUGIN} (FE045800)].MPM_Test.OnUpdate() - \"MPM_Test.psc\" Line 4\n"
+                        "[12/05/2026 - 08:01:01PM] error: someone else's script\n")
+            return 200, {"completed": True}
+        self.fake.answers["wait"] = wait
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("1 error", text)
+        self.assertIn("Cannot call Foo()", text)
+        self.assertNotIn("someone else", text)
+
+    # --- recipes -----------------------------------------------------------------------------------
+    def test_no_tests(self):
+        self.recipe([], build=[{"name": "x", "run": ["x"]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 2, text)
+        self.assertIn("\"tests\"", text)
+
+    def test_never_saves(self):
+        for step in ({"tool": "game", "args": {"action": "save", "name": "x"}},
+                     {"tool": "game", "args": {"action": "delete", "name": "x"}},
+                     {"tool": "console", "args": {"command": "save mytest"}},
+                     {"tool": "console", "args": {"command": "  QS"}},
+                     {"tool": "recordings", "args": {"action": "delete", "file": "x"}}):
+            with self.subTest(step=step):
+                self.fake.calls.clear()
+                self.recipe([{"name": "bad", "steps": [step]}])
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 2, text)
+                self.assertEqual(self.fake.calls, [])
+
+    def test_bad_tests_are_refused(self):
+        bad = [
+            [{"steps": []}],                                                    # no name
+            [{"name": "x"}],                                                    # no steps
+            [{"name": "x", "steps": [{"what": 1}]}],                            # no tool and no screenshot
+            [{"name": "x", "steps": [{"tool": "wait", "expect": {"a": "~1"}}]}],   # unknown comparison
+            [{"name": "x", "forms": {"f": ["only a plugin"]}, "steps": []}],    # a form needs plugin and ID
+            [{"name": "x", "steps": [{"tool": "wait", "args": {"f": "{nothing}"}}]}],  # no such form
+            [BOOK, BOOK],                                                        # the same name twice
+        ]
+        for tests in bad:
+            with self.subTest(tests=tests):
+                self.recipe(tests)
+                code, text = self.run_cli("moth", "--list")
+                self.assertEqual(code, 2, text)
+                self.assertIn("mod.json", text)
+
+
+class Expect(unittest.TestCase):
+    def test_comparisons(self):
+        value = {"count": 3, "refs": [{"name": "Duskwing Moth"}], "ok": True}
+        self.assertTrue(ingame.check(value, "count", ">=1")[0])
+        self.assertFalse(ingame.check(value, "count", "<3")[0])
+        self.assertTrue(ingame.check(value, "count", 3)[0])
+        self.assertTrue(ingame.check(value, "refs.0.name", "Duskwing Moth")[0])
+        self.assertTrue(ingame.check(value, "ok", True)[0])
+        found, shown = ingame.check(value, "refs.4.name", "x")
+        self.assertFalse(found)
+        self.assertIn("missing", shown)
+
+
+class Settings(unittest.TestCase):
+    def test_devbench_address(self):
+        self.assertEqual(config.load(os.path.join(tempfile.mkdtemp(), "none.json"), env={}).devbench, ingame.DEFAULT_URL)
+        self.assertEqual(config.load(os.path.join(tempfile.mkdtemp(), "none.json"),
+                                     env={"MPM_DEVBENCH": "http://127.0.0.1:8921"}).devbench, "http://127.0.0.1:8921")
+
+    def test_screenshot_folder_from_the_profiles_skyrim_ini(self):
+        m = mo2_instance()
+        write(os.path.join(m.instance_dir, "profiles", "Mod Dev", "Skyrim.ini"),
+              "[Display]\nsScreenShotBaseName=X:\\Shots\\Step-SkyrimSE\n")
+        self.assertEqual(ingame.screenshot_dir(config.Config(game_dir="G:\\Game"), m), "X:\\Shots")
+        write(os.path.join(m.instance_dir, "profiles", "Mod Dev", "Skyrim.ini"), "[Display]\n")
+        self.assertEqual(ingame.screenshot_dir(config.Config(game_dir="G:\\Game"), m), "G:\\Game")
+
+
+if __name__ == "__main__":
+    unittest.main()

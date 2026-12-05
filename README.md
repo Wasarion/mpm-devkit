@@ -27,6 +27,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
 | `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
 | `build` | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
+| `test` | Runs a mod's tests (in its `mod.json`) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | `ready` | Is everything ready to mod? The check at the start of a modding session | on the PC where the kit is set up |
 | `corner` | A small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 
@@ -225,6 +226,37 @@ What keeps it safe:
 - Without `--apply` nothing runs.
 - It never replaces a file in `mod/` that the last build didn't make: a plugin the Creation Kit saved (and `mpm pull` brought in), say. It stops and says which file; `--force` replaces it (git still has the old one).
 - The programs run in a scratch folder (`builds\` next to `mpm.py`, or `"builds"` in `mpm.local.json`). What was built is remembered there too, never in the repo. It never commits.
+
+### `test`
+
+```
+py mpm.py test duskwing-moth --list                     # the mod's tests (the game needn't run)
+py mpm.py test duskwing-moth                            # runs them all in the game
+py mpm.py test duskwing-moth --test "moths at night"    # only that one
+```
+
+Runs a mod's tests in the game while you have it open: start the game from MO2 (Mod Dev profile) and load a save first. It talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326), an SKSE plugin that is on in Mod Dev and answers on `http://127.0.0.1:8920` (only this PC can reach it) while the game runs. The tests are in the mod's `mod.json`, next to its build steps:
+
+```json
+{"tests": [
+  {"name": "moths at night",
+   "forms": {"spawner": ["Moth Priest - Duskwing Moth.esp", "0x82A"]},
+   "steps": [
+     {"tool": "console", "args": {"command": "player.moveto {spawner}"}},
+     {"tool": "wait", "args": {"hours": 3}},
+     {"tool": "inspect", "args": {"kind": "refs", "model": "MothPriest\\Duskwing", "radius": 3000},
+      "expect": {"count": ">=1"}},
+     {"screenshot": "moths"}
+   ]}
+]}
+```
+
+- `"forms"`: our records by plugin and object ID. The test looks them up in the game first, and `{spawner}` in a step becomes its form ID in this game.
+- A step runs one of DevBench's tools (`console`, `inspect`, `papyrus`, `menu`, `wait`, `capture`...) with its options in `"args"`. `"expect"` checks the answer: a path in it (`count`, `refs.0.base.name`) and what it must be: a value, or `>=1`, `<3`, `==2`, `!=0`.
+- `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
+- A failed step ends its test; the next test still runs. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
+
+What keeps it safe: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
 ### `ready`
 

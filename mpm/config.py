@@ -31,6 +31,11 @@ mpm.local.json), so the repo and GitHub's tests never keep one. "" turns it off.
 "builds" (or MPM_BUILDS): where `mpm build` runs the steps and keeps what it built. Default: a
 "builds" folder next to mpm.py, the same way as the journal (without mpm.local.json: the
 system's temp folder).
+
+"devbench" (or MPM_DEVBENCH): where `mpm test` reaches DevBench in the running game. Default:
+http://127.0.0.1:8920 (DevBench's own default; its runtime.json says if it chose another port).
+"screenshots": where the game writes screenshots, if `mpm test` can't tell from the Mod Dev
+profile's Skyrim.ini (sScreenShotBaseName).
 """
 import json
 import os
@@ -41,6 +46,7 @@ LOCAL_FILE = os.path.join(KIT_DIR, "mpm.local.json")
 DEFAULT_JOURNAL = os.path.join(KIT_DIR, "journal")
 DEFAULT_BACKUPS = os.path.join(KIT_DIR, "backups")
 DEFAULT_BUILDS = os.path.join(KIT_DIR, "builds")
+DEFAULT_DEVBENCH = "http://127.0.0.1:8920"
 
 
 @dataclass
@@ -57,6 +63,8 @@ class Config:
     backups: str = ""       # where mpm deploy keeps what it replaces; "" = the system's temp folder
     mo2_mods: dict = field(default_factory=dict)   # repo mod -> its MO2 mod, for mods without a plugin
     builds: str = ""        # where mpm build works and keeps its stamps; "" = the system's temp folder
+    devbench: str = DEFAULT_DEVBENCH    # DevBench in the running game, for mpm test
+    screenshots: str = ""   # where the game writes screenshots; "" = found from Skyrim.ini
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -93,6 +101,8 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         own_plugins=[p for p in data.get("own_plugins", ["Moth Priest - *"]) if p],
         mods_repo=env.get("MPM_MODS_REPO") or data.get("mods_repo", ""),
         mo2_mods=dict(data.get("mo2_mods", {})),
+        devbench=env.get("MPM_DEVBENCH") or data.get("devbench") or DEFAULT_DEVBENCH,
+        screenshots=data.get("screenshots", ""),
         source=path if data else "",
     )
     if "MPM_JOURNAL" in env:

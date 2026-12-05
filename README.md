@@ -5,11 +5,95 @@ Small command-line tools for making mods. They join tools already in use (the Cr
 It is kept apart from the Moth Priest plugin for MO2, which stays focused on mod lists. The mods themselves are in [moth-priest-mods](https://github.com/Wasarion/moth-priest-mods); the kit moved here from that repo's `tools/` folder on 4 Dec 2026, with its history.
 
 ```
-python mpm.py              # lists the commands
-python mpm.py <command> -h # help for one command
+py mpm.py              # lists the commands
+py mpm.py <command> -h # help for one command
 ```
 
 Today only Python's standard library is used, so there is nothing to install. Other languages (C++, Rust…) may be used where they are clearly better for a task; such a part says in this README what it needs to build and run.
+
+## Start here
+
+The kit is made for the Moth Priest mods ([moth-priest-mods](https://github.com/Wasarion/moth-priest-mods)): by default it only works on plugins named `Moth Priest - *` (the `own_plugins` setting changes that). It's for Skyrim Special Edition on Windows, with Mod Organizer 2 (MO2).
+
+The paths below use `X:\Modding\…` as an example: use your own.
+
+### 1. Set it up once
+
+1. **Python 3.12 or newer**, from [python.org](https://www.python.org/downloads/). In the installer, keep "py launcher" ticked: it gives you the `py` and `pyw` commands used below.
+2. **The kit:** in PowerShell, `git clone https://github.com/Wasarion/mpm-devkit X:\Modding\Tools\mpm` (needs [Git](https://git-scm.com/download/win)). Or, on this repo's GitHub page, *Code → Download ZIP*, unpack it, and rename the folder `mpm-devkit-main` to `mpm`. That folder is "the kit's folder" below: `mpm.py` is in it.
+3. **The mods:** the same way, `git clone https://github.com/Wasarion/moth-priest-mods X:\Modding\Repos\moth-priest-mods`. Many commands read the mods from there.
+4. **Your settings:** make a file named `mpm.local.json` in the kit's folder. In Notepad: paste the example from [Settings](#settings), change the paths to yours, and save it with *Save as type: All files* (else Notepad names it `mpm.local.json.txt`). In JSON, write each `\` in a path twice. Set at least:
+   - `mods_repo`: your clone of moth-priest-mods (from step 3);
+   - `private_words`: words that must never end up in a released mod, such as your Windows user name and your PC's name. `release` refuses a mod that contains one. It may be an empty list (`[]`), but then nothing guards against them.
+
+   The file stays on your PC: git ignores it, so it's never uploaded.
+5. **Check:** open PowerShell in the kit's folder (see 3 below) and run `py mpm.py doctor`. It lists the tools and folders the kit found and the ones it didn't; each missing one has a setting in [Settings](#settings).
+6. **MO2's Mod Dev profile:** the kit only does mod work in an MO2 profile named **Mod Dev**, never in the profile you play with. In MO2, *Profiles…* → copy your profile and name the copy `Mod Dev`. Each mod you work on gets a working copy there: an MO2 mod named `[WIP] Moth Priest - <name>`, turned on in Mod Dev only (MO2: right-click the mod list → *Create empty mod*). `deploy` fills it from the repo; `pull` brings it back.
+7. **The Moth window shortcut:** `py mpm.py corner --shortcut` puts a **Moth window** shortcut on your Desktop and in the Start menu.
+
+### 2. Every modding session
+
+1. Open MO2 with the **Mod Dev** profile.
+2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results and our Papyrus errors.
+3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
+4. Work. Every `mpm` run is written down, so the Moth window, the studio and `py mpm.py journal` show what happened.
+
+### 3. Running a command
+
+You type the kit's commands in PowerShell. The Moth window and the studio only show what's going on: they don't run commands.
+
+- **Open PowerShell in the kit's folder:** in File Explorer, go to the kit's folder, click the address bar, type `powershell` and press Enter (or right-click an empty spot in the folder: *Open in Terminal*).
+- `py mpm.py` lists every command; `py mpm.py <command> -h` explains one.
+- **From another folder**, give the full path: `py X:\Modding\Tools\mpm\mpm.py ready`.
+- `py` shows what a command prints. `pyw` runs it without a console window (that's how the Moth window starts).
+- **`<mod>`** in a command is the mod's folder name in moth-priest-mods, such as `duskwing-moth` (this works once `mods_repo` is set; without it, give the folder's full path).
+
+### 4. Where everything is
+
+| What | Where |
+|---|---|
+| The kit | the kit's folder: `mpm.py`, and the code in `mpm\` |
+| Your settings | `mpm.local.json`, in the kit's folder |
+| What every run did | `journal\` in the kit's folder: `journal.jsonl` (one line a run) and `runs\` (all each run printed). Or `py mpm.py journal`, or the studio's Journal |
+| What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record) |
+| Release zips | `out\` in your moth-priest-mods clone (`release` without `--check`; `--out` puts them elsewhere) |
+| Files `deploy` replaced in MO2 | `backups\` in the kit's folder |
+| The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
+| The mods in the game | MO2's mods folder, in each `[WIP] Moth Priest - …` mod (MO2: right-click the mod → *Open in Explorer*) |
+| The Moth window | Desktop and Start menu shortcut; its place on screen is kept in `builds\corner.json`, its icon is `builds\moth.ico` |
+| The studio | `http://127.0.0.1:8471/` while it runs (*Open studio* in the Moth window starts it) |
+| The game's Papyrus log | `Documents\My Games\Skyrim Special Edition\Logs\Script\Papyrus.0.log`; `py mpm.py papyrus-log show` shows our mods' lines |
+
+`journal\`, `builds\` and `backups\` are made when they're first needed. They're never in the repo.
+
+### 5. I want to…
+
+| I want to… | Run |
+|---|---|
+| see if everything is ready to mod | `py mpm.py ready` |
+| see the kit's state while I work | the Moth window; `py mpm.py studio` |
+| see what ran and how it went | `py mpm.py journal` |
+| check a mod before a release | `py mpm.py release <mod> --check` |
+| build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
+| put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
+| bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
+| test a mod in the running game | `py mpm.py test <mod>` |
+| check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
+| make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](#voice) for the folder's layout) |
+| run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
+| turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
+| look at a vanilla file for reference | `py mpm.py vanilla "<pattern>" --list` |
+| see which tools the kit finds | `py mpm.py doctor` |
+
+Each command's details are below, under [Commands](#commands). Commands that change files show what they'd do first: they change things only with `--apply` (or as their help says), and never replace a file without `--force`.
+
+### 6. When something doesn't work
+
+- **"py is not recognized":** Python isn't installed with the py launcher. Run the Python installer again, choose *Modify*, and tick "py launcher".
+- **Nothing happens when I start the Moth window:** use the shortcut, or give `pyw` the full path to `mpm.py`. From the wrong folder, `pyw mpm.py corner` can't find `mpm.py` and, without a console, can't tell you.
+- **A command says "Refused: …":** the line says why. Refusing is the kit being careful: a program open that holds the files, the wrong MO2 profile, a file that would be replaced.
+- **The kit can't find a tool or folder:** `py mpm.py doctor`, then set it in `mpm.local.json` (see [Settings](#settings)).
+- **Something went wrong earlier:** `py mpm.py journal` shows each run and all it printed.
 
 ## Commands
 
@@ -436,7 +520,7 @@ A status or refresh shows in MO2's activity list (the Moth Priest tab), the same
 
 ## On your PC
 
-Clone this repo (or copy it, without the tests) to a folder next to the other modding tools, e.g. `<your modding folder>\Tools\mpm`. Run it from there with `py mpm.py <command>`.
+See [Start here](#start-here): how to set the kit up, where it keeps its files, and how to run it.
 
 ## Settings
 
@@ -452,6 +536,27 @@ Things that differ per PC never go in the repo. Put them in `mpm.local.json` (ne
 ```
 
 `game_dir` is found on its own on Windows when Skyrim is installed normally.
+
+Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what the kit finds):
+
+| Setting | What it is | Needed by |
+|---|---|---|
+| `mods_repo` | your clone of moth-priest-mods, so commands take a mod by its name (`duskwing-moth`) | most commands |
+| `private_words` | words that must never be in a released mod (your Windows user name, your PC's name); a list, may be `[]` | `release`, `ready`, `studio` |
+| `game_dir` | Skyrim Special Edition's folder (found on its own when installed normally) | `vanilla`, `voice`, `test` |
+| `spriggit` | `Spriggit.CLI.exe` | `spriggit`, `dialogue build` |
+| `xedit` | `SSEEdit.exe` | `xedit` |
+| `mo2` | `ModOrganizer.exe` | `xedit`, `deploy`, `pull`, `test`, `ready`, `papyrus-log` |
+| `mo2_instance` | MO2's instance name (default `Skyrim Special Edition`) | the same as `mo2` |
+| `mo2_mods` | for a mod without a plugin, its `[WIP]` mod in MO2, e.g. `{"main-menu": "[WIP] Moth Priest - Main Menu"}` | `deploy`, `pull`, `ready` |
+| `own_plugins` | name patterns of the plugins the kit may work on (default `["Moth Priest - *"]`) | `xedit`, `papyrus-log`, `test` |
+| `devbench` | where `test` reaches DevBench in the game (default `http://127.0.0.1:8920`) | `test` |
+| `screenshots` | where the game writes screenshots, if `test` can't tell from the profile's `Skyrim.ini` | `test` |
+| `journal`, `builds`, `backups` | other folders for these (default: in the kit's folder; `""` turns the journal off) | all |
+| `corner` | the corner the Moth window opens in: `top-left` (default), `top-right`, `bottom-left`, `bottom-right` | `corner` |
+| `kit_repo` | your clone of mpm-devkit, when the kit runs from a copy: `ready` then says whether the copy matches GitHub | `ready` |
+
+Environment variables win over the file: `MPM_MODS_REPO`, `MPM_GAME_DIR`, `MPM_SPRIGGIT`, `MPM_JOURNAL`, `MPM_BUILDS`, `MPM_BACKUPS`, `MPM_DEVBENCH`. More on each in `mpm/config.py`.
 
 ## Adding a command
 

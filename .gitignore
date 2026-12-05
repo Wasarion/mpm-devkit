@@ -17,3 +17,5 @@ desktop.ini
 
 # The journal of mpm runs (kept on the PC only)
 journal/
+# Files mpm deploy replaced in MO2 (kept on the PC only)
+backups/

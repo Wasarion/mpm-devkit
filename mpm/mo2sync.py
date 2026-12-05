@@ -1,0 +1,296 @@
+"""Deploy and pull: our mods between the repo and their working copies in MO2.
+
+Each mod in moth-priest-mods (<mod>/mod/) has a working copy in MO2, a mod like
+"[WIP] Moth Priest - Duskwing Moth", that is on in the Mod Dev profile only.
+    deploy: repo -> MO2, to test what's in the repo in the game or the CK.
+    pull:   MO2 -> repo, to bring the Creation Kit's work (it saves into the MO2 mod) back
+            into the repo, where git shows what changed before anything is committed.
+
+The rules that keep this safe:
+    - The MO2 mod must be on in Mod Dev and in no other profile (Step Guide 3.0 uses the
+      released mods, never the working copies). It's found by our plugin in it, or named.
+    - Both show what they would do and change nothing, until --apply.
+    - deploy never overwrites a file that was edited in MO2: a file there that differs from the
+      repo and isn't any version git has of it (e.g. a CK save) stops it. Pull it first, or --force.
+      Every file it replaces is copied to a backup folder first.
+    - pull never replaces a repo file with uncommitted changes (unless --force), and never commits:
+      git is the backup, and you look at the changes before committing.
+    - Neither deletes a file. MO2's own meta.ini and junk like Thumbs.db are never copied.
+    - Text files (scripts...) that differ only in line ends count as the same: git gives Windows
+      line ends on checkout, the CK writes Unix ones.
+"""
+import hashlib
+import os
+import shutil
+from dataclasses import dataclass
+
+from . import papyrus_log, plugin, release, xedit
+
+PROFILE = xedit.PROFILE
+TEXT_ENDINGS = (".psc", ".txt", ".ini", ".json", ".xml", ".md", ".yaml", ".yml", ".csv")
+IGNORED = {"meta.ini"} | release.JUNK_NAMES
+
+
+class Refused(Exception):
+    """Nothing was changed, because it couldn't be done safely. Exit code 2."""
+
+
+def running(exe: str) -> bool:
+    return papyrus_log.running(exe)
+
+
+class Mo2:
+    """An MO2 instance's folders: mods, overwrite, and its profiles' mod lists."""
+
+    def __init__(self, instance_dir: str):
+        self.instance_dir = instance_dir
+        self.mods_dir = os.path.join(instance_dir, "mods")
+        self.overwrite = os.path.join(instance_dir, "overwrite")
+
+    def mod_dir(self, name: str) -> str:
+        return os.path.join(self.mods_dir, name)
+
+    def profiles(self) -> dict:
+        """{profile name: set of the mods it has on} (the '+' lines of its modlist.txt)."""
+        found = {}
+        folder = os.path.join(self.instance_dir, "profiles")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name, "modlist.txt")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    found[name] = {line.strip()[1:] for line in f if line.startswith("+")}
+        return found
+
+
+def instance_mo2(cfg) -> Mo2:
+    return Mo2(xedit.instance_dir(cfg.mo2_instance))
+
+
+def _check_profiles(m: Mo2, name: str) -> None:
+    profiles = m.profiles()
+    if name not in profiles.get(PROFILE, set()):
+        raise Refused(f"'{name}' isn't on in MO2's {PROFILE} profile: deploy and pull only use a mod that is.")
+    others = sorted(p for p, mods in profiles.items() if p != PROFILE and name in mods)
+    if others:
+        raise Refused(f"'{name}' is also on in {', '.join(others)}: deploy and pull only use a working copy "
+                      f"that is on in {PROFILE} alone (turn it off there, or pick the [WIP] mod).")
+
+
+def pick_target(m: Mo2, plugin_names: list, to: str = None) -> str:
+    """The MO2 mod for this repo mod: the one named (to), or the one in Mod Dev that has its plugin."""
+    if to:
+        if not os.path.isdir(m.mod_dir(to)):
+            raise Refused(f"MO2 has no mod '{to}' in {m.mods_dir}")
+        _check_profiles(m, to)
+        return to
+    if not plugin_names:
+        raise Refused("this mod has no plugin to find its MO2 mod by: name it (--to / --from \"[WIP] ...\").")
+    on = m.profiles().get(PROFILE, set())
+    found = sorted(name for name in on
+                   if any(os.path.isfile(os.path.join(m.mod_dir(name), p)) for p in plugin_names))
+    if not found:
+        raise Refused(f"no mod that is on in {PROFILE} has {', '.join(plugin_names)}: name it (--to / --from).")
+    if len(found) > 1:
+        raise Refused(f"more than one mod in {PROFILE} has {', '.join(plugin_names)}: {'; '.join(found)}. Name one.")
+    _check_profiles(m, found[0])
+    return found[0]
+
+
+def _files(top: str) -> dict:
+    """{relative path in lower case: relative path} of a folder's files, without MO2's and junk files."""
+    found = {}
+    for path, rel in release._files(top) if os.path.isdir(top) else []:
+        if os.path.basename(rel).lower() not in IGNORED:
+            found[rel.lower()] = rel
+    return found
+
+
+def _content(path: str) -> bytes:
+    """A file's bytes, text files with Unix line ends (as git keeps them)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    return data.replace(b"\r\n", b"\n") if path.lower().endswith(TEXT_ENDINGS) else data
+
+
+def git_blob(data: bytes) -> str:
+    """The id git gives these bytes (how git names every version of every file)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _known_versions(repo: str, path_in_repo: str) -> set:
+    """The ids of every version of this file that git has, in any branch."""
+    out = release._git(repo, "log", "--all", "--format=", "--raw", "--no-abbrev", "--", path_in_repo) or b""
+    found = set()
+    for line in out.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if line.startswith(":") and len(parts) >= 4:
+            found.add(parts[3])
+    return found
+
+
+@dataclass
+class Item:
+    rel: str        # the file's path in the mod, e.g. "textures/book/cover.dds"
+    action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2; pull: copy, replace, same, only_in_repo
+    src: str = ""   # where it comes from
+    dst: str = ""   # where it goes
+
+
+def _compare(src_dir: str, dst_dir: str):
+    """(rel, src path or None, dst path or None, same?) for every file in either folder."""
+    src, dst = _files(src_dir), _files(dst_dir)
+    for key in sorted(set(src) | set(dst)):
+        s = os.path.join(src_dir, src[key]) if key in src else None
+        d = os.path.join(dst_dir, dst[key]) if key in dst else None
+        rel = src.get(key) or dst[key]
+        same = bool(s and d and _content(s) == _content(d))
+        yield rel, s, d, same
+
+
+def deploy_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
+    items = []
+    for rel, s, d, same in _compare(os.path.join(repo, mod, "mod"), mo2_mod_dir):
+        dst = d or os.path.join(mo2_mod_dir, *rel.split("/"))
+        if s is None:
+            items.append(Item(rel, "only_in_mo2", "", d))
+        elif d is None:
+            items.append(Item(rel, "copy", s, dst))
+        elif same:
+            items.append(Item(rel, "same", s, d))
+        elif git_blob(_content(d)) in _known_versions(repo, f"{mod}/mod/{rel}"):
+            items.append(Item(rel, "replace", s, d))        # an earlier version from the repo
+        else:
+            items.append(Item(rel, "edited_in_mo2", s, d))  # changed in MO2 (the CK?): would be lost
+    return items
+
+
+def _copy(item: Item, backup_dir: str = None) -> None:
+    if backup_dir and os.path.isfile(item.dst):
+        keep = os.path.join(backup_dir, *item.rel.split("/"))
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(item.dst, keep)
+    os.makedirs(os.path.dirname(item.dst), exist_ok=True)
+    shutil.copy2(item.src, item.dst)
+    with open(item.src, "rb") as a, open(item.dst, "rb") as b:
+        if a.read() != b.read():
+            raise OSError(f"the copy of {item.rel} isn't the same as the original")
+
+
+def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool = False) -> list:
+    items = deploy_plan(repo, mod, mo2_mod_dir)
+    edited = [i.rel for i in items if i.action == "edited_in_mo2"]
+    if edited and not force:
+        raise Refused("edited in MO2, and not in the repo: " + ", ".join(edited)
+                      + ". Deploying would lose that work: pull it first (mpm pull), or --force.")
+    for item in items:
+        if item.action in ("copy", "replace", "edited_in_mo2"):
+            _copy(item, backup_dir)
+    return items
+
+
+def pull_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
+    items = []
+    repo_mod = os.path.join(repo, mod, "mod")
+    for rel, s, d, same in _compare(mo2_mod_dir, repo_mod):
+        dst = d or os.path.join(repo_mod, *rel.split("/"))
+        if s is None:
+            items.append(Item(rel, "only_in_repo", "", d))
+        elif d is None:
+            items.append(Item(rel, "copy", s, dst))
+        else:
+            items.append(Item(rel, "same" if same else "replace", s, d))
+    return items
+
+
+def _uncommitted(repo: str, path: str) -> bool:
+    out = release._git(repo, "status", "--porcelain", "--", os.path.relpath(path, repo))
+    return bool(out and out.strip())
+
+
+def pull(repo: str, mod: str, mo2_mod_dir: str, force: bool = False) -> list:
+    items = pull_plan(repo, mod, mo2_mod_dir)
+    dirty = [i.rel for i in items if i.action == "replace" and _uncommitted(repo, i.dst)]
+    if dirty and not force:
+        raise Refused("these files have changes in the repo that aren't committed: " + ", ".join(dirty)
+                      + ". Commit them (or undo them) first, so pulling can't lose them, or --force.")
+    for item in items:
+        if item.action in ("copy", "replace"):
+            _copy(item)
+    return items
+
+
+def _hex_list(ids, most=12) -> str:
+    ids = sorted(ids)
+    shown = ", ".join(f"0x{i:X}" for i in ids[:most])
+    return shown + (f" and {len(ids) - most} more" if len(ids) > most else "")
+
+
+def plugin_changes(old: bytes, new: bytes) -> list:
+    """What changed between two versions of a plugin, in words, plus what our checks say about the new one."""
+    try:
+        a, b = plugin.read(old), plugin.read(new)
+    except Exception as e:
+        return [f"can't read it as a plugin: {e}"]
+    lines = []
+    for m in b.masters:
+        if m not in a.masters:
+            lines.append(f"new master: {m} (did the CK add it?)")
+    for m in a.masters:
+        if m not in b.masters:
+            lines.append(f"master gone: {m}")
+    added, gone = set(b.own_ids) - set(a.own_ids), set(a.own_ids) - set(b.own_ids)
+    if added:
+        lines.append(f"new records ({len(added)}): {_hex_list(added)}")
+    if gone:
+        lines.append(f"records gone ({len(gone)}): {_hex_list(gone)}")
+    if a.overrides != b.overrides:
+        lines.append(f"overrides of others' records: {a.overrides} -> {b.overrides}")
+    if a.next_id != b.next_id:
+        lines.append(f"next object ID: 0x{a.next_id & 0xFFFFFF:X} -> 0x{b.next_id & 0xFFFFFF:X}")
+    if a.light != b.light:
+        lines.append(f"light plugin (ESL flag): {a.light} -> {b.light}")
+    if not lines:
+        lines.append("the same records (only details inside them changed)")
+    lines += [f"{level}: {text}" for level, text in plugin.problems(b)]
+    return lines
+
+
+def ours_in_overwrite(m: Mo2, plugin_names: list, script_names) -> list:
+    """Files in MO2's overwrite folder that look like this mod's: under a folder named after its
+    plugin (FaceGen), or a script of its. The CK puts new files there (compiled scripts...)."""
+    plugins = {p.lower() for p in plugin_names}
+    scripts = {s.lower() for s in script_names}
+    found = []
+    for path, rel in release._files(m.overwrite) if os.path.isdir(m.overwrite) else []:
+        parts = [p.lower() for p in rel.split("/")]
+        stem = os.path.splitext(parts[-1])[0]
+        if plugins & set(parts[:-1]) or (stem in scripts and parts[-1].endswith((".pex", ".psc"))):
+            found.append(rel)
+    return found
+
+
+def split_mod(folder: str):
+    """(repo, mod) for a mod's folder in the mods repo, e.g. H:/Repos/moth-priest-mods/duskwing-moth."""
+    folder = os.path.abspath(folder)
+    if not os.path.isdir(os.path.join(folder, "mod")):
+        raise Refused(f"'{folder}' isn't a mod folder of the mods repo (it has no 'mod' folder).")
+    return os.path.dirname(folder), os.path.basename(folder)
+
+
+def plugins_of(folder: str) -> list:
+    return sorted(n for n in os.listdir(folder) if n.lower().endswith(release.PLUGIN_ENDINGS)) \
+        if os.path.isdir(folder) else []
+
+
+def blocker(exes) -> str:
+    """Why changing files now isn't safe (a program that holds them open or saves over them), or ''."""
+    for exe, why in exes:
+        if running(exe):
+            return why
+    return ""
+
+
+GAME_OR_CK = [(e, f"the game is running ({e}): it holds the mod's files open. Close it first.") for e in xedit.GAME_EXES] + \
+             [(e, f"the Creation Kit is running ({e}): it could save over what's copied. Save, close it, then try again.")
+              for e in xedit.CK_EXES]
+CK_ONLY = GAME_OR_CK[len(xedit.GAME_EXES):]

@@ -220,6 +220,7 @@ def kill(pid: int) -> bool:
 def pids_of(exe_name: str) -> list:
     """The process IDs of every running program with this exe name (e.g. 'SSEEdit.exe')."""
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True,
+                         creationflags=subprocess.CREATE_NO_WINDOW).stdout   # no window flashing up
     return [int(row[1]) for row in csv.reader(out.splitlines())
             if len(row) > 1 and row[0].lower() == exe_name.lower()]

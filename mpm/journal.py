@@ -10,7 +10,11 @@ Each run adds one line to journal.jsonl (one JSON object per line):
     summary   the last line it printed, or the error it crashed with
     output    "runs/<id>.txt": everything it printed
 So both of us (and a Claude session that wasn't there) can see what ran and what came of it,
-without the chat. `mpm journal` reads it; later, `mpm studio` shows it.
+without the chat. `mpm journal` reads it; `mpm studio` shows it.
+
+While a run is going, its output is written to runs/<id>.txt as it's printed, and a mark
+runs/<id>.running says it's going (gone when it ends). So `mpm studio` can show a long run
+(xEdit, voice) live.
 
 The journal is on where the kit is set up on a PC (it has mpm.local.json): in a "journal"
 folder next to mpm.py, or where "journal" in mpm.local.json says (MPM_JOURNAL wins; "" turns
@@ -25,19 +29,26 @@ from contextlib import redirect_stdout
 
 INDEX = "journal.jsonl"
 RUNS = "runs"
+RUNNING = ".running"
 SUMMARY_LENGTH = 300
+STALE_HOURS = 12        # a mark this old is from a run that was killed, not one still going
 
 
 class Tee(io.TextIOBase):
-    """Stands in for the screen while a command runs: prints as before, and keeps a copy."""
+    """Stands in for the screen while a command runs: prints as before, keeps a copy,
+    and writes it to the run's output file as it goes."""
 
-    def __init__(self, screen):
+    def __init__(self, screen, file=None):
         self.screen = screen
+        self.file = file
         self.copy = io.StringIO()
 
     def write(self, text):
         self.screen.write(text)
         self.copy.write(text)
+        if self.file:
+            self.file.write(text)
+            self.file.flush()
         return len(text)
 
     def flush(self):
@@ -71,31 +82,73 @@ def _new_id(folder: str, started: float, command: str) -> str:
     return run_id
 
 
-def _write(folder, command, args, started, exit_value, summary, output):
+def _short(value: str) -> str:
+    """A path by its last name ("H:/Repos/moth-priest-mods/lamp-book" -> "lamp-book"); other text as it is."""
+    if "/" in value or "\\" in value:
+        # both kinds of slash, also on Linux (GitHub's tests), where basename only knows "/"
+        return value.rstrip("/\\").replace("\\", "/").split("/")[-1] or value
+    return value
+
+
+def what_ran(entry: dict) -> str:
+    """e.g. "release duskwing-moth --check": the command, its text values (a folder by its name)
+    and its switches that were on. The full values stay in the entry's "args"."""
+    words = [entry.get("command", "?")]
+    for key, value in entry.get("args", {}).items():
+        if value is True:
+            words.append("--" + key.replace("_", "-"))
+        elif isinstance(value, str):
+            words.append(_short(value))
+        elif isinstance(value, list):
+            words += value
+    return " ".join(words)
+
+
+def _start(folder, command, args, started):
+    """Opens the run's output file and leaves the 'running' mark. Returns (entry so far, open file)."""
     os.makedirs(os.path.join(folder, RUNS), exist_ok=True)
     run_id = _new_id(folder, started, command)
-    with open(os.path.join(folder, RUNS, run_id + ".txt"), "w", encoding="utf-8") as f:
-        f.write(output)
+    out = open(os.path.join(folder, RUNS, run_id + ".txt"), "w", encoding="utf-8")
     entry = {
         "id": run_id,
         "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)),
-        "seconds": round(time.time() - started, 1),
         "command": command,
         "args": {k: _plain(v) for k, v in vars(args).items() if k != "command"},
-        "exit": exit_value,
-        "summary": summary,
-        "output": f"{RUNS}/{run_id}.txt",
     }
+    try:
+        with open(os.path.join(folder, RUNS, run_id + RUNNING), "w", encoding="utf-8") as f:
+            json.dump(dict(entry, started_at=started), f)
+    except OSError:
+        out.close()
+        raise
+    return entry, out
+
+
+def _finish(folder, entry, started, exit_value, summary):
+    """Writes the run's line in journal.jsonl and takes the 'running' mark away."""
+    entry = dict(entry, seconds=round(time.time() - started, 1), exit=exit_value, summary=summary,
+                 output=f"{RUNS}/{entry['id']}.txt")
+    order = ("id", "started", "seconds", "command", "args", "exit", "summary", "output")
     with open(os.path.join(folder, INDEX), "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        f.write(json.dumps({k: entry[k] for k in order}, ensure_ascii=False) + "\n")
+    os.remove(os.path.join(folder, RUNS, entry["id"] + RUNNING))
+
+
+def _warn(folder, error):
+    print(f"(The journal couldn't be written, in {folder}: {error})", file=sys.stderr)
 
 
 def recorded(folder: str, command: str, args, run):
     """Calls run() (the command), and writes it in the journal in `folder` ("" = no journal)."""
     if not folder:
         return run()
-    tee = Tee(sys.stdout)
     started = time.time()
+    try:
+        entry, out = _start(folder, command, args, started)
+    except OSError as e:
+        _warn(folder, e)
+        return run()
+    tee = Tee(sys.stdout, out)
     exit_value, summary = "crash", ""
     try:
         with redirect_stdout(tee):
@@ -109,10 +162,11 @@ def recorded(folder: str, command: str, args, run):
         summary = f"{type(e).__name__}: {e}"[:SUMMARY_LENGTH]
         raise
     finally:
+        out.close()
         try:
-            _write(folder, command, args, started, exit_value, summary, tee.copy.getvalue())
+            _finish(folder, entry, started, exit_value, summary)
         except OSError as e:
-            print(f"(The journal couldn't be written, in {folder}: {e})", file=sys.stderr)
+            _warn(folder, e)
 
 
 def read(folder: str, limit=None) -> list:
@@ -129,3 +183,23 @@ def read(folder: str, limit=None) -> list:
                 continue
     found.reverse()
     return found[:limit] if limit else found
+
+
+def running(folder: str, now=None) -> list:
+    """The runs going right now (their 'running' marks), newest first. Marks older than
+    STALE_HOURS are left out: those runs were killed and never took their mark away."""
+    now = time.time() if now is None else now
+    runs = os.path.join(folder, RUNS)
+    found = []
+    if os.path.isdir(runs):
+        for name in os.listdir(runs):
+            if not name.endswith(RUNNING):
+                continue
+            try:
+                with open(os.path.join(runs, name), encoding="utf-8") as f:
+                    mark = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if now - mark.get("started_at", 0) < STALE_HOURS * 3600:
+                found.append(mark)
+    return sorted(found, key=lambda m: m.get("started_at", 0), reverse=True)

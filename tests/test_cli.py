@@ -62,9 +62,10 @@ class Config(unittest.TestCase):
         self.assertIn("Journal: off", text)
 
     def test_doctor_shows_the_journal(self):
-        with mock.patch.object(config, "load", return_value=config.Config(journal="X:\\mpm\\journal")):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        with mock.patch.object(config, "load", return_value=config.Config(journal=folder)):
             code, text = run("doctor")
-        self.assertIn("Journal: X:\\mpm\\journal", text)
+        self.assertIn(f"Journal: {folder}", text)
 
 
 if __name__ == "__main__":

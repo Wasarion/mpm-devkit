@@ -81,6 +81,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | test a mod in the running game | `py mpm.py test <mod>` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
+| write a quest's stages, journal and objectives | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](#voice) for the folder's layout) |
 | run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
@@ -107,7 +108,7 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
-| `dialogue` | Reads a quest's dialogue written as text, checks it, builds its records into the plugin (with Spriggit), and lists its lines to record | check anywhere; build where Spriggit is installed |
+| `dialogue` | Reads a quest's dialogue and its stages (journal, objectives) written as text, checks them, builds its records into the plugin (with Spriggit), and lists its lines to record | check anywhere; build where Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
@@ -288,7 +289,39 @@ They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Reco
 
 **The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule was checked on 5 Dec against the game itself: Skyrim.esm's lines against `Skyrim - Voices_en0.bsa` matched 34,334 of 34,818 names, and the rest belong to lines Bethesda deleted or renamed after recording. Tried on the PC: the list, then test tones as recordings, then `mpm voice` made the four `.fuz` files under those names, and `check` then found none missing.
 
-Next (the plan's step 6e): in-game tests of the dialogue.
+**A quest's stages** go in the same folder, in `stages.md` (or `<name>.stages.md` for more quests): its stages, journal entries and objectives as one table. `check` reads it, and `build` makes it in the quest along with the dialogue:
+
+```
+# Quest: MPM_MQ_Quest
+Name: The Last Dusk
+
+| Stage | What happens | Journal | Objective | Ends |
+|---|---|---|---|---|
+| 0 | Not started | | | |
+| 10 | The player reads the book | I have read a strange book. | Learn more about the Dusk Wing | |
+| 30 | Morthal | | Find Luna | |
+| 200 | The end | I helped the Dusk Wing. | | complete |
+```
+
+- `Name:` is the quest's name in the journal.
+- *What happens* is a note for you; the game never shows it.
+- *Journal* is the stage's journal entry.
+- *Objective* is shown when the quest reaches that stage. It takes the stage's number (objective 10 for stage 10), and the objectives shown before it are marked done then.
+- *Ends* (the column is optional): `complete` or `fail` ends the quest at that stage, marking every objective done (or failed).
+
+What `build` makes from it:
+- The quest's stages, journal entries and objectives.
+- The quest's fragment script, the way the CK makes them (`QF_<quest>_<ID>`): at each stage it shows the objective and marks the earlier ones done. Its source goes to `builds\<mod>\dialogue\Source\Scripts\` with the other fragments: compile them with `mpm compile`.
+- When the plugin has no such quest yet, it makes the quest; the CK then gives it its start and aliases. When the quest is there, only its name, stages, objectives and fragment script are replaced; its flags, aliases and the rest stay as the CK made them. A quest that has other scripts (or alias scripts) is refused, because the build would lose them.
+
+`check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
+
+Tried on 5 Dec with Spriggit 0.41:
+- The design draft's stages (`main-quest/docs/design/stages.md`) built into Main Quest's plugin, and read back with every field kept.
+- A second build onto that quest changed nothing.
+- The fragment script compiled with the CK's compiler.
+
+Next (the plan's step 9b): `mpm test` checks that each objective shows in the game.
 
 ### `xedit`
 

@@ -29,7 +29,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
 | `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
 | `build` | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
-| `test` | Runs a mod's tests (in its `mod.json`) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
+| `test` | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | `ready` | Is everything ready to mod? The check at the start of a modding session | on the PC where the kit is set up |
 | `corner` | A small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 
@@ -351,6 +351,25 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - A step runs one of DevBench's tools (`console`, `inspect`, `papyrus`, `menu`, `wait`, `capture`...) with its options in `"args"`. `"expect"` checks the answer: a path in it (`count`, `refs.0.base.name`) and what it must be: a value, or `>=1`, `<3`, `==2`, `!=0`.
 - `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
 - A failed step ends its test; the next test still runs. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
+
+**Dialogue.** Four more kinds of step talk to people, the way the player does:
+
+```json
+{"talk": "{jonna}"}                                            go to her and open the dialogue
+{"topic": "Have you seen any moths tonight?", "offered": true}  the topic is in the list (false: it isn't)
+{"pick": "Have you seen any moths tonight?"}                    choose it, and wait for her line to end
+{"bye": true}                                                   close the dialogue
+```
+
+The kit reads the dialogue menu's list through SKSE (`UI.GetString`), finds a topic by its text (the order changes from one conversation to the next), moves the selection to it with the arrow keys and presses E only when the selected entry is that text, so it never picks another topic by mistake (that could rent a room or open a shop). A line's `then:` stage is set when the line ends; check stages after `bye`.
+
+A mod with dialogue written as text (see `dialogue` above) gets **a test per line, made from the text**, once `mod.json` says where each speaker stands in the game:
+
+```json
+{"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
+```
+
+(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done" gets no test yet; `--list` says which lines got none and why. Tried on the PC on 5 Dec with a test plugin and Jonna in Morthal's inn: the made test passed 8 times in a row.
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 

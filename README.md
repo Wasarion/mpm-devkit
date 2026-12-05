@@ -419,7 +419,9 @@ It opens in the top-left corner. To have another corner every time, put `"corner
 
 Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
 
-`--shortcut` makes a **Moth window** shortcut, with the moth icon, on your Desktop and in the Start menu (right-click it there to pin it to the taskbar). It opens the window (or brings it forward) without a console. It doesn't open the window itself. The shortcuts start this kit's `mpm.py` with Python's `pythonw.exe`; the icon is `builds\moth.ico`, made from the moth pictures. Windows makes the shortcuts, through PowerShell (nothing to install). Shortcuts that are there already are only replaced with `--force`. Windows only.
+`--shortcut` makes a **Moth window** shortcut, with the moth icon, on your Desktop and in the Start menu (right-click it there to pin it to the taskbar). It opens the window (or brings it forward) without a console. It doesn't open the window itself.
+
+Started without a console (`pyw`, or the shortcut), the kit can't print anything you'd see. So when a command refuses or fails then, it shows why in a message box ("mpm corner: didn't work"). Only a wrong path to `mpm.py` stays silent, because then Python stops before the kit runs. Use the full path (`pyw H:\Modding\Tools\mpm\mpm.py corner`) or the shortcut. The shortcuts start this kit's `mpm.py` with Python's `pythonw.exe`; the icon is `builds\moth.ico`, made from the moth pictures. Windows makes the shortcuts, through PowerShell (nothing to install). Shortcuts that are there already are only replaced with `--force`. Windows only.
 
 A modding session can start like this: open MO2 (Mod Dev) and the Claude app; Claude runs `py mpm.py ready` and opens `pyw mpm.py corner`; then work begins.
 

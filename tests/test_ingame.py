@@ -153,6 +153,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(refs["formId"], "0xFE045804")
         self.assertIn("count = 2", text)
 
+    def test_the_last_line_is_the_result(self):
+        # The journal and the corner window show a run's last line: it must be the result.
+        code, text = self.run_cli("moth")
+        self.assertTrue(text.strip().splitlines()[-1].startswith("2 passed, 0 failed"), text)
+        self.fake.answers["wait"] = lambda body: (409, {"error": "hostiles nearby"})
+        code, text = self.run_cli("moth")
+        self.assertTrue(text.strip().splitlines()[-1].startswith("1 passed, 1 failed"), text)
+
     def test_a_failing_expectation(self):
         self.fake.answers["inspect"] = lambda body: (200, self.fake.state) if body.get("kind") == "state" \
             else (200, {"count": 0, "refs": []})

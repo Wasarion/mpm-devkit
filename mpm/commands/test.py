@@ -56,8 +56,11 @@ def run(args, cfg) -> int:
         else:
             print("Papyrus log: no errors from our mods during the tests.")
         failed = len(chosen) - passed
-        print(f"{passed} passed, {failed} failed." + (f" Screenshots and results: {out}" if os.path.isdir(out) else ""))
         print("The game wasn't saved: what the tests changed is only in this game session.")
+        if os.path.isdir(out):
+            print(f"Screenshots and results: {out}")
+        # last, so the journal and the corner window show it
+        print(f"{passed} passed, {failed} failed" + (f", and {len(errors)} Papyrus error(s)." if errors else "."))
         return 1 if failed or errors else 0
     except mo2sync.Refused as e:
         print(f"Refused: {e}")

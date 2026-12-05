@@ -21,7 +21,7 @@ Today only Python's standard library is used, so there is nothing to install. Ot
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
 | `spriggit` | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
-| `dialogue` | Reads a quest's dialogue written as text and checks it | anywhere |
+| `dialogue` | Reads a quest's dialogue written as text, checks it, and builds its records into the plugin (with Spriggit) | check anywhere; build where Spriggit is installed |
 | `xedit` | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | `papyrus-log` | Turns Papyrus logging on or off, and shows our mods' lines from the log, for testing scripts | on the PC, MO2's Mod Dev profile |
 | `journal` | Shows the latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
@@ -126,7 +126,9 @@ The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not 
 ### `dialogue`
 
 ```
-py mpm.py dialogue check main-quest     # reads main-quest/dialogue/*.md and shows every problem with its file and line
+py mpm.py dialogue check main-quest            # reads main-quest/dialogue/*.md and shows every problem with its file and line
+py mpm.py dialogue build main-quest            # shows what it would make in the plugin
+py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
 ```
 
 A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
@@ -169,7 +171,27 @@ Anything else inside a topic is an error, so a typo never becomes a silently wro
 
 Notes, which aren't errors: a speaker who says nothing, and a topic that doesn't start with `MPM_`. Read-only.
 
-What comes next (the plan's step 6): building the quest's records from this text through Spriggit, then the voice files. A probe on 5 Dec showed that Spriggit builds a plugin from its own small text files for a quest, a dialogue branch, a topic and its lines, and reads it back the same.
+In the speaker table, an NPC from a master (a vanilla NPC) is given by its form key instead of an editor ID, like `01A6B1:Skyrim.esm`.
+
+**`build`** makes the records in the mod's one plugin, through Spriggit (it needs `"spriggit"` set, like `mpm spriggit`):
+1. Spriggit turns the plugin into text in a scratch folder.
+2. The kit writes the dialogue into that text, in the files Spriggit reads: a player branch and a topic for each `##`, one record for each line, with the speaker, its conditions and its flags. It also makes the quest, with the stages the lines use, when the plugin has none; the CK then gives it its start, journal and aliases.
+3. Spriggit builds the plugin from the text.
+
+Without `--apply` it only shows what it would make. With `--apply` it writes:
+- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2 (copy it into the `[WIP]` mod to try it; `--force` replaces an earlier build);
+- `then: stage N` as a small fragment script, the way the CK makes them (`<quest>_TIF_<ID>`, extends TopicInfo, sets the stage when the line ends): its source goes to `builds\<mod>\dialogue\Source\Scripts\`, to compile with our other scripts;
+- `<mod>\dialogue\ids.json`, the form IDs it gave. **Commit it:** each line keeps its ID, and so its voice file's name, in every build.
+
+How IDs stay the same:
+- A record the plugin already has keeps its ID, found by its editor ID.
+- A line is known by its topic, speaker and first words: change those and it's a new line with a new ID. It needs a new recording anyway.
+- An ID is never given twice, even after its line is gone.
+- A topic the plugin already has is replaced by the text's, and lines in it that aren't in the text are named as they go.
+
+Tried on 5 Dec with Spriggit 0.41: the example above (with two vanilla speakers) built into a plugin, and read back with every field kept. The fragment script compiled with the CK's Papyrus compiler.
+
+Next (the plan's step 6): the voice files' names and a recording list (`lines.csv` for `mpm voice`), then in-game tests of the dialogue.
 
 ### `xedit`
 

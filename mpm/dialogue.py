@@ -22,7 +22,8 @@ It reads like a script:
     when: stage >= 40, global MPM_MQ_ActiveCompanion = 1
 
 - "# Quest: <editor ID>" names the quest the dialogue belongs to (once, at the top).
-- The table names each speaker: the name used in the lines, the NPC's editor ID, its voice type.
+- The table names each speaker: the name used in the lines, the NPC's editor ID (or, for an NPC from
+  a master, its form key: 01A6B1:Skyrim.esm), its voice type.
 - "## <editor ID>" starts a topic (a DIAL record). "> Player: ..." is what the player picks.
 - A paragraph of "<Speaker>: ..." lines is one line of dialogue (an INFO record); each of its
   lines is one response, said one after the other. "(...)" at the end is a note for the actor.
@@ -37,7 +38,7 @@ It reads like a script:
   An HTML comment on its own line (<!-- ... -->) is skipped anywhere.
 
 Spriggit's text for these records was probed on 5 Dec (plan step 6a): see the README. Building
-the records from this text is the next step (6c); this module only reads and checks.
+the records from this text is in mpm/dialogue_build.py (6c); this module only reads and checks.
 """
 from __future__ import annotations
 
@@ -46,6 +47,7 @@ import re
 from dataclasses import dataclass, field
 
 EDITOR_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+FORM_KEY = re.compile(r"^[0-9A-Fa-f]{6}:[^:|]+\.(esm|esp|esl)$", re.I)   # a record in a master: 01A6B1:Skyrim.esm
 OPS = ("!=", "<=", ">=", "=", "<", ">")
 FLAGS = ("once", "goodbye")
 MAX_STAGE = 65535   # a quest stage's index is 16 bits
@@ -193,8 +195,9 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
                 error(n, "a speaker row has three cells: name | editor ID | voice type")
             else:
                 name, eid, voice = cells
-                if not EDITOR_ID.match(eid):
-                    error(n, f"{name}: '{eid}' isn't an editor ID (letters, digits and _ only)")
+                if not (EDITOR_ID.match(eid) or FORM_KEY.match(eid)):
+                    error(n, f"{name}: '{eid}' isn't an editor ID (letters, digits and _ only) "
+                             "or a form key from a master (like 01A6B1:Skyrim.esm)")
                 elif not voice:
                     error(n, f"{name} has no voice type")
                 elif name in d.speakers:

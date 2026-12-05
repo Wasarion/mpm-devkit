@@ -1,9 +1,17 @@
+import argparse
+import io
 import os
+import socket
 import sys
+import tempfile
+import threading
+import time
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import corner, ready  # noqa: E402
+from mpm import config, corner, ready  # noqa: E402
 from mpm.commands import corner as corner_command  # noqa: E402
 
 
@@ -70,10 +78,82 @@ class Placement(unittest.TestCase):
         self.assertEqual(corner.place("bottom-right", 1920, 1080, 340, 300), (1920 - 340 - 16, 1080 - 300 - 64))
         self.assertEqual(corner.place("top-left", 1920, 1080, 340, 300), (16, 16))
 
+    def test_top_left_is_the_default(self):
+        self.assertEqual(corner.DEFAULT_WHERE, "top-left")
+
+    def test_where_you_put_it_is_kept(self):
+        path = os.path.join(tempfile.mkdtemp(), "corner.json")
+        self.assertIsNone(corner.load_position(path))
+        corner.save_position(path, 500, 120)
+        self.assertEqual(corner.load_position(path), (500, 120))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("not json")
+        self.assertIsNone(corner.load_position(path))
+
+    def test_a_kept_place_off_the_screen_isnt_used(self):
+        # e.g. it was on a second monitor that isn't there now
+        self.assertEqual(corner.start_position("top-left", (500, 120), 1920, 1080, 340, 300), (500, 120))
+        self.assertEqual(corner.start_position("top-left", (2500, 120), 1920, 1080, 340, 300), (16, 16))
+        self.assertEqual(corner.start_position("top-left", None, 1920, 1080, 340, 300), (16, 16))
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class OneWindow(unittest.TestCase):
+    def test_only_one_can_be_open(self):
+        port = _free_port()
+        first = corner.claim(port)
+        self.assertIsNotNone(first)
+        try:
+            self.assertIsNone(corner.claim(port))
+            woken = []
+            threading.Thread(target=corner.listen, args=(first, lambda: woken.append(1)), daemon=True).start()
+            self.assertTrue(corner.poke(port))
+            for _ in range(50):
+                if woken:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(woken, [1])
+        finally:
+            corner.release(first)
+        self.assertFalse(corner.poke(port))         # nothing open any more
+
 
 class Command(unittest.TestCase):
     def test_isnt_written_in_the_journal(self):
         self.assertFalse(corner_command.RECORDED)
+
+    def test_a_second_start_brings_the_open_window_forward(self):
+        buf = io.StringIO()
+        args = argparse.Namespace(where=None)
+        with mock.patch.object(corner, "claim", return_value=None), \
+                mock.patch.object(corner, "poke", return_value=True) as poke, \
+                mock.patch.object(corner, "CornerWindow") as window, redirect_stdout(buf):
+            code = corner_command.run(args, config.Config())
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("already open", buf.getvalue())
+        poke.assert_called_once()
+        window.assert_not_called()
+
+    def test_the_corner_setting(self):
+        folder = tempfile.mkdtemp()
+        local = os.path.join(folder, "mpm.local.json")
+        with open(local, "w", encoding="utf-8") as f:
+            f.write('{"corner": "bottom-right"}')
+        self.assertEqual(config.load(local, env={}).corner, "bottom-right")
+        self.assertEqual(config.Config().corner, "")
+
+
+class Icon(unittest.TestCase):
+    def test_the_moth_icons_are_there(self):
+        self.assertTrue(corner.ICONS)
+        for path in corner.ICONS:
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n", path)
 
 
 def _display():
@@ -95,6 +175,7 @@ class Window(unittest.TestCase):
             w.root.update()
             self.assertIn("Ready", w.headline.cget("text"))
             self.assertTrue(w.root.attributes("-topmost"))
+            self.assertEqual(len(w.icons), len(corner.ICONS))     # the moth in the title bar
         finally:
             w.root.destroy()
 

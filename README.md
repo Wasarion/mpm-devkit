@@ -276,18 +276,22 @@ Each line is marked `ok`, `LOOK` (worth a look; what to do is in the line) or `S
 ### `corner`
 
 ```
-pyw mpm.py corner                      # no console window
+pyw mpm.py corner                      # no console window; opens top-left
 pyw mpm.py corner --where top-right    # another corner
 ```
 
-A small dark window that stays on top in a corner of the screen, beside MO2, the CK and the browser, and shows at a glance:
+A small dark window, with the Moth Priest moth in its title bar, that stays on top in a corner of the screen, beside MO2, the CK and the browser, and shows at a glance:
 - a coloured dot and a headline: green "Ready to mod", yellow "Ready, with N thing(s) to look at", red "Not ready", purple "Running: ..." with the run's latest line;
 - the `ready` checks that need a look, worst first;
 - the last run in the journal and what came of it;
 - our Papyrus errors and warnings, with the latest one;
 - which of our programs are open.
 
-It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open). "On top" can be switched off. You can drag it elsewhere; it then stays where you put it. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+
+It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead).
+
+Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
 
 A modding session can start like this: open MO2 (Mod Dev) and the Claude app; Claude runs `py mpm.py ready` and opens `pyw mpm.py corner`; then work begins.
 
@@ -325,6 +329,8 @@ To include the checks against the real mods, point `MPM_MODS_REPO` at a clone of
 ## Credits
 
 The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index layout is from xEdit's record definitions.
+
+The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
 
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
 

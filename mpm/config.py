@@ -36,6 +36,9 @@ system's temp folder).
 http://127.0.0.1:8920 (DevBench's own default; its runtime.json says if it chose another port).
 "screenshots": where the game writes screenshots, if `mpm test` can't tell from the Mod Dev
 profile's Skyrim.ini (sScreenShotBaseName).
+
+"corner": which corner of the screen `mpm corner` opens in: top-left (the default), top-right,
+bottom-left or bottom-right. Once you drag the window somewhere, it opens there next time.
 """
 import json
 import os
@@ -65,6 +68,7 @@ class Config:
     builds: str = ""        # where mpm build works and keeps its stamps; "" = the system's temp folder
     devbench: str = DEFAULT_DEVBENCH    # DevBench in the running game, for mpm test
     screenshots: str = ""   # where the game writes screenshots; "" = found from Skyrim.ini
+    corner: str = ""        # where mpm corner opens; "" = top-left
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -103,6 +107,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         mo2_mods=dict(data.get("mo2_mods", {})),
         devbench=env.get("MPM_DEVBENCH") or data.get("devbench") or DEFAULT_DEVBENCH,
         screenshots=data.get("screenshots", ""),
+        corner=data.get("corner", ""),
         source=path if data else "",
     )
     if "MPM_JOURNAL" in env:

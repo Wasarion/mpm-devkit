@@ -12,12 +12,23 @@ and shows only what matters at a glance:
     - buttons: open the full studio page, check again.
 It only reads, the same as `mpm studio`. It's Python's own Tkinter: no installs.
 
+It opens in the top-left corner (or the corner you choose), with the Moth Priest moth in its
+title bar. Only one is open at a time: starting it again brings the open one to the front.
+Drag it anywhere and it stays there, and opens there next time (unless that place is off the
+screen now, e.g. on a monitor that isn't plugged in).
+
+The moth icons (mpm/icons/) are the Moth Priest MO2 plugin's icon, by the same author.
+
 How it's built: view() turns what the kit knows into the texts to show (tested without a
 screen). CornerWindow draws them; a background thread asks for news every 2 seconds (the
 start-of-session checks every 2 minutes, or at once with "Check again"), so the window
 never freezes while git or Windows answer.
 """
+import json
+import os
 import queue
+import re
+import socket
 import threading
 import time
 import webbrowser
@@ -30,6 +41,11 @@ WIDTH = 340
 MARGIN, TASKBAR = 16, 64            # from the screen's edges; room for the Windows taskbar at the bottom
 MOST_PROBLEMS = 6
 STUDIO_PORT = 8471
+PORT = 8472                         # the open window listens here, so a second start can bring it forward
+CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
+DEFAULT_WHERE = "top-left"
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+ICONS = [os.path.join(ICON_DIR, f"moth-{size}.png") for size in (48, 32, 16)]   # biggest first
 RESULT = {0: "ok", 1: "problems", 2: "refused"}
 
 # Colours: dark, like MO2 and the CK.
@@ -107,6 +123,81 @@ def place(where: str, screen_w: int, screen_h: int, w: int, h: int):
     return max(0, x), max(0, y)
 
 
+def start_position(where: str, kept, screen_w: int, screen_h: int, w: int, h: int):
+    """Where the window opens: where you left it last time, if that's on the screen; else its corner."""
+    if kept and 0 <= kept[0] <= screen_w - w and 0 <= kept[1] <= screen_h - h:
+        return tuple(kept)
+    return place(where, screen_w, screen_h, w, h)
+
+
+def load_position(path):
+    """The place you left the window, (x, y), or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return int(data["x"]), int(data["y"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def save_position(path, x: int, y: int):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"x": x, "y": y}, f)
+
+
+# --- one window at a time --------------------------------------------------------------------------
+# The open window holds a port on this PC only (127.0.0.1). A second start finds it taken, knocks
+# on it ("poke"), and the open window comes to the front.
+def claim(port: int = PORT):
+    """The listening socket if no window is open yet, else None."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):      # Windows: nobody else may share the port
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        sock.bind(("127.0.0.1", port))
+        sock.listen(5)
+    except OSError:
+        sock.close()
+        return None
+    return sock
+
+
+def release(sock):
+    """Give the port back. shutdown() first: on Linux, close() alone doesn't wake a listen() waiting in accept()."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass            # Windows: a listening socket can't be shut down; close() is enough there
+    sock.close()
+
+
+def listen(sock, wake):
+    """Calls wake() each time a second start knocks. Ends when the socket is closed."""
+    while True:
+        try:
+            conn, _ = sock.accept()
+        except OSError:
+            return
+        with conn:
+            conn.settimeout(1)
+            try:
+                conn.recv(16)
+            except OSError:
+                pass
+        wake()
+
+
+def poke(port: int = PORT) -> bool:
+    """Knock on the open window; False if none is open."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as conn:
+            conn.sendall(b"show")
+        return True
+    except OSError:
+        return False
+
+
 class CornerSource:
     """Where the window's news comes from: the same as mpm studio, plus mpm ready's checks."""
 
@@ -122,11 +213,21 @@ class CornerSource:
 
 
 class CornerWindow:
-    def __init__(self, source, where="bottom-right", start_threads=True):
+    def __init__(self, source, where=DEFAULT_WHERE, start_threads=True, keep_file=None):
         import tkinter as tk        # here, so the rest of the kit (and GitHub's tests) never need a screen
         self.tk, self.source, self.where = tk, source, where
+        self.keep_file = keep_file
+        self.kept = load_position(keep_file) if keep_file else None
+        self.by_hand = False
         self.root = tk.Tk()
         self.root.title("mpm · Moth Priest dev kit")
+        self.icons = []
+        try:
+            self.icons = [tk.PhotoImage(file=path) for path in ICONS]
+            self.root.iconphoto(True, *self.icons)
+        except (tk.TclError, OSError):
+            self.icons = []             # no moth then; the window works the same
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.configure(bg=BG)
         self.root.resizable(False, False)
         self.root.attributes("-topmost", True)
@@ -210,13 +311,55 @@ class CornerWindow:
         root = self.root
         root.update_idletasks()
         h = root.winfo_reqheight()
-        if self.placed and (abs(root.winfo_x() - self.placed[0]) > 40 or abs(root.winfo_y() - self.placed[1]) > 40):
-            root.geometry(f"{WIDTH}x{h}")       # moved by hand: only resize
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        if self.placed is None:             # opening: where you left it last time, or its corner
+            x, y = start_position(self.where, self.kept, sw, sh, WIDTH, h)
+            self.by_hand = (x, y) == self.kept
+        elif self.by_hand or abs(root.winfo_x() - self.placed[0]) > 40 or abs(root.winfo_y() - self.placed[1]) > 40:
+            self.by_hand = True
+            root.geometry(f"{WIDTH}x{h}")       # moved by hand: only resize, and remember the place
+            self._keep()
             return
-        x, y = place(self.where, root.winfo_screenwidth(), root.winfo_screenheight(), WIDTH, h)
+        else:
+            x, y = place(self.where, sw, sh, WIDTH, h)
         root.geometry(f"{WIDTH}x{h}+{x}+{y}")
         root.update_idletasks()
         self.placed = (root.winfo_x(), root.winfo_y())
+
+    def _position(self):
+        m = re.search(r"\+(-?\d+)\+(-?\d+)$", self.root.geometry())
+        return (int(m.group(1)), int(m.group(2))) if m else None
+
+    def _keep(self):
+        """Remember where you put the window, for next time."""
+        where = self._position()
+        if not self.by_hand or not self.keep_file or not where or where == self.kept:
+            return
+        try:
+            save_position(self.keep_file, *where)
+            self.kept = where
+        except OSError:
+            pass
+
+    def wake(self):
+        """A second start knocked (from another thread): come to the front at the next poll."""
+        self.news.put(("wake", None))
+
+    def _to_front(self):
+        root = self.root
+        root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)
+        if not self.on_top.get():
+            root.after(200, lambda: root.attributes("-topmost", False))
+        root.focus_force()
+
+    def close(self):
+        if self.placed is not None:
+            if abs(self.root.winfo_x() - self.placed[0]) > 40 or abs(self.root.winfo_y() - self.placed[1]) > 40:
+                self.by_hand = True
+            self._keep()
+        self.root.destroy()
 
     # --- buttons ---------------------------------------------------------------------------------
     def _toggle_top(self):
@@ -258,6 +401,8 @@ class CornerWindow:
                 self._live, changed = value, True
             elif kind == "ready":
                 self._checks, changed = value, True
+            elif kind == "wake":
+                self._to_front()
             else:
                 error = value
         if changed and self._live is not None:

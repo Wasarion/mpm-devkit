@@ -135,16 +135,76 @@ def _check_masters(shown: str, masters: list, earlier: list) -> list:
     return out
 
 
-def _check_dds(data: bytes):
-    if len(data) < 128 or data[:4] != b"DDS ":
-        return "not a valid DDS texture"
+# What a texture is for, from its name's ending, and what Skyrim SE's own textures of that kind use
+# (sampled from the vanilla archives, 5 Dec 2026): every normal map (_n) is BC3, with the shine
+# (specular) mask in its alpha; environment maps (_e) are cube maps; nothing is sRGB; above 4096 is
+# next to none (one at 8192).
+DDS_FOURCC = {b"DXT1": "BC1", b"DXT3": "BC2", b"DXT5": "BC3", b"ATI1": "BC4", b"BC4U": "BC4",
+              b"ATI2": "BC5", b"BC5U": "BC5"}
+DDS_DXGI = {71: "BC1", 72: "BC1 sRGB", 74: "BC2", 75: "BC2 sRGB", 77: "BC3", 78: "BC3 sRGB", 80: "BC4", 81: "BC4",
+            83: "BC5", 84: "BC5", 98: "BC7", 99: "BC7 sRGB", 28: "RGBA8", 29: "RGBA8 sRGB", 87: "BGRA8",
+            91: "BGRA8 sRGB", 88: "BGRX8", 93: "BGRX8 sRGB", 61: "R8", 95: "BC6H", 96: "BC6H",
+            2: "RGBA32F", 10: "RGBA16F", 41: "R32F", 54: "R16F"}
+DDS_THE_GAME_USES = {"BC1", "BC2", "BC3", "BC4", "BC5", "BC7", "RGBA8", "BGRA8", "BGRX8", "R8",
+                     "plain 24-bit", "plain 32-bit", "plain 32-bit with alpha"}
+DDS_NO_ALPHA = {"BC1", "BC4", "BC5", "BGRX8", "R8", "plain 24-bit", "plain 32-bit"}
+DDS_BIGGEST = 4096
+
+
+def dds_info(data: bytes):
+    """(width, height, mipmaps, format, cube map) of a DDS file, from its header."""
     height, width = struct.unpack_from("<II", data, 12)
     mips = struct.unpack_from("<I", data, 28)[0]
+    flags, fourcc, bits = struct.unpack_from("<I4sI", data, 80)
+    cube = bool(struct.unpack_from("<I", data, 112)[0] & 0x200)
+    if fourcc == b"DX10" and len(data) >= 148:
+        dxgi = struct.unpack_from("<I", data, 128)[0]
+        fmt = DDS_DXGI.get(dxgi, f"DXGI format {dxgi}")
+        cube = cube or bool(struct.unpack_from("<I", data, 136)[0] & 0x4)
+    elif flags & 0x4:
+        fmt = DDS_FOURCC.get(fourcc, fourcc.decode("latin-1").strip("\0") or "an unknown format")
+    else:
+        fmt = {24: "plain 24-bit", 32: "plain 32-bit with alpha" if flags & 0x1 else "plain 32-bit"}.get(bits, f"plain {bits}-bit")
+    return width, height, mips, fmt, cube
+
+
+def _texture_kind(rel: str) -> str:
+    stem = os.path.splitext(os.path.basename(rel))[0].lower()
+    for ending in ("_msn", "_n", "_e"):
+        if stem.endswith(ending):
+            return ending
+    return ""
+
+
+def _check_dds(data: bytes, rel: str = "") -> list:
+    """(level, text) pairs about one texture. rel is its path in the mod: its name's ending says what it's for."""
+    if len(data) < 128 or data[:4] != b"DDS ":
+        return [("warning", "not a valid DDS texture")]
+    width, height, mips, fmt, cube = dds_info(data)
+    out = []
     if width & (width - 1) or height & (height - 1):
-        return f"size {width}x{height} is not a power of two"
+        out.append(("warning", f"size {width}x{height} is not a power of two"))
     if mips <= 1 and max(width, height) > 64:
-        return "has no mipmaps (it will shimmer at a distance)"
-    return None
+        out.append(("warning", "has no mipmaps (it will shimmer at a distance)"))
+    if max(width, height) > DDS_BIGGEST:
+        out.append(("warning", f"{width}x{height}: heavy on video memory; the game's own textures are "
+                               f"nearly all {DDS_BIGGEST} or smaller (save it at {DDS_BIGGEST} or less)"))
+    if fmt.endswith("sRGB"):
+        out.append(("warning", f"{fmt}: an sRGB format; none of the game's own textures is sRGB, so colours can come "
+                               "out wrong (save it without sRGB)"))
+    elif fmt not in DDS_THE_GAME_USES:
+        out.append(("warning", f"{fmt}: not a format Skyrim SE's textures use (BC1, BC3, BC5, BC7 or plain 8-bit "
+                               "colour); the game may not show it"))
+    kind = _texture_kind(rel)
+    if kind == "_n" and fmt == "BC4":
+        out.append(("warning", "a normal map in BC4, which has one channel: a normal map needs three (BC3 or BC7)"))
+    elif kind == "_n" and fmt in DDS_NO_ALPHA:
+        out.append(("info", f"a normal map in {fmt}, which has no alpha: Skyrim keeps the shine (specular) mask "
+                            "in a normal map's alpha, so the surface stays matte. Fine if that's meant; "
+                            "otherwise save it as BC3 or BC7 with the mask in alpha"))
+    if kind == "_e" and not cube:
+        out.append(("info", "an environment map (_e) that isn't a cube map; the game's own _e textures nearly all are"))
+    return out
 
 
 def check(repo: str, mod: str, version: str, private_words: list) -> list:
@@ -202,9 +262,8 @@ def check(repo: str, mod: str, version: str, private_words: list) -> list:
                     out.append((level, f"{shown}: {problem}"))
                 out += _check_masters(shown, info.masters, _earlier_masters(repo, mod, where, rel, version))
             elif low.endswith(".dds"):
-                problem = _check_dds(data)
-                if problem:
-                    out.append(("warning", f"{shown}: {problem}"))
+                for level, problem in _check_dds(data, rel):
+                    out.append((level, f"{shown}: {problem}"))
     return out
 
 

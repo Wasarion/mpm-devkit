@@ -22,6 +22,9 @@ our script names are read from.
 Default: a "journal" folder next to mpm.py, but only where the kit is set up on a PC (it has
 mpm.local.json), so the repo and GitHub's tests never keep one. "" turns it off.
 
+"mo2_mods": for mods without a plugin, which MO2 mod is their working copy, e.g.
+{"main-menu": "[WIP] Moth Priest - Main Menu"} (mpm deploy/pull/ready find the others by their plugin).
+
 "backups" (or MPM_BACKUPS): where `mpm deploy` keeps the MO2 files it replaces. Default: a
 "backups" folder next to mpm.py, the same way as the journal.
 """
@@ -47,6 +50,7 @@ class Config:
     mods_repo: str = ""     # a clone of moth-priest-mods
     journal: str = ""       # the journal's folder; "" = no journal
     backups: str = ""       # where mpm deploy keeps what it replaces; "" = the system's temp folder
+    mo2_mods: dict = field(default_factory=dict)   # repo mod -> its MO2 mod, for mods without a plugin
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -82,6 +86,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         mo2_instance=data.get("mo2_instance", "Skyrim Special Edition"),
         own_plugins=[p for p in data.get("own_plugins", ["Moth Priest - *"]) if p],
         mods_repo=env.get("MPM_MODS_REPO") or data.get("mods_repo", ""),
+        mo2_mods=dict(data.get("mo2_mods", {})),
         source=path if data else "",
     )
     if "MPM_JOURNAL" in env:

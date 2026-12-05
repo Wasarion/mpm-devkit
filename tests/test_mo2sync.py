@@ -249,6 +249,16 @@ class Commands(unittest.TestCase):
         code, text = self.run_cli("pull", self.book, "--apply", running=("CreationKit.exe",))
         self.assertEqual(code, 2, text)
 
+    def test_a_mod_by_its_name_with_mods_repo_set(self):
+        cfg = config.Config(backups=tempfile.mkdtemp(prefix="mpm-backups-"), mods_repo=self.repo)
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=cfg), \
+                mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2), \
+                redirect_stdout(buf):
+            code = cli.main(["deploy", "book", "--to", WIP])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("book (repo)", buf.getvalue())
+
     def test_not_a_mod_folder(self):
         code, text = self.run_cli("deploy", os.path.join(self.repo, "nothing"))
         self.assertEqual(code, 2, text)

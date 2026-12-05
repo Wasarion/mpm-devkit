@@ -14,7 +14,7 @@ WORDS = {"copy": "new", "replace": "changed", "only_in_repo": "only in repo"}
 
 
 def add_arguments(p):
-    p.add_argument("mod", help="the mod's folder in the repo, e.g. duskwing-moth")
+    p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
     p.add_argument("--from", dest="source", metavar="MO2_MOD",
                    help="the MO2 mod to take from (default: the one in Mod Dev with its plugin)")
     p.add_argument("--apply", action="store_true", help="really copy into the repo (without it: only show it)")
@@ -36,10 +36,10 @@ def report(items):
 
 def run(args, cfg) -> int:
     try:
-        repo, mod = mo2sync.split_mod(args.mod)
+        repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         m = mo2sync.instance_mo2(cfg)
         plugins = mo2sync.plugins_of(os.path.join(repo, mod, "mod"))
-        source = mo2sync.pick_target(m, plugins, args.source)
+        source = mo2sync.pick_target(m, plugins, args.source or cfg.mo2_mods.get(mod))
         source_dir = m.mod_dir(source)
         print(f"{source} (MO2, {mo2sync.PROFILE}) -> {mod} (repo)")
         if args.apply:

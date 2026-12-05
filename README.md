@@ -26,6 +26,8 @@ Only Python's standard library is used, so there is nothing to install.
 | `studio` | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 | `deploy` | Copies a mod from the repo into its `[WIP]` mod in MO2, to test it | on the PC, MO2's Mod Dev profile |
 | `pull` | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
+| `ready` | Is everything ready to mod? The check at the start of a modding session | on the PC where the kit is set up |
+| `corner` | A small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 
 ### `release`
 
@@ -185,6 +187,45 @@ What keeps it safe:
 - Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied.
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
 - `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
+
+With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py deploy duskwing-moth`. A mod without a plugin (Main Menu, say) can have its MO2 mod named once in `mpm.local.json`, instead of `--to` / `--from` every time:
+
+```
+"mo2_mods": {"main-menu": "[WIP] Moth Priest - Main Menu"}
+```
+
+### `ready`
+
+```
+py mpm.py ready
+```
+
+The check at the start of a modding session. It looks, and changes nothing:
+- **Tools**: the game folder, the Creation Kit, the voice tools, Spriggit, xEdit, MO2.
+- **MO2**: the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging.
+- **Mods repo**: the branch, files changed and not committed, commits not pushed or pulled.
+- **Mods**: each mod against its `[WIP]` mod in MO2: in sync, to deploy, edited in MO2 (to pull), files only in MO2, and our files left in MO2's overwrite folder.
+- **Programs**: which of our programs are open.
+
+Each line is marked `ok`, `LOOK` (worth a look; what to do is in the line) or `STOP` (blocks modding). It ends with "Ready to mod." (exit 0) or "Not ready: ..." (exit 1).
+
+### `corner`
+
+```
+pyw mpm.py corner                      # no console window
+pyw mpm.py corner --where top-right    # another corner
+```
+
+A small dark window that stays on top in a corner of the screen, beside MO2, the CK and the browser, and shows at a glance:
+- a coloured dot and a headline: green "Ready to mod", yellow "Ready, with N thing(s) to look at", red "Not ready", purple "Running: ..." with the run's latest line;
+- the `ready` checks that need a look, worst first;
+- the last run in the journal and what came of it;
+- our Papyrus errors and warnings, with the latest one;
+- which of our programs are open.
+
+It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open). "On top" can be switched off. You can drag it elsewhere; it then stays where you put it. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+
+A modding session can start like this: open MO2 (Mod Dev) and the Claude app; Claude runs `py mpm.py ready` and opens `pyw mpm.py corner`; then work begins.
 
 ## On your PC
 

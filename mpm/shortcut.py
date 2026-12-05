@@ -6,7 +6,8 @@ Each shortcut starts pythonw.exe (Python without a console window) with this kit
 in the "builds" folder (a Windows shortcut wants an .ico file, not a .png).
 
 The shortcuts are made by Windows itself, through PowerShell's WScript.Shell, which comes with
-Windows: nothing to install. Shortcuts that are there already are only replaced with --force.
+Windows: nothing to install. A missing shortcut is made; one that's there already is kept as it
+is, and only replaced with --force.
 Windows only.
 """
 import base64
@@ -82,16 +83,17 @@ def pythonw() -> str:
     return os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
 
 
-def make(folders: list, kit: str, builds: str, pythonw_exe: str, force: bool = False, powershell=run_powershell) -> list:
-    """A shortcut in each folder that opens the corner window. Returns the shortcuts made."""
+def make(folders: list, kit: str, builds: str, pythonw_exe: str, force: bool = False, powershell=run_powershell) -> tuple:
+    """A shortcut in each folder that opens the corner window: the missing ones, and with force
+    also the ones there. Returns (shortcuts made, shortcuts kept as they were)."""
     if not os.path.isfile(pythonw_exe):
         raise FileNotFoundError(f"pythonw.exe isn't next to this Python ({pythonw_exe})")
     targets = [os.path.join(folder, NAME) for folder in folders]
-    there = [t for t in targets if os.path.exists(t)]
-    if there and not force:
-        raise FileExistsError(f"{there[0]} is there already (add --force to replace it)")
-    from .corner import ICONS
-    icon = make_icon(ICONS, os.path.join(builds, ICON))
-    mpm_py = os.path.join(kit, "mpm.py")
-    powershell("\n".join(script(t, pythonw_exe, f'"{mpm_py}" corner', kit, icon, DESCRIPTION) for t in targets))
-    return targets
+    kept = [] if force else [t for t in targets if os.path.exists(t)]
+    wanted = [t for t in targets if t not in kept]
+    if wanted:
+        from .corner import ICONS
+        icon = make_icon(ICONS, os.path.join(builds, ICON))
+        mpm_py = os.path.join(kit, "mpm.py")
+        powershell("\n".join(script(t, pythonw_exe, f'"{mpm_py}" corner', kit, icon, DESCRIPTION) for t in wanted))
+    return wanted, kept

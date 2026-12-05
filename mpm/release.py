@@ -92,7 +92,9 @@ def last_release_tag(tags: list, mod: str, version: str):
 def _git(repo: str, *args):
     """git's output as bytes, or None when git isn't there or says no (not a clone, no such file)."""
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True)
+        # no window: from the corner window (pyw, no console) each git would flash one up
+        done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except OSError:
         return None
     return done.stdout if done.returncode == 0 else None

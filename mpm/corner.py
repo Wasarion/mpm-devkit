@@ -11,13 +11,16 @@ and shows only what matters at a glance:
       run, the test and step they're on (from its results.json, see mpm/testrun.py);
     - our Papyrus errors and warnings, with the latest one;
     - which of our programs are open;
-    - buttons: open the full studio page, check again.
+    - buttons: open the full studio page, open it at the journal (every run, and all it printed),
+      check again.
 It only reads, the same as `mpm studio`. It's Python's own Tkinter: no installs.
 
 It opens in the top-left corner (or the corner you choose), with the Moth Priest moth in its
 title bar. Only one is open at a time: starting it again brings the open one to the front.
 Drag it anywhere and it stays there, and opens there next time (unless that place is off the
-screen now, e.g. on a monitor that isn't plugged in).
+screen now, e.g. on a monitor that isn't plugged in). It's never taller than the screen; drag its
+bottom edge to make it shorter and it keeps that height. When what it shows doesn't fit, a
+scrollbar shows on the right (the mouse wheel scrolls too); the buttons always stay in sight.
 
 The moth icons (mpm/icons/) are the Moth Priest MO2 plugin's icon, by the same author.
 
@@ -41,8 +44,10 @@ LIVE_SECONDS = 2
 READY_SECONDS = 120
 WIDTH = 340
 MARGIN, TASKBAR = 16, 64            # from the screen's edges; room for the Windows taskbar at the bottom
+MIN_HEIGHT = 160                    # the shortest you can make it by hand
 MOST_PROBLEMS = 6
 STUDIO_PORT = 8471
+JOURNAL_PART = "journal-box"        # the studio page's journal (its id in studio_page.html)
 PORT = 8472                         # the open window listens here, so a second start can bring it forward
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 DEFAULT_WHERE = "top-left"
@@ -160,20 +165,61 @@ def start_position(where: str, kept, screen_w: int, screen_h: int, w: int, h: in
     return place(where, screen_w, screen_h, w, h)
 
 
-def load_position(path):
-    """The place you left the window, (x, y), or None."""
+def fit_height(content: int, screen_h: int, chosen=None) -> int:
+    """How tall the window is: as tall as what it shows, but never taller than the screen
+    (or than the height you gave it by hand), and never shorter than MIN_HEIGHT."""
+    h = min(content, screen_h - MARGIN - TASKBAR)
+    if chosen:
+        h = min(h, max(chosen, MIN_HEIGHT))
+    return h
+
+
+def studio_url(part: str = "") -> str:
+    """The studio page, or a part of it (e.g. JOURNAL_PART)."""
+    return f"http://{studio.HOST}:{STUDIO_PORT}/" + (f"#{part}" if part else "")
+
+
+def _load_kept(path) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_kept(path, **values):
+    """Write values into the keep file, keeping what else it holds."""
+    data = _load_kept(path)
+    data.update(values)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def load_position(path):
+    """The place you left the window, (x, y), or None."""
+    data = _load_kept(path)
+    try:
         return int(data["x"]), int(data["y"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError, ValueError):
         return None
 
 
 def save_position(path, x: int, y: int):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"x": x, "y": y}, f)
+    _save_kept(path, x=x, y=y)
+
+
+def load_height(path):
+    """The height you gave the window by hand, or None."""
+    try:
+        return int(_load_kept(path)["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def save_height(path, height: int):
+    _save_kept(path, height=height)
 
 
 # --- one window at a time --------------------------------------------------------------------------
@@ -248,6 +294,8 @@ class CornerWindow:
         self.tk, self.source, self.where = tk, source, where
         self.keep_file = keep_file
         self.kept = load_position(keep_file) if keep_file else None
+        self.chosen_h = load_height(keep_file) if keep_file else None     # a height you gave it by hand
+        self.set_h = None                   # the height the window last gave itself
         self.by_hand = False
         self.root = tk.Tk()
         self.root.title("mpm · Moth Priest dev kit")
@@ -259,7 +307,9 @@ class CornerWindow:
             self.icons = []             # no moth then; the window works the same
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.configure(bg=BG)
-        self.root.resizable(False, False)
+        self.root.resizable(False, True)        # its height only: drag the bottom edge
+        self.root.minsize(WIDTH, MIN_HEIGHT)
+        self.root.maxsize(WIDTH, self.root.winfo_screenheight())     # maximize: only as tall as the screen
         self.root.attributes("-topmost", True)
         self.news = queue.Queue()
         self.check_now = threading.Event()
@@ -274,12 +324,31 @@ class CornerWindow:
     # --- drawing ---------------------------------------------------------------------------------
     def _label(self, parent, size=9, color=FG, bold=False, mono=False):
         font = ("Consolas" if mono else "Segoe UI", size, "bold" if bold else "normal")
-        return self.tk.Label(parent, bg=BG, fg=color, font=font, anchor="w", justify="left", wraplength=WIDTH - 28)
+        return self.tk.Label(parent, bg=BG, fg=color, font=font, anchor="w", justify="left", wraplength=WIDTH - 40)
 
     def _build(self):
         tk = self.tk
-        box = tk.Frame(self.root, bg=BG, padx=12, pady=10)
-        box.pack(fill="both", expand=True)
+        from tkinter import ttk
+        # The buttons at the bottom, always in sight; above them what the window shows, on a canvas
+        # that scrolls when it doesn't fit (a canvas is how Tk scrolls a group of labels).
+        buttons = self.buttons = tk.Frame(self.root, bg=BG, padx=12, pady=8)
+        buttons.pack(side="bottom", fill="x")
+        style = ttk.Style(self.root)
+        style.theme_use("clam")             # Windows' own scrollbar can't be dark; this one can
+        style.configure("Moth.Vertical.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG,
+                        lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED, gripcount=0)
+        style.map("Moth.Vertical.TScrollbar", background=[("active", "#46453f")])
+        self.canvas = tk.Canvas(self.root, bg=BG, highlightthickness=0, bd=0)
+        self.scrollbar = ttk.Scrollbar(self.root, orient="vertical", command=self.canvas.yview,
+                                       style="Moth.Vertical.TScrollbar")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        box = self.box = tk.Frame(self.canvas, bg=BG, padx=12, pady=10)
+        self.box_item = self.canvas.create_window(0, 0, window=box, anchor="nw")
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.box_item, width=e.width))
+        self.root.bind_all("<MouseWheel>", self._wheel)
+        self.root.bind("<Configure>", self._resized)
+
         top = tk.Frame(box, bg=BG)
         top.pack(fill="x")
         self.dot = tk.Label(top, text="●", bg=BG, fg=STATUS["info"], font=("Segoe UI", 13))
@@ -308,11 +377,10 @@ class CornerWindow:
         self.papyrus_last.pack(fill="x")
         self.programs = self._label(box, size=8, color=MUTED)
         self.programs.pack(fill="x", pady=(6, 0))
-        buttons = tk.Frame(box, bg=BG)
-        buttons.pack(fill="x", pady=(8, 0))
         style = dict(bg=LINE, fg=FG, activebackground="#46453f", activeforeground=FG, relief="flat",
                      font=("Segoe UI", 8), padx=8, pady=2, cursor="hand2")
         tk.Button(buttons, text="Open studio", command=self.open_studio, **style).pack(side="left")
+        tk.Button(buttons, text="Journal", command=self.open_journal, **style).pack(side="left", padx=(6, 0))
         tk.Button(buttons, text="Check again", command=self.check_again, **style).pack(side="left", padx=6)
         self.on_top = tk.BooleanVar(value=True)
         tk.Checkbutton(buttons, text="On top", variable=self.on_top, command=self._toggle_top, bg=BG, fg=MUTED,
@@ -346,8 +414,17 @@ class CornerWindow:
         """Keep the window in its corner as it grows or shrinks, until you move it yourself."""
         root = self.root
         root.update_idletasks()
-        h = root.winfo_reqheight()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        content = self.box.winfo_reqheight() + self.buttons.winfo_reqheight()
+        h = fit_height(content, sh, self.chosen_h)
+        self._show_scrollbar(content > h)
+        self.canvas.configure(scrollregion=(0, 0, 0, self.box.winfo_reqheight()))
+        self.set_h = h
+        if self.keep_file and self.chosen_h and self.chosen_h != load_height(self.keep_file):
+            try:
+                save_height(self.keep_file, self.chosen_h)
+            except OSError:
+                pass
         if self.placed is None:             # opening: where you left it last time, or its corner
             x, y = start_position(self.where, self.kept, sw, sh, WIDTH, h)
             self.by_hand = (x, y) == self.kept
@@ -361,6 +438,24 @@ class CornerWindow:
         root.geometry(f"{WIDTH}x{h}+{x}+{y}")
         root.update_idletasks()
         self.placed = (root.winfo_x(), root.winfo_y())
+
+    def _show_scrollbar(self, needed: bool):
+        if needed and not self.scrollbar.winfo_ismapped():
+            self.scrollbar.pack(side="right", fill="y", before=self.canvas)
+        elif not needed and self.scrollbar.winfo_ismapped():
+            self.scrollbar.pack_forget()
+            self.canvas.yview_moveto(0)
+
+    def _wheel(self, event):
+        if self.scrollbar.winfo_ismapped():
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _resized(self, event):
+        """Its bottom edge dragged by hand: keep that height (the window's own resizes are skipped)."""
+        if event.widget is self.root and self.set_h is not None and abs(event.height - self.set_h) > 4:
+            self.chosen_h = max(event.height, MIN_HEIGHT)
+            self.set_h = event.height
+            self._place()
 
     def _position(self):
         m = re.search(r"\+(-?\d+)\+(-?\d+)$", self.root.geometry())
@@ -405,15 +500,19 @@ class CornerWindow:
         self.headline.configure(text="Checking the tools and mods…")
         self.check_now.set()
 
-    def open_studio(self):
-        """The full page: starts mpm studio inside this window's program if it isn't open yet."""
+    def open_studio(self, part=""):
+        """The full page (or a part of it): starts mpm studio inside this window's program if it isn't open yet."""
         if self.studio_server is None and self.source is not None:
             try:
                 self.studio_server = studio.make_server(self.source.studio, STUDIO_PORT)
                 threading.Thread(target=self.studio_server.serve_forever, daemon=True).start()
             except OSError:
                 pass        # the port is taken: an mpm studio is already open; use that one
-        webbrowser.open(f"http://{studio.HOST}:{STUDIO_PORT}/")
+        webbrowser.open(studio_url(part))
+
+    def open_journal(self):
+        """The studio page at its journal: the latest runs; click one to see all it printed."""
+        self.open_studio(JOURNAL_PART)
 
     # --- news, in the background ----------------------------------------------------------------
     def _work(self):

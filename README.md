@@ -35,7 +35,7 @@ The paths below use `X:\Modding\…` as an example: use your own.
 
 1. Open MO2 with the **Mod Dev** profile.
 2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results and our Papyrus errors.
-3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
+3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. **Journal** opens the same page at its journal: the latest runs, and all one printed when you click it. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
 4. Work. Every `mpm` run is written down, so the Moth window, the studio and `py mpm.py journal` show what happened.
 
 ### 3. Running a command
@@ -60,7 +60,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | Files `deploy` replaced in MO2 | `backups\` in the kit's folder |
 | The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
 | The mods in the game | MO2's mods folder, in each `[WIP] Moth Priest - …` mod (MO2: right-click the mod → *Open in Explorer*) |
-| The Moth window | Desktop and Start menu shortcut; its place on screen is kept in `builds\corner.json`, its icon is `builds\moth.ico` |
+| The Moth window | Desktop and Start menu shortcut; its place on screen and height are kept in `builds\corner.json`, its icon is `builds\moth.ico` |
 | The studio | `http://127.0.0.1:8471/` while it runs (*Open studio* in the Moth window starts it) |
 | The game's Papyrus log | `Documents\My Games\Skyrim Special Edition\Logs\Script\Papyrus.0.log`; `py mpm.py papyrus-log show` shows our mods' lines |
 
@@ -558,9 +558,9 @@ A small dark window, with the Moth Priest moth in its title bar, that stays on t
 - our Papyrus errors and warnings, with the latest one;
 - which of our programs are open.
 
-It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open); "Journal" opens it at its journal (`http://127.0.0.1:8471/#journal-box`). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
 
-It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead).
+It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead). It's never taller than the screen. Drag its bottom edge to make it shorter and it keeps that height (also in `builds\corner.json`). When what it shows doesn't fit, a scrollbar shows on the right (the mouse wheel scrolls too), and the buttons stay at the bottom, always in sight.
 
 Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
 

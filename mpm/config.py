@@ -14,6 +14,9 @@ your PC's name). `mpm release` refuses a mod that contains one.
 For `mpm xedit`: "xedit" (the path to SSEEdit.exe), "mo2" (the path to ModOrganizer.exe),
 "mo2_instance" (MO2's instance name, default "Skyrim Special Edition") and "own_plugins"
 (name patterns of our own plugins, default ["Moth Priest - *"]; xEdit never runs on any other).
+
+For `mpm papyrus-log show`: "mods_repo" (or MPM_MODS_REPO), a clone of moth-priest-mods, where
+our script names are read from.
 """
 import json
 import os
@@ -31,6 +34,7 @@ class Config:
     mo2: str = ""
     mo2_instance: str = "Skyrim Special Edition"
     own_plugins: list = field(default_factory=lambda: ["Moth Priest - *"])
+    mods_repo: str = ""     # a clone of moth-priest-mods
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -65,6 +69,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         mo2=data.get("mo2", ""),
         mo2_instance=data.get("mo2_instance", "Skyrim Special Edition"),
         own_plugins=[p for p in data.get("own_plugins", ["Moth Priest - *"]) if p],
+        mods_repo=env.get("MPM_MODS_REPO") or data.get("mods_repo", ""),
         source=path if data else "",
     )
     if not cfg.game_dir and env is os.environ:

@@ -1,6 +1,6 @@
 # MPM dev kit
 
-Small command-line tools for making the Moth Priest mods. They join the tools we already use (the Creation Kit's helpers, Spriggit, our own build scripts), so the boring steps are done the same way every time.
+Small command-line tools for making mods. They join tools already in use (the Creation Kit's helpers, Spriggit, build scripts), so the boring steps are done the same way every time.
 
 It is kept apart from the Moth Priest plugin for MO2, which stays focused on mod lists. The mods themselves are in [moth-priest-mods](https://github.com/Wasarion/moth-priest-mods); the kit moved here from that repo's `tools/` folder on 4 Dec 2026, with its history.
 

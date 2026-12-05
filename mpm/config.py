@@ -17,12 +17,18 @@ For `mpm xedit`: "xedit" (the path to SSEEdit.exe), "mo2" (the path to ModOrgani
 
 For `mpm papyrus-log show`: "mods_repo" (or MPM_MODS_REPO), a clone of moth-priest-mods, where
 our script names are read from.
+
+"journal" (or MPM_JOURNAL): the folder where every run is written down (see mpm/journal.py).
+Default: a "journal" folder next to mpm.py, but only where the kit is set up on a PC (it has
+mpm.local.json), so the repo and GitHub's tests never keep one. "" turns it off.
 """
 import json
 import os
 from dataclasses import dataclass, field
 
-LOCAL_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mpm.local.json")
+KIT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOCAL_FILE = os.path.join(KIT_DIR, "mpm.local.json")
+DEFAULT_JOURNAL = os.path.join(KIT_DIR, "journal")
 
 
 @dataclass
@@ -35,6 +41,7 @@ class Config:
     mo2_instance: str = "Skyrim Special Edition"
     own_plugins: list = field(default_factory=lambda: ["Moth Priest - *"])
     mods_repo: str = ""     # a clone of moth-priest-mods
+    journal: str = ""       # the journal's folder; "" = no journal
     source: str = ""        # where the settings came from, for `mpm doctor`
 
 
@@ -72,6 +79,12 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         mods_repo=env.get("MPM_MODS_REPO") or data.get("mods_repo", ""),
         source=path if data else "",
     )
+    if "MPM_JOURNAL" in env:
+        cfg.journal = env["MPM_JOURNAL"]
+    elif "journal" in data:
+        cfg.journal = data["journal"]
+    elif os.path.isfile(path):
+        cfg.journal = DEFAULT_JOURNAL
     if not cfg.game_dir and env is os.environ:
         cfg.game_dir = _registry_game_dir()
     return cfg

@@ -195,6 +195,22 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("Test Book.esp", text)
 
+    def test_save_a_mod_by_its_name_with_mods_repo_set(self):
+        exe, _ = fake_spriggit()
+        root = fake_repo()
+        buf = io.StringIO()
+        cfg = config.Config(spriggit=exe, mods_repo=root)
+        with mock.patch.object(config, "load", return_value=cfg), redirect_stdout(buf):
+            code = cli.main(["spriggit", "save", "book"])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertTrue(os.path.isdir(os.path.join(root, "book", "source", "spriggit", "Test Book.esp")))
+
+    def test_save_refuses_a_folder_that_isnt_a_mod(self):
+        exe, _ = fake_spriggit()
+        code, text = self.run_cli(exe, "save", tempfile.mkdtemp())
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused:", text)
+
     def test_save_refuses_to_overwrite_and_says_so(self):
         exe, _ = fake_spriggit()
         root = fake_repo()

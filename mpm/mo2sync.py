@@ -286,8 +286,14 @@ def split_mod(folder: str, mods_repo: str = ""):
     or just its name (duskwing-moth) when mods_repo is set."""
     if not os.path.isdir(os.path.join(folder, "mod")) and mods_repo and os.path.isdir(os.path.join(mods_repo, folder, "mod")):
         folder = os.path.join(mods_repo, folder)
-    folder = os.path.abspath(folder)
+    given, folder = folder, os.path.abspath(folder)
     if not os.path.isdir(os.path.join(folder, "mod")):
+        a_name = not os.path.exists(folder) and os.sep not in given and "/" not in given
+        if a_name and not mods_repo:
+            raise Refused(f"'{given}' isn't a folder here, and \"mods_repo\" isn't set: give the mod's full path, "
+                          f"or set \"mods_repo\" in mpm.local.json to your clone of moth-priest-mods.")
+        if a_name:
+            raise Refused(f"there's no mod '{given}' in the mods repo ({mods_repo}).")
         raise Refused(f"'{folder}' isn't a mod folder of the mods repo (it has no 'mod' folder).")
     return os.path.dirname(folder), os.path.basename(folder)
 

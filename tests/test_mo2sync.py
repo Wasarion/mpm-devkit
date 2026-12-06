@@ -263,6 +263,16 @@ class Commands(unittest.TestCase):
         code, text = self.run_cli("deploy", os.path.join(self.repo, "nothing"))
         self.assertEqual(code, 2, text)
 
+    def test_a_name_without_mods_repo_says_how(self):
+        with self.assertRaises(mo2sync.Refused) as caught:
+            mo2sync.split_mod("book-that-isnt-here")
+        self.assertIn("mods_repo", str(caught.exception))
+
+    def test_a_name_that_isnt_in_mods_repo_says_where_it_looked(self):
+        with self.assertRaises(mo2sync.Refused) as caught:
+            mo2sync.split_mod("nothing", self.repo)
+        self.assertIn(self.repo, str(caught.exception))
+
 
 class Settings(unittest.TestCase):
     def test_where_backups_go(self):

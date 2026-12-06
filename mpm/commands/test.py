@@ -1,4 +1,4 @@
-"""mpm test <mod folder> [--test NAME] [--list]
+"""mpm test <mod> [--test NAME] [--list]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.

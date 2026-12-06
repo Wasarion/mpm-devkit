@@ -1,4 +1,4 @@
-"""mpm pull <mod folder> [--from "[WIP] ..."] [--apply] [--force]
+"""mpm pull <mod> [--from "[WIP] ..."] [--apply] [--force]
 
 Brings a mod's working copy in MO2 (where the Creation Kit saves) back into the repo, and says
 what changed in its plugins. Without --apply it only shows what it would do. It never commits:

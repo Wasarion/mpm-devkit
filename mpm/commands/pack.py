@@ -1,4 +1,4 @@
-"""mpm pack <mod folder> [--out FOLDER] [--force]
+"""mpm pack <mod> [--out FOLDER] [--force]
 
 Packs a mod's loose files (meshes, textures, scripts, sounds...) into one Skyrim SE archive
 (BSA), named after the mod's plugin, so the game loads it with the plugin: for a big mod, one

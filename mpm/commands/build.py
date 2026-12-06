@@ -1,4 +1,4 @@
-"""mpm build <mod folder> [--apply] [--force] [--again] [--step NAME]
+"""mpm build <mod> [--apply] [--force] [--again] [--step NAME]
 
 Makes a mod's files from its sources with the steps in its mod.json (the mod's recipe),
 running only the steps whose inputs changed. Without --apply it only says which steps would

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stdout
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -225,6 +226,15 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertFalse(os.path.exists(os.path.join(root, "out")))
         self.assertIn("1.2.0", text)
+
+    def test_a_mod_by_its_name_with_mods_repo_set(self):
+        from mpm import cli, config
+        root = fake_repo()
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config(mods_repo=root)), redirect_stdout(buf):
+            code = cli.main(["release", "book", "--check"])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("1.2.0", buf.getvalue())
 
     def test_not_a_mod_folder_is_a_refusal(self):
         code, text = self.run_cli("release", tempfile.mkdtemp())

@@ -377,6 +377,18 @@ class Command(unittest.TestCase):
         code, out, made = self.built(compile_scripts, leftover=leftover, force=True)
         self.assertEqual(code, 0, out)
 
+    def test_a_broken_ids_file_says_which_and_how_to_fix_it(self):
+        folder = self.a_mod()
+        ids = os.path.join(folder, "dialogue", "ids.json")
+        write(ids, b'{"MPM_MQ_Quest": "000804",}')
+        with self.assertRaises(ValueError) as caught:
+            dialogue_build.load_ids(ids)
+        self.assertIn(ids, str(caught.exception))
+        self.assertIn("git", str(caught.exception))
+        write(ids, b'["000804"]')
+        with self.assertRaises(ValueError):
+            dialogue_build.load_ids(ids)
+
     def test_ids_file_is_written_only_with_apply(self):
         folder = self.a_mod()
         ids = os.path.join(folder, "dialogue", "ids.json")

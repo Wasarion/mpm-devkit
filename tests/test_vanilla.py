@@ -121,9 +121,17 @@ class Command(unittest.TestCase):
         code, text = self.run_cli(fake_game(), "*nothing*", "--out", tempfile.mkdtemp())
         self.assertEqual(code, 1)
 
+    def test_a_broken_archive_is_named(self):
+        game = fake_game()
+        write(os.path.join(game, "Data", "Skyrim - Broken.bsa"), b"BSA\x00 cut short")
+        code, text = self.run_cli(game, "*sword.nif", "--out", tempfile.mkdtemp())
+        self.assertEqual(code, 1, text)
+        self.assertIn("Skyrim - Broken.bsa", text)
+
     def test_no_game_folder(self):
         code, text = self.run_cli("", "*", "--out", tempfile.mkdtemp())
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)
+        self.assertIn("Refused:", text)
         self.assertIn("game_dir", text)
 
 

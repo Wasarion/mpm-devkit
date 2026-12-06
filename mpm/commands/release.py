@@ -2,6 +2,7 @@
 
 Checks a mod and builds the same zips the GitHub release makes, so you can test
 them in MO2 before tagging. Nothing is built if a check finds an error.
+Exit codes: 0 done, 1 a check found an error, 2 refused (not a mod folder, zips already there).
 """
 import os
 
@@ -24,12 +25,12 @@ def run(args, cfg) -> int:
     folder = os.path.abspath(args.mod)
     repo, mod = os.path.dirname(folder), os.path.basename(folder)
     if not os.path.isfile(os.path.join(repo, release.WORKFLOW)):
-        print(f"'{args.mod}' is not a mod folder in the repo (no {release.WORKFLOW} next to it).")
-        return 1
+        print(f"Refused: '{args.mod}' is not a mod folder in the repo (no {release.WORKFLOW} next to it).")
+        return 2
     version = args.version or release.latest_version(repo, mod)
     if not version:
-        print(f"{mod}/CHANGELOG.md has no '## X.Y.Z' heading: add one, or give --version.")
-        return 1
+        print(f"Refused: {mod}/CHANGELOG.md has no '## X.Y.Z' heading: add one, or give --version.")
+        return 2
     print(f"{mod} {version}")
     findings = release.check(repo, mod, version, cfg.private_words)
     for level in ("error", "warning", "info"):
@@ -48,8 +49,8 @@ def run(args, cfg) -> int:
     try:
         made = release.build_zips(repo, mod, version, out, force=args.force)
     except FileExistsError as e:
-        print(e)
-        return 1
+        print(f"Refused: {e}")
+        return 2
     for path in made:
         print(f"  built {path}")
     return 0

@@ -37,7 +37,11 @@ def find(data_dir: str, patterns: list) -> list:
     wanted = [_normal(p) for p in patterns]
     winners = {}
     for archive in archives(data_dir):
-        for entry in bsa.read_index(archive):
+        try:
+            index = bsa.read_index(archive)
+        except ValueError as e:
+            raise ValueError(f"{archive} can't be read ({e}): check the game's files in Steam") from None
+        for entry in index:
             if any(fnmatch.fnmatchcase(entry.path, p) for p in wanted):
                 winners[entry.path] = Match(archive, entry.path, entry)
     return [winners[p] for p in sorted(winners)]

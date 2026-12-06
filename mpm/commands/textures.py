@@ -4,6 +4,7 @@ Turns pictures (PNG, TGA...) into game textures (.dds, all mipmaps) with texconv
 with xEdit (see mpm/texconv.py). In a recipe (mod.json), a step like
     {"mpm": ["textures", "{work}/tablet_d.png", "--out", "{out}/textures/x", "--format", "BC7_UNORM"],
      "outputs": ["textures/x/tablet_d.dds"]}
+Exit codes: 0 done, 1 the tool failed (or a file can't be written), 2 refused.
 """
 from .. import texconv
 

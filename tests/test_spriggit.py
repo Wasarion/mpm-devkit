@@ -216,7 +216,8 @@ class Command(unittest.TestCase):
 
     def test_without_spriggit(self):
         code, text = self.run_cli("", "save", tempfile.mkdtemp())
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)
+        self.assertIn("Refused:", text)
         self.assertIn("spriggit", text.lower())
 
 

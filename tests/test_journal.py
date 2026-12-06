@@ -40,6 +40,11 @@ def run_cli(folder, argv, command=None):
     return code, out.getvalue(), err.getvalue()
 
 
+def read_output(folder, entry):
+    with open(os.path.join(folder, entry["output"]), encoding="utf-8") as f:
+        return f.read()
+
+
 def entries(folder):
     with open(os.path.join(folder, "journal.jsonl"), encoding="utf-8") as f:
         return [json.loads(line) for line in f]
@@ -101,13 +106,23 @@ class Recording(unittest.TestCase):
         self.assertNotEqual(first["id"], second["id"])
         self.assertNotEqual(first["output"], second["output"])
 
-    def test_a_crash_is_recorded_and_still_raised(self):
+    def test_a_crash_is_recorded_as_one_line(self):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
-        with self.assertRaises(RuntimeError):
-            run_cli(folder, ["check", "lamp-book"], fake_command(crash=True))
+        code, out, _ = run_cli(folder, ["check", "lamp-book"], fake_command(crash=True))
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", out)
         [entry] = entries(folder)
-        self.assertEqual(entry["exit"], "crash")
-        self.assertIn("RuntimeError: something broke", entry["summary"])
+        self.assertEqual(entry["exit"], 1)
+        self.assertIn("RuntimeError: something broke", entry["summary"] + read_output(folder, entry))
+
+    def test_a_run_whose_output_is_gone(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        [entry] = entries(folder)
+        os.remove(os.path.join(folder, entry["output"]))
+        code, out, _ = run_cli(folder, ["journal", "--run", entry["id"]])
+        self.assertEqual(code, 1)
+        self.assertIn("isn't there any more", out)
 
     def test_no_journal_when_it_is_off(self):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
@@ -175,6 +190,7 @@ class Command(unittest.TestCase):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
         code, out, _ = run_cli(folder, ["journal", "--run", "nope"])
         self.assertEqual(code, 2)
+        self.assertIn("Refused:", out)
 
     def test_empty_and_off(self):
         code, out, _ = run_cli(tempfile.mkdtemp(prefix="mpm-journal-"), ["journal"])

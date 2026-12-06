@@ -5,6 +5,7 @@ your Windows user name and your PC's name out of each .pex (see mpm/papyrus.py).
 A folder means every .psc in it. In a recipe (mod.json), a step like
     {"mpm": ["compile", "{folder}/source/scripts", "--out", "{out}/Scripts"],
      "inputs": ["source/scripts"], "outputs": ["Scripts"]}
+Exit codes: 0 done, 1 the tool failed (or a file can't be written), 2 refused.
 """
 from .. import papyrus
 

@@ -520,24 +520,25 @@ RECORD_HEAD = ("FormKey", "VersionControl", "EditorID", "Version2")   # what com
 _FORM_KEY_IN = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{6}:(.+?\.(?:esm|esp|esl))(?=\s*$|,)", re.M | re.I)
 
 
-def read_script_name(quest: str) -> str:
+# The game's own script for "set a quest's stage when this book is read" (Skyrim.esm's scripts): it
+# sets myQuest's stage myStage, which starts the quest when it isn't running. Dragonborn.esm puts it on
+# a book record the same way ("Ahzidal's Descent", DLC2Book4RareAhzidalsDescent, seen 6 Dec). A stage
+# already set isn't set again, so reading the book twice does nothing.
+READ_SCRIPT = "DefaultOnReadSetQuestStageNotAlias"
+
+
+def first_read_script_name(quest: str) -> str:
+    """The script of our own that the first 'When read:' builds (PR #58) put on a book; a build takes it off."""
     return f"{quest}_SetStageOnRead"
 
 
-def read_script(quest: str) -> str:
-    """The Papyrus source of the script a 'When read:' book gets: it sets a stage of the quest when read,
-    if the quest hasn't reached it yet (and so starts a quest that isn't running)."""
-    name = read_script_name(quest)
-    return (f"Scriptname {name} extends ObjectReference\n"
-            "{Sets a stage of the quest when the player reads this book. Made by mpm dialogue build from the\n"
-            " quest's stages.md ('When read:'); a change here is lost at the next build.}\n\n"
-            "Quest Property QuestToSet Auto\n"
-            "Int Property StageToSet Auto\n\n"
-            "Event OnRead()\n"
-            "\tIf QuestToSet.GetStage() < StageToSet\n"
-            "\t\tQuestToSet.SetStage(StageToSet)\n"
-            "\tEndIf\n"
-            "EndEvent\n")
+def read_script_quest(text: str):
+    """The form key of the quest a record's READ_SCRIPT sets a stage of, or None when it hasn't the script."""
+    m = re.search(rf"^  - Name: {READ_SCRIPT}\s*\n((?:    .*\n?)*)", text, re.M)
+    if not m:
+        return None
+    quest = re.search(r"Name: myQuest\s*\n\s+Object: (.+?)\s*$", m.group(1), re.M)
+    return quest.group(1) if quest else ""
 
 
 def set_record_script(text: str, name: str, entry) -> str:
@@ -619,11 +620,17 @@ def is_book(text: str, book: str) -> bool:
 
 
 def _books_read(r, text_dir: str, st, quest_fk: str, plugin: str, find_book, masters: set) -> None:
-    """The 'When read:' books of a stage table: each gets the quest's read script (a book from another
-    plugin is copied in as an override, and its plugin becomes a master); books in the plugin that have
-    the script but no line any more lose it."""
-    name = read_script_name(st.quest)
+    """The 'When read:' books of a stage table: each gets the game's READ_SCRIPT, set to the quest and the
+    stage (a book from another plugin is copied in as an override, and its plugin becomes a master);
+    books in the plugin whose READ_SCRIPT sets this quest's stage but have no line any more lose it."""
+    first = first_read_script_name(st.quest)
     ours = _book_files(text_dir)
+    for i, (rel, text) in enumerate(ours):     # the script of our own the first builds used goes
+        if re.search(rf"^  - Name: {re.escape(first)}\s*$", text, re.M):
+            ours[i] = (rel, set_record_script(text, first, None))
+            r.files[rel] = ours[i][1]
+            r.notes.append(f"{rel}: {first} is taken off; the game's own {READ_SCRIPT} does its work now "
+                           "(the mod's Scripts\\ folder no longer needs its .pex)")
     done = set()
     for start in st.read_starts:
         found = next(((rel, text) for rel, text in ours if is_book(text, start.book)), None)
@@ -638,13 +645,18 @@ def _books_read(r, text_dir: str, st, quest_fk: str, plugin: str, find_book, mas
                             f"into {plugin} in xEdit first (Copy as override), then build again")
             continue
         rel, text = found
-        entry = (f"  - Name: {name}\n    Properties:\n"
-                 "    - MutagenObjectType: ScriptObjectProperty\n      Name: QuestToSet\n"
+        other = read_script_quest(text)
+        if other is not None and other.upper() != quest_fk.upper():
+            r.errors.append(f"{st.file}:{start.line}: the book {start.book} already sets a stage of {other or 'a quest'} "
+                            f"when read ({READ_SCRIPT}), and a book can have that script only once: set this "
+                            "quest's stage another way (from the other quest's stage)")
+            continue
+        entry = (f"  - Name: {READ_SCRIPT}\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptObjectProperty\n      Name: myQuest\n"
                  f"      Object: {quest_fk}\n"
-                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: myStage\n"
                  f"      Data: {start.stage}\n")
-        r.files[rel] = set_record_script(text, name, entry)
-        r.scripts[name] = read_script(st.quest)
+        r.files[rel] = set_record_script(text, READ_SCRIPT, entry)
         done.add(rel)
         # the masters the copy needs: every plugin it names, the book's own plugin last
         needed = [p for p in _FORM_KEY_IN.findall(text) if p.lower() != plugin.lower()]
@@ -661,11 +673,11 @@ def _books_read(r, text_dir: str, st, quest_fk: str, plugin: str, find_book, mas
                 r.notes.append(f"{plugin} gets {', '.join(added)} as master(s), for the book {start.book}: "
                                "the plugin now needs them to load")
     for rel, text in ours:
-        if rel not in done and re.search(rf"^  - Name: {re.escape(name)}\s*$", text, re.M):
-            r.files[rel] = set_record_script(text, name, None)
+        if rel not in done and (read_script_quest(text) or "").upper() == quest_fk.upper():
+            r.files[rel] = set_record_script(text, READ_SCRIPT, None)
             eid = _EDITORID.search(text)
-            r.notes.append(f"{eid.group(1) if eid else rel}: no 'When read:' line names it now, so {name} is taken "
-                           f"off it; the book's copy stays in {plugin} (remove it in xEdit if it isn't needed)")
+            r.notes.append(f"{eid.group(1) if eid else rel}: no 'When read:' line names it now, so {READ_SCRIPT} is "
+                           f"taken off it; the book's copy stays in {plugin} (remove it in xEdit if it isn't needed)")
 
 
 def _list(block: str) -> list:

@@ -277,6 +277,41 @@ def _stand_in(args, cfg, mod, folder, found) -> int:
     return 0
 
 
+def _book_finder(cfg, repo, mod, scratch):
+    """For 'When read:' books the mod's plugin hasn't got: a function (editor ID or form key) ->
+    (path in the text, YAML, plugin) or None. It looks in the plugins of the mods repo's other mods,
+    each turned into text with Spriggit once, when first needed. A game master (Skyrim.esm...) is far
+    too big for that: its books are copied in with xEdit instead (the build's error says so)."""
+    candidates = []
+    for name in sorted(os.listdir(repo)) if os.path.isdir(repo) else []:
+        if name != mod:
+            folder = os.path.join(repo, name, "mod")
+            candidates += [(p, os.path.join(folder, p)) for p in mo2sync.plugins_of(folder)]
+    texts = {}
+
+    def text_of(name, path):
+        if name not in texts:
+            texts[name] = os.path.join(scratch, f"book-source-{len(texts)}")
+            spriggit.to_text(cfg.spriggit, path, texts[name])
+        return texts[name]
+
+    def find(book):
+        wanted = book.split(":", 1)[1].lower() if dialogue.FORM_KEY.match(book) else None
+        for name, path in candidates:
+            if wanted and name.lower() != wanted:
+                continue
+            text = text_of(name, path)
+            folder = os.path.join(text, "Books")
+            for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                if f.endswith(".yaml"):
+                    with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                        yaml = fh.read()
+                    if dialogue_build.is_book(yaml, book):
+                        return f"Books/{f}", yaml, name
+        return None
+    return find
+
+
 def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
     plugins = mo2sync.plugins_of(os.path.join(repo, mod, "mod"))
     if len(plugins) != 1:
@@ -295,7 +330,8 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
     try:
         text = os.path.join(scratch, "text")
         spriggit.to_text(cfg.spriggit, plugin, text)
-        result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path), quests)
+        result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path), quests,
+                                     find_book=_book_finder(cfg, repo, mod, scratch))
         for note in result.notes:
             print(f"  note: {note}")
         _vanilla_status(cfg, found)
@@ -307,7 +343,7 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
         topics = sum(len(d.topics) for d in found)
         lines = sum(len(t.lines) for d in found for t in d.topics)
         stage_count = sum(len(s.stages) for s in quests)
-        what = (f"{topics} topic(s), {lines} line(s), {stage_count} stage(s), {len(result.scripts)} fragment script(s), "
+        what = (f"{topics} topic(s), {lines} line(s), {stage_count} stage(s), {len(result.scripts)} script(s), "
                 f"{result.new} new form ID(s)")
         if not args.apply:
             print(f"Would build {plugins[0]} with {what}. Nothing written: add --apply.")
@@ -346,4 +382,4 @@ def _compile(cfg, sources, out):
         print(f"  fragments not compiled: {e}")
         print(f"  their sources are in {sources}: py mpm.py compile \"{sources}\" --out \"{out}\"")
         return
-    print(f"  compiled {len(made)} fragment script(s) into {out}")
+    print(f"  compiled {len(made)} script(s) into {out}")

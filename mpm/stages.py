@@ -54,6 +54,16 @@ stays as the quest has it (from the Creation Kit, or nothing for a new quest):
 - Each alias keeps its ID between builds (dialogue conditions and scripts name an alias by its ID).
   An alias the quest has that the table doesn't name (one the CK fills by conditions, say) stays.
 
+A book that starts the quest (plan step 15b), one line per book, before the table:
+
+    When read: MPM_BookWhatTheLampSaw sets stage 10
+
+- The book by editor ID (the plugin's own book, or one in another plugin of the mods repo) or form key.
+  Reading it sets the stage, when the quest hasn't reached it yet; a quest that isn't running starts.
+- The builder writes a small script for it (<quest>_SetStageOnRead, with the quest and the stage as
+  properties) and puts it on the book. A book from another plugin is copied into ours with the
+  script added (an override), and that plugin becomes a master of ours.
+
 The builder (mpm/dialogue_build.py, through Spriggit) makes the stages, the journal entries, the
 objectives, and the quest's script fragment that shows the objectives (QF_<quest>_<ID>, the way the
 Creation Kit names it). Its source needs compiling like our other scripts (mpm compile).
@@ -97,6 +107,13 @@ class Stage:
 
 
 @dataclass
+class ReadStart:
+    book: str       # editor ID or form key
+    stage: int
+    line: int
+
+
+@dataclass
 class Alias:
     name: str
     line: int
@@ -117,6 +134,7 @@ class Stages:
     start: str | None = None        # "game" or "stage"; None: kept as it is
     once: bool | None = None        # Run Once; None (no Start: line): kept as it is
     aliases: list | None = None     # None: no "## Aliases" section, the quest's aliases stay as they are
+    read_starts: list = field(default_factory=list)    # ReadStart: books that set a stage when read
 
     def objectives(self) -> list:
         return [s for s in self.stages if s.objective]
@@ -131,6 +149,7 @@ def about(s: Stages) -> str:
     if s.type:
         word = next(k for k, v in TYPES.items() if v == s.type)
         parts.append("no journal tab" if word == "none" else f"{word} quest")
+    parts += [f"stage {r.stage} when {r.book} is read" for r in s.read_starts]
     return "; ".join(parts)
 
 
@@ -205,6 +224,15 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
                 error(n, f"'{line}': say 'Start: game start' or 'Start: when a stage is set', "
                          "with ', once' after it if the quest never runs twice")
             continue
+        if not columns and re.match(r"when\s+read\s*:", line, re.I):
+            m = re.fullmatch(r"when\s+read\s*:\s*(.+?)\s+sets\s+stage\s+(\d+)", line, re.I)   # plugin names have spaces
+            if not m or not (EDITOR_ID.match(m.group(1)) or FORM_KEY.match(m.group(1))):
+                error(n, f"'{line}': say 'When read: <the book's editor ID or form key> sets stage <number>'")
+            elif any(r.book.lower() == m.group(1).lower() for r in s.read_starts):
+                error(n, f"the book {m.group(1)} is named twice in 'When read:' lines")
+            else:
+                s.read_starts.append(ReadStart(m.group(1), int(m.group(2)), n))
+            continue
         if not columns and re.match(r"name\s*:", line, re.I):
             s.name = line.split(":", 1)[1].strip()
             why = _text_problem(s.name)
@@ -263,6 +291,10 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
         error(1, "the file has no stage table")
     if not s.name and any(x.journal or x.objective for x in s.stages):
         error(1, "the quest needs a 'Name: ...' line: the journal shows it with the entries and objectives")
+    have = {x.index for x in s.stages}
+    for r in s.read_starts:
+        if s.stages and r.stage not in have:
+            error(r.line, f"'When read: {r.book}' sets stage {r.stage}, which isn't in the stage table")
     s.stages.sort(key=lambda x: x.index)
     return s, problems
 

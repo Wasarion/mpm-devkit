@@ -185,6 +185,22 @@ Start: when a stage is set, once
 
 Tried in the game (6 Dec, Main Quest): with `Start: when a stage is set, once`, `Type: main` and the Luna and Player aliases above (without packages), `setstage MPM_MQ_Quest 10` started the quest, both aliases filled, the journal showed it as a main quest, and a killing blow from the player only made Luna bleed out: essential through the alias.
 
+**A book that starts the quest:** one line per book, above the table:
+
+```
+When read: MPM_BookWhatTheLampSaw sets stage 10
+```
+
+- The book is named by editor ID (in the mod's own plugin, or in the plugin of another mod in your mods repo) or by form key (`000800:Moth Priest - What the Lamp Saw.esp`). The stage must be in the table.
+- Reading the book sets the stage when the quest hasn't reached it yet. A quest that isn't running starts; one that's further along stays where it is.
+- `build` writes a small script for it, `<quest>_SetStageOnRead` (the quest and the stage are its properties), compiles it with the fragments, and puts it on the book.
+- A book from another plugin is copied into the mod's plugin with the script added (an *override*: the game uses the copy). That plugin, and any plugin the book's record names, become masters of the mod's plugin, so it needs them to load; `build` says which. The copy is made again at every build, so a change to the book in its own mod comes along when you build again.
+- A book of the game's own (in Skyrim.esm or a DLC) is too big to turn into text: copy it into your plugin in xEdit first (*Copy as override into*), then build; the build adds the script to that copy.
+- Take the line out, and the next build takes the script off the book (the copy itself stays: remove it in xEdit if it isn't needed).
+- Spriggit, on Windows, writes the book's line breaks as `\r\n` (the Lamp Book's own text has `\n`). The game's own books use `\r\n` too (23,953 times in Skyrim.esm's texts), so it reads them the same.
+
+Tried in the game (6 Dec, Main Quest, the Lamp Book's book): the book placed in the world carried the script; activating it opened the book, and the quest started at stage 10 with its aliases filled. Set to 30 and read again, it stayed at 30.
+
 `check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
 
 Building again onto the same quest, with the same table, changes nothing.

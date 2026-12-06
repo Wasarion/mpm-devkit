@@ -365,7 +365,7 @@ class Command(unittest.TestCase):
         self.assertEqual(calls, [([os.path.join(made, "Source", "Scripts")], os.path.join(made, "Scripts"), True)])
         self.assertTrue(os.path.isfile(os.path.join(made, PLUGIN)))
         self.assertTrue(any(n.endswith(".psc") for n in os.listdir(os.path.join(made, "Source", "Scripts"))))
-        self.assertIn("compiled 1 fragment script(s)", out)
+        self.assertIn("compiled 1 script(s)", out)
         self.assertIn("copy everything in", out)
 
     def test_without_the_compiler_the_build_still_works(self):

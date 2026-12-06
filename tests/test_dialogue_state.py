@@ -111,6 +111,20 @@ class State(unittest.TestCase):
         self.assertEqual(d["counts"]["responses"], 3)
         self.assertEqual(d["counts"]["voiced"], 1)
 
+    def test_whose_voice_each_line_is(self):
+        text = TEXT.replace("flags: once\n", "flags: once\nvoice: ai\n").replace(
+            "when: stage done 10", "voice: vanilla 0E0CBA:Skyrim.esm\nwhen: stage done 10")
+        a_mod(self.repo, text=text, ids=IDS)
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        jonna, luna = d["topics"][0]["lines"][0], d["topics"][1]["lines"][0]
+        self.assertEqual((jonna["voice"], jonna["vanilla"]), ("ai", ""))
+        self.assertEqual([r["voice"] for r in jonna["responses"]], ["missing", "missing"])
+        self.assertEqual((luna["voice"], luna["vanilla"]), ("vanilla", "0E0CBA:Skyrim.esm"))
+        self.assertEqual(luna["responses"][0]["voice"], "vanilla")     # the game's own voice: nothing to make
+        self.assertEqual(luna["responses"][0]["file"], "0E0CBA:Skyrim.esm")
+        n = d["counts"]
+        self.assertEqual((n["responses"], n["voiced"], n["ai"], n["vanilla"]), (3, 1, 2, 1))
+
     def test_no_form_id_yet_means_no_voice_name(self):
         a_mod(self.repo)
         d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)

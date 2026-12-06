@@ -22,6 +22,57 @@ def levels(findings, level):
     return [text for lvl, text in findings if lvl == level]
 
 
+def dialogue(stand_ins=0, ai=0, missing=0, no_id=0, errors=()):
+    """What dialogue_state.mod_dialogue gives, with only what the release check reads."""
+    responses = ([{"voice": "stand-in"}] * stand_ins + [{"voice": "missing"}] * missing
+                 + [{"voice": "no id"}] * no_id + [{"voice": "have"}])
+    return {"errors": list(errors), "topics": [{"lines": [{"responses": responses}]}],
+            "counts": {"stand_ins": stand_ins, "ai": ai}}
+
+
+class Voices(unittest.TestCase):
+    """A mod with dialogue: stand-in voices about to ship, AI voices, lines with no voice."""
+
+    def check(self, state, readme=None):
+        root = fake_repo()
+        if readme is not None:
+            write(os.path.join(root, "book", "README.md"), readme)
+        with mock.patch("mpm.dialogue_state.mod_dialogue", return_value=state) as seen:
+            found = release.check(root, "book", "1.2.0", private_words=[], builds="X:\\builds")
+        seen.assert_called_once_with(root, "book", "X:\\builds")
+        return found
+
+    def test_no_dialogue_no_voice_findings(self):
+        found = self.check(None)
+        self.assertFalse([t for _, t in found if "voice" in t.lower()])
+
+    def test_stand_ins_about_to_ship(self):
+        warnings = levels(self.check(dialogue(stand_ins=3)), "warning")
+        self.assertTrue(any("3 voice file(s)" in w and "stand-in" in w for w in warnings), warnings)
+
+    def test_lines_with_no_voice(self):
+        found = self.check(dialogue(missing=2, no_id=1))
+        self.assertTrue(any("2 response(s) have no voice file" in w for w in levels(found, "warning")), found)
+        self.assertTrue(any("1 response(s)" in i and "dialogue build" in i for i in levels(found, "info")), found)
+
+    def test_ai_voices_must_be_said(self):
+        warnings = levels(self.check(dialogue(ai=2)), "warning")
+        self.assertTrue(any("2 response(s) have an AI voice" in w and "README" in w for w in warnings), warnings)
+        found = self.check(dialogue(ai=2), readme="# Book\n\nSome lines use an AI voice.\n")
+        self.assertFalse([w for w in levels(found, "warning") if "AI" in w])
+        self.assertTrue(any("AI voice" in i for i in levels(found, "info")))
+
+    def test_dialogue_with_errors_is_left_to_dialogue_check(self):
+        found = self.check(dialogue(stand_ins=3, errors=["luna.md:3: oops"]))
+        self.assertTrue(any("mpm dialogue check" in w for w in levels(found, "warning")), found)
+        self.assertFalse([t for _, t in found if "stand-in" in t])
+
+    def test_without_builds_no_voice_check(self):
+        with mock.patch("mpm.dialogue_state.mod_dialogue") as seen:
+            release.check(fake_repo(), "book", "1.2.0", private_words=[])
+        seen.assert_not_called()
+
+
 class ZipNames(unittest.TestCase):
     def test_names_come_from_the_release_workflow(self):
         names = release.zip_names(fake_repo())

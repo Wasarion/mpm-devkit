@@ -147,6 +147,16 @@ Priority: 60
 - *Journal* is the stage's journal entry.
 - *Objective* is shown when the quest reaches that stage. It takes the stage's number (objective 10 for stage 10), and the objectives shown before it are marked done then.
 - *Ends* (the column is optional): `complete` or `fail` ends the quest at that stage, marking every objective done (or failed).
+- *Marker* (the column is optional; it and *Ends* come after *Objective*, in either order): where the objective's marker points on the compass and the map. It names the quest's aliases, one or more, comma separated:
+
+  ```
+  | Stage | What happens | Journal | Objective | Marker | Ends |
+  |---|---|---|---|---|---|
+  | 22 | The dream | I dreamed of reeds and cold water. | Find the place from the dream | Morthal | |
+  | 32 | The mill at dusk | | Meet Luna and Solvig | Luna, Solvig | |
+  ```
+
+  A marker points at whatever fills the alias while the quest runs: a person (`MPM_MQ_LunaRef`), a placed object, or a town's map marker (an alias filled with the marker's form key: the compass then leads to the town). An empty cell means no marker. **Without the column**, each objective keeps the markers the CK gave it, so a quest made in the CK loses nothing. With it, the column decides: a marker the CK had on the same alias keeps its conditions, and one the column doesn't name goes (`build` says so). `check` notes a marker that isn't in the alias table; `build` then looks for it among the quest's other aliases (made in the CK), and stops if the quest has no alias of that name.
 
 What `build` makes from it:
 - The quest's stages, journal entries and objectives.

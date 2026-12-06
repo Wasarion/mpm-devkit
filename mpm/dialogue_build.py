@@ -608,11 +608,63 @@ def aliases_text(old_block: str, next_alias: int, table: list, resolve, notes: l
     return next_id, text
 
 
+def _alias_ids(block: str) -> dict:
+    """The quest's Aliases block -> {alias name: its ID}."""
+    return {_alias_name(b): _alias_id(b) for b in map(_blocks, _alias_items(block))}
+
+
+def _objective_targets(block: str) -> dict:
+    """The quest's Objectives block -> {objective index: [(alias ID, the target's own lines)]}: each
+    objective's markers as Spriggit wrote them ("  - AliasID: 4", "  - {}" for ID 0, and any conditions
+    on the lines below), so a rebuild can keep what the CK set on them."""
+    found = {}
+    index, targets = 0, None
+    for line in block.splitlines(keepends=True)[1:]:
+        if line.startswith("- "):
+            m = re.match(r"- Index: (\d+)", line)
+            index, targets = (int(m.group(1)) if m else 0), None
+        elif line.startswith("  Targets:"):
+            targets = found.setdefault(index, [])
+        elif targets is not None and line.startswith("  - "):
+            m = re.match(r"  - AliasID: (\d+)", line)
+            targets.append([int(m.group(1)) if m else 0, line])
+        elif targets is not None and line.startswith("    "):
+            targets[-1][1] += line
+        elif line.startswith("  ") and not line.startswith("   "):
+            targets = None      # the objective's next part
+    return {i: [tuple(t) for t in ts] for i, ts in found.items()}
+
+
+def _targets_text(stage, old: list, ids: dict, quest: str, notes: list) -> str:
+    """An objective's Targets lines: the Marker column's aliases (keeping what the CK set on a marker it
+    already had), or with no Marker column (stage.markers is None) the quest's own markers as they were."""
+    if stage.markers is None:
+        chosen = [text for _, text in old]
+    else:
+        by_lower = {n.lower(): i for n, i in ids.items()}
+        chosen = []
+        for name in stage.markers:
+            if name.lower() not in by_lower:
+                raise ValueError(f"quest {quest}: objective {stage.index}'s marker {name} isn't one of the "
+                                 "quest's aliases: add it to the alias table (or make it in the CK)")
+            alias = by_lower[name.lower()]
+            kept = next((text for i, text in old if i == alias), None)
+            chosen.append(kept or (f"  - AliasID: {alias}\n" if alias else "  - {}\n"))
+        names = {i: n for n, i in ids.items()}
+        wanted = {by_lower[n.lower()] for n in stage.markers}
+        for i, _ in old:
+            if i not in wanted:
+                notes.append(f"quest {quest}: objective {stage.index}'s marker on the alias "
+                             f"{names.get(i, f'with ID {i}')} isn't in the Marker column, so it goes")
+    return "  Targets:\n" + "".join(chosen) if chosen else ""
+
+
 def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=None, notes=None) -> str:
     """The quest's YAML with the stage table's name, stages, journal entries, objectives and
     fragment script, and (when the file has them) its type, start and aliases; everything else in
     it (the CK's other aliases, flags...) stays as it was. resolve: editor ID or form key -> form key."""
     from . import stages as stages_mod
+    notes = notes if notes is not None else []
     blocks = _blocks(old)
     vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), "")
     ours = f"QF_{st.quest}_"
@@ -653,22 +705,24 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=
             entry += ["    Entry:", "      TargetLanguage: English", f"      Value: {q(stage.journal)}"]
         out += first + entry
     _put(blocks, "Stages", "\n".join(out) + "\n")
-    objectives = st.objectives()
-    if objectives:
-        out = ["Objectives:"]
-        for stage in objectives:
-            out += [f"- Index: {stage.index}", "  Flags: []", "  DisplayText:", "    TargetLanguage: English",
-                    f"    Value: {q(stage.objective)}"]
-        _put(blocks, "Objectives", "\n".join(out) + "\n")
-    else:
-        _put(blocks, "Objectives", None)
-    if st.aliases is not None:
+    if st.aliases is not None:      # the aliases first: the objectives' markers name them by ID
         old_next = re.search(r"\d+", next((t for k, t in blocks if k == "NextAliasID"), "0")).group(0)
         next_alias, text = aliases_text(next((t for k, t in blocks if k == "Aliases"), ""), int(old_next),
-                                        st.aliases, resolve or (lambda v, what: v),
-                                        notes if notes is not None else [], st.quest)
+                                        st.aliases, resolve or (lambda v, what: v), notes, st.quest)
         _put(blocks, "NextAliasID", f"NextAliasID: {next_alias}\n")
         _put(blocks, "Aliases", text if st.aliases or "Aliases" in dict(blocks) else None)
+    ids = _alias_ids(next((t for k, t in blocks if k == "Aliases"), ""))
+    old_targets = _objective_targets(next((t for k, t in blocks if k == "Objectives"), ""))
+    objectives = st.objectives()
+    if objectives:
+        out = "Objectives:\n"
+        for stage in objectives:
+            out += (f"- Index: {stage.index}\n  Flags: []\n  DisplayText:\n    TargetLanguage: English\n"
+                    f"    Value: {q(stage.objective)}\n"
+                    + _targets_text(stage, old_targets.get(stage.index, []), ids, st.quest, notes))
+        _put(blocks, "Objectives", out)
+    else:
+        _put(blocks, "Objectives", None)
     return "".join(t if t.endswith("\n") else t + "\n" for _, t in blocks)
 
 

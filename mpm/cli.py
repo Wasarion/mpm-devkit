@@ -50,6 +50,7 @@ def main(argv: list) -> int:
     except config.ConfigError as e:
         if not getattr(module, "RUNS_WITH_BROKEN_SETTINGS", False):
             print(f"Refused: {e}")
+            print("  (or run py mpm.py setup: it makes the file again and keeps the broken one in backups)")
             return 2
         cfg = config.load(path="")      # the defaults, so doctor can say what's wrong and check the rest
         cfg.problem = str(e)

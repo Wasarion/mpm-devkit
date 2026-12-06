@@ -159,12 +159,13 @@ def _the_kit(cfg, env, which, python, pythonw) -> list:
     g, out = "The kit", []
     if cfg.problem:
         out.append(Finding(g, "Settings file", "bad", cfg.problem,
-                           "fix that place in mpm.local.json (the line above says where); until then every other "
-                           "command refuses", (EVERY,)))
+                           "fix that place in mpm.local.json (the line above says where), or run py mpm.py setup to "
+                           "make it again; until then every other command refuses", (EVERY,)))
     elif not cfg.source:
         out.append(Finding(g, "Settings file", "note",
                            "no mpm.local.json: the kit runs with its defaults (no journal; builds in the temp folder)",
-                           f"make {config.LOCAL_FILE}: the README's Settings part shows one to copy"))
+                           "py mpm.py setup makes it: it finds what it can, asks for the rest, and writes it "
+                           "when you say yes"))
     else:
         out.append(Finding(g, "Settings file", "ok", cfg.source, needed_by=(EVERY,)))
     for key, meant in cfg.unknown:

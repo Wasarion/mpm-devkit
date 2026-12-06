@@ -82,7 +82,7 @@ How IDs stay the same:
 
 **`script`** lists the lines to record, after a build has given them their IDs:
 - `lines.csv` is the file `mpm voice` reads: voice type, file name, text, plus the speaker and the note.
-- There's one page per speaker (`Luna.md`), with each topic's prompt, every response with its note, and the `.wav` name to save it as.
+- There's one page per speaker (`Luna.md`), made to hand to a voice actor: how to record (mono .wav, 44.1 kHz, 16-bit, no reverb or pitch effects), how many lines there are, then each topic's prompt and every response numbered (so an actor can say "line 4, take 2"), with its note and the `.wav` name to save it as.
 
 They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Record each response as `<voice type>\<file>.wav` in that folder, then run `mpm voice` on it, as the command says at the end. `check` also says how many responses have no voice file in the mod yet, and which voice files no line uses.
 

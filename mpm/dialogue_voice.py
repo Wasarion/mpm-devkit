@@ -25,6 +25,17 @@ from .dialogue_build import line_keys
 NAME_BUDGET = 25    # letters for quest + topic in a voice file's name
 QUEST_CUT = 10
 
+# At the top of each speaker's page, for a voice actor. mpm voice turns any .wav into mono 44.1 kHz
+# 16-bit itself; recording that way from the start just means nothing is lost on the way.
+HOW_TO_RECORD = [
+    "## How to record",
+    "",
+    "- One .wav file per line, named as written under the line: mono, 44.1 kHz, 16-bit.",
+    "- A quiet room, with about half a second of silence before and after the line.",
+    "- No music, no reverb and no pitch effects: the game adds its own. Light noise removal is fine.",
+    "- The words in brackets after a line say how to say it; they aren't spoken.",
+]
+
 
 @dataclass
 class VoiceLine:
@@ -84,14 +95,17 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
         mine = [x for x in lines if x.speaker == s]
         page = [f"# {s}: lines to record", "",
                 f"Voice type {mine[0].voice_type}. Save each recording as the .wav named under it, in the "
-                "recordings folder next to lines.csv; then `mpm voice` makes the game's files.", ""]
+                "recordings folder next to lines.csv; then `mpm voice` makes the game's files.", "",
+                *HOW_TO_RECORD, "",
+                f"{len(mine)} line{'s' if len(mine) != 1 else ''}, numbered so you can say which one "
+                "(\"line 4, take 2\").", ""]
         topic = None
-        for x in mine:
+        for n, x in enumerate(mine, 1):
             if x.topic != topic:
                 topic = x.topic
                 said = f"> Player: {x.prompt}" if x.prompt else f"(greeting: said when the player starts talking to {s})"
                 page += [f"## {x.topic}", "", said, ""]
-            page += [f"**{x.text}**" + (f" ({x.note})" if x.note else ""),
+            page += [f"**{n}.** {x.text}" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]
         with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(page))

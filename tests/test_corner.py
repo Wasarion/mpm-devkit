@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, corner, ready  # noqa: E402
 from mpm.commands import corner as corner_command  # noqa: E402
+import helpers  # noqa: E402,F401  (one scratch folder for the test run, removed at the end)
 
 
 def live(running=(), journal=(), papyrus=None, pc=None, tests=()):

@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, ingame, mo2live, ready  # noqa: E402
+import helpers  # noqa: E402,F401  (one scratch folder for the test run, removed at the end)
 
 TOKEN = "t0k3n-for-tests"
 

@@ -11,7 +11,7 @@ from .. import studio
 NAME = "studio"
 HELP = "open mpm studio in your browser: what's going on while we make a mod (read-only)"
 RECORDED = False    # it runs for hours and only reads; the journal is for the work itself
-PORT = 8471
+PORT = studio.PORT
 
 
 def add_arguments(p):

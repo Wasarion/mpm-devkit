@@ -12,6 +12,8 @@ for Skyrim SE. Skyrim's NAVI layout is from xEdit 4.1.5's wbDefinitionsTES5.pas:
 """
 import struct
 import zlib
+
+ENDINGS = (".esp", ".esm", ".esl")     # a plugin's file name ends so
 from dataclasses import dataclass, field
 
 FLAG_MASTER = 0x1

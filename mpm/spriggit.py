@@ -12,7 +12,8 @@ import shutil
 import subprocess
 import tempfile
 
-PLUGIN_ENDINGS = (".esp", ".esm", ".esl")
+from . import plugin as plugin_file
+
 
 
 def _reason(output: str) -> str:
@@ -85,7 +86,7 @@ def save(exe: str, mod_folder: str, force: bool = False) -> list:
     Text already there is replaced only with force: commit it first, then git keeps the old version.
     All the targets are checked before anything is written, so a refusal leaves every one as it was."""
     mod_dir = os.path.join(mod_folder, "mod")
-    plugins = sorted(n for n in os.listdir(mod_dir) if n.lower().endswith(PLUGIN_ENDINGS)) \
+    plugins = sorted(n for n in os.listdir(mod_dir) if n.lower().endswith(plugin_file.ENDINGS)) \
         if os.path.isdir(mod_dir) else []
     targets = [os.path.join(mod_folder, "source", "spriggit", name) for name in plugins]
     there = [t for t in targets if _has_text(t)]

@@ -345,5 +345,5 @@ def this_pc() -> Look:
     parent = os.path.dirname(config.KIT_DIR)
     return Look(env=dict(os.environ), local_mo2=os.path.join(local, "ModOrganizer") if local else "",
                 steam=os.path.normpath(steam) if steam else "", gog=_gog(),
-                registry_game=config._registry_game_dir(), roots=[parent, os.path.dirname(parent)],
+                registry_game=config.registry_game_dir(), roots=[parent, os.path.dirname(parent)],
                 kit_dir=config.KIT_DIR)

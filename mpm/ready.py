@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 from . import build, config, doctor, mo2live, mo2sync, papyrus_log, release, xedit
 from . import ingame as ingame_mod
+from .programs import running   # which of our programs are open (tests patch ready.running)
 
 ORDER = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
 PROGRAMS = [("Game", xedit.GAME_EXES), ("Creation Kit", xedit.CK_EXES), ("MO2", ("ModOrganizer.exe",)),
@@ -37,10 +38,6 @@ class Check:
     group: str      # Tools, MO2, Mods repo, Mods, Programs
     level: str      # ok, info, warn, bad
     text: str
-
-
-def running(exe: str) -> bool:
-    return papyrus_log.running(exe)
 
 
 BLOCKERS = {"Game folder"}       # doctor findings that stop modding altogether
@@ -111,7 +108,7 @@ def mo2_live(mo2_exe: str, full: bool = True) -> list:
 
 
 def _git_text(repo, *args):
-    out = release._git(repo, *args)
+    out = release.run_git(repo, *args)
     return None if out is None else out.decode("utf-8", "replace").strip()
 
 
@@ -211,7 +208,7 @@ def kit_copy(kit_dir: str, kit_repo: str, ref: str = "origin/main") -> list:
                                      "to your mpm-devkit clone")]
     if os.path.normcase(os.path.abspath(kit_dir)) == os.path.normcase(os.path.abspath(kit_repo)):
         return [Check("Kit", "info", "Running from the mpm-devkit clone itself")]
-    listing = release._git(kit_repo, "ls-tree", "-r", ref)
+    listing = release.run_git(kit_repo, "ls-tree", "-r", ref)
     if listing is None:
         return [Check("Kit", "warn", f"Can't read {ref} in {kit_repo} (\"kit_repo\" in mpm.local.json)")]
     differ = []
@@ -325,7 +322,7 @@ def addons(repo: str, installed=_installed) -> list:
 
 def fetch(repo: str) -> bool:
     """Ask GitHub what's new (git fetch). Changes nothing in the working files."""
-    return bool(repo) and release._git(repo, "fetch", "--quiet") is not None
+    return bool(repo) and release.run_git(repo, "fetch", "--quiet") is not None
 
 
 def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:

@@ -75,7 +75,7 @@ def run(args, cfg) -> int:
                 print(f"Papyrus logging is now {args.switch}: {os.path.join(folder, 'skyrimcustom.ini')}")
                 print("It counts from the next start of the game through MO2's Mod Dev profile.")
         else:
-            papyrus_log._check_profile(folder)
+            papyrus_log.check_profile(folder)
             print(f"Papyrus logging in the Mod Dev profile: {papyrus_log.state(folder)}")
     except papyrus_log.Refused as e:
         print(f"Refused: {e}")

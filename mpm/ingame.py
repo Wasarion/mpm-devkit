@@ -63,9 +63,9 @@ import urllib.error
 import urllib.request
 
 from . import config, mo2live, mo2sync, papyrus_log
+from .build import RECIPE      # mod.json: the tests are in it too
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
-RECIPE = "mod.json"
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
 IMAGES = (".png", ".bmp", ".jpg", ".jpeg", ".dds")
 COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")

@@ -13,7 +13,6 @@ from . import pex, plugin
 WORKFLOW = os.path.join(".github", "workflows", "release-zip.yml")
 JUNK_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 JUNK_ENDINGS = (".psd", ".xcf", ".kra", ".bak", ".tmp", ".blend", ".blend1", "~")
-PLUGIN_ENDINGS = (".esp", ".esm", ".esl")
 _USER_PATH = re.compile(rb"[A-Za-z]:[\\/]+Users[\\/]+", re.IGNORECASE)
 _USER_PATH16 = re.compile(rb"[A-Za-z]\x00:\x00(?:[\\/]\x00)+U\x00s\x00e\x00r\x00s\x00[\\/]\x00", re.IGNORECASE)
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)   # fixed, so the same files always give the same zip
@@ -44,7 +43,7 @@ def latest_version(repo: str, mod: str):
     return m.group(1) if m else None
 
 
-def _files(top: str):
+def files_under(top: str):
     for folder, dirs, names in os.walk(top):
         dirs.sort()
         for name in sorted(names):
@@ -89,7 +88,7 @@ def last_release_tag(tags: list, mod: str, version: str):
     return max(found)[1] if found else None
 
 
-def _git(repo: str, *args):
+def run_git(repo: str, *args):
     """git's output as bytes, or None when git isn't there or says no (not a clone, no such file)."""
     try:
         # no window: from the corner window (pyw, no console) each git would flash one up
@@ -108,10 +107,10 @@ def _earlier_masters(repo: str, mod: str, where: str, rel: str, version: str):
     if os.path.isfile(yaml):
         with open(yaml, encoding="utf-8") as f:
             earlier.append(("the Spriggit text in source/spriggit/", spriggit_masters(f.read())))
-    tags = _git(repo, "tag", "--list", f"{mod}-v*")
+    tags = run_git(repo, "tag", "--list", f"{mod}-v*")
     tag = last_release_tag(tags.decode("utf-8", "replace").split(), mod, version) if tags else None
     if tag:
-        old = _git(repo, "show", f"{tag}:{mod}/{where}/{rel}")
+        old = run_git(repo, "show", f"{tag}:{mod}/{where}/{rel}")
         if old:
             try:
                 earlier.append((f"the last release ({tag})", plugin.read(old).masters))
@@ -223,10 +222,10 @@ def check(repo: str, mod: str, version: str, private_words: list) -> list:
     words16 = [w.lower().encode("utf-16-le") for w in private_words]
     for part, top in _release_folders(repo, mod):
         where = f"optional/{part}" if part else "mod"
-        if not os.path.isdir(top) or not any(True for _ in _files(top)):
+        if not os.path.isdir(top) or not any(True for _ in files_under(top)):
             out.append(("error", f"{mod}/{where}/ is missing or empty"))
             continue
-        for path, rel in _files(top):
+        for path, rel in files_under(top):
             shown = f"{where}/{rel}"
             low = rel.lower()
             if os.path.basename(low) in JUNK_NAMES or low.endswith(JUNK_ENDINGS):
@@ -246,10 +245,10 @@ def check(repo: str, mod: str, version: str, private_words: list) -> list:
                 except ValueError as e:
                     out.append(("error", f"{shown}: {e}"))
                 stem = os.path.splitext(os.path.basename(rel))[0] + ".psc"
-                sources = [p for p, r in _files(top) if os.path.basename(r).lower() == stem.lower()]
+                sources = [p for p, r in files_under(top) if os.path.basename(r).lower() == stem.lower()]
                 if not sources:
                     out.append(("warning", f"{shown}: no source {stem} in the release (players can't read or fix it)"))
-            elif low.endswith(PLUGIN_ENDINGS):
+            elif low.endswith(plugin.ENDINGS):
                 try:
                     info = plugin.read(data)
                 except ValueError as e:
@@ -269,7 +268,7 @@ def check(repo: str, mod: str, version: str, private_words: list) -> list:
 
 def _zip_folder(top: str, target: str) -> None:
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for path, rel in _files(top):
+        for path, rel in files_under(top):
             info = zipfile.ZipInfo(rel, ZIP_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16

@@ -17,6 +17,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+
+from . import plugin as plugin_file
 from dataclasses import dataclass
 
 LIPGEN = os.path.join("Tools", "LipGen", "LipGenerator")
@@ -87,7 +89,7 @@ def make(lines: list, recordings: str, out_mod: str, plugin: str, game_dir: str,
          force: bool = False, bitrate: int = 48000, language: str = "USEnglish",
          keep_wav_lip: bool = False) -> list:
     """Make <out_mod>/Sound/Voice/<plugin>/<voicetype>/<file>.fuz for every line. Returns the .fuz paths."""
-    if not plugin.lower().endswith((".esp", ".esm", ".esl")):
+    if not plugin.lower().endswith(plugin_file.ENDINGS):
         raise ValueError(f"'{plugin}' is not a plugin file name (.esp, .esm or .esl)")
     if bitrate not in BITRATES:
         raise ValueError(f"bitrate must be one of {', '.join(map(str, BITRATES))}")

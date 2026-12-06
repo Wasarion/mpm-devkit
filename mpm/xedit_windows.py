@@ -39,10 +39,6 @@ class XEditProcess:
         return max((win32.control_text(m.hwnd) for m in memos), key=len, default="")
 
 
-def running(exe_name: str) -> list:
-    return win32.pids_of(exe_name)
-
-
 def start(command: list, wait: float = 120):
     """Run the command (MO2's 'run') and return the SSEEdit it starts, or None.
     MO2 may hand the command to an MO2 that's already open and end at once, so we follow the new

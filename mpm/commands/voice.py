@@ -23,7 +23,8 @@ def add_arguments(p):
     p.add_argument("--plugin", required=True, help='the plugin the lines belong to, e.g. "Moth Priest - Follower.esp"')
     p.add_argument("--out", required=True, help="the mod folder; files go into Sound\\Voice\\<plugin>\\ inside it")
     p.add_argument("--language", default="USEnglish", help="LipGenerator's language (default USEnglish)")
-    p.add_argument("--bitrate", type=int, default=48000, help="audio bitrate (default 48000)")
+    p.add_argument("--bitrate", type=int, default=48000, choices=voice.BITRATES, metavar="BITRATE",
+                   help="the audio's bitrate: " + ", ".join(map(str, voice.BITRATES)) + " (default 48000)")
     p.add_argument("--with-wav-lip", action="store_true", help="also keep the .wav and .lip (the Creation Kit uses them)")
     p.add_argument("--force", action="store_true", help="replace voice files that are already there")
 

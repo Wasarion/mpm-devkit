@@ -169,7 +169,7 @@ class Fetch(unittest.TestCase):
     def test_fetch_asks_github_first(self):
         cfg = config.Config(mods_repo="R1", kit_repo="R2")
         calls = []
-        with mock.patch.object(ready.release, "_git", side_effect=lambda repo, *a: calls.append((repo, a)) or b""), \
+        with mock.patch.object(ready.release, "run_git", side_effect=lambda repo, *a: calls.append((repo, a)) or b""), \
                 mock.patch.object(ready, "checks", return_value=[ready.Check("Tools", "ok", "fine")]), \
                 redirect_stdout(io.StringIO()) as out:
             ready_command.run(argparse.Namespace(fetch=True), cfg)
@@ -178,7 +178,7 @@ class Fetch(unittest.TestCase):
         self.assertIn("Fetched", out.getvalue())
 
     def test_no_fetch_without_asking(self):
-        with mock.patch.object(ready.release, "_git") as g, \
+        with mock.patch.object(ready.release, "run_git") as g, \
                 mock.patch.object(ready, "checks", return_value=[]), redirect_stdout(io.StringIO()):
             ready_command.run(argparse.Namespace(fetch=False), config.Config(mods_repo="R1"))
         g.assert_not_called()

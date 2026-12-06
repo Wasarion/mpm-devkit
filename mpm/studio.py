@@ -29,10 +29,11 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, build, dialogue_state, doctor, journal, papyrus_log, plugin, release, testrun, xedit
+from . import VERSION, build, dialogue_state, doctor, journal, papyrus_log, plugin, programs, release, testrun, xedit
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
 HOST = "127.0.0.1"          # this PC only: nothing on the network can see the page
+PORT = 8471                 # the page is http://127.0.0.1:8471/ (mpm studio --port picks another)
 TAIL_LINES = 40             # of a running run's output
 JOURNAL_ENTRIES = 50
 PAPYRUS_ENTRIES = 100
@@ -73,7 +74,7 @@ def _plugins(folder: str) -> list:
     found = []
     names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
     for name in names:
-        if not name.lower().endswith(release.PLUGIN_ENDINGS):
+        if not name.lower().endswith(plugin.ENDINGS):
             continue
         try:
             with open(os.path.join(folder, name), "rb") as f:
@@ -102,7 +103,7 @@ class Studio:
     def __init__(self, cfg, log_path=papyrus_log.log_path, running=None):
         self.cfg = cfg
         self.log_path = log_path
-        self.running = running or papyrus_log.running
+        self.running = running or programs.running
         self._lock = threading.Lock()
         self._cache = {}
 

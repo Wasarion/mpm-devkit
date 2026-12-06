@@ -12,7 +12,8 @@ Every texture gets all its mipmaps (-m 0). The format is one of FORMATS:
     B8G8R8A8_UNORM   no compression
 """
 import os
-import subprocess
+
+from . import programs
 
 FORMATS = ("BC7_UNORM", "BC1_UNORM", "BC3_UNORM", "BC5_UNORM", "B8G8R8A8_UNORM")
 DEFAULT_FORMAT = "BC7_UNORM"
@@ -39,11 +40,7 @@ def find(cfg) -> str:
     return ""
 
 
-def run_program(cmd: list) -> tuple:
-    """Runs texconv without a console window; returns (exit code, what it printed)."""
-    done = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return done.returncode, (done.stdout or "") + (done.stderr or "")
+run_program = programs.run_without_window     # runs texconv (the tests replace it with a fake)
 
 
 def convert(cfg, pictures: list, out: str, fmt: str = DEFAULT_FORMAT, force: bool = False, run=None) -> list:

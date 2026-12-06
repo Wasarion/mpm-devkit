@@ -287,7 +287,7 @@ def mo2_blocker(running) -> str:
 
 
 def save_blocker(running) -> str:
-    """Why a saving run must not start now, or ''. running(exe_name) -> list of process IDs."""
+    """Why a saving run must not start now, or ''. running(exe_name) -> is it open (programs.running)."""
     for exe in GAME_EXES:
         if running(exe):
             return f"the game is running ({exe}): it holds the plugins open, so xEdit can't replace them. Close it."

@@ -8,7 +8,7 @@ import os
 import time
 import tempfile
 
-from .. import mo2live, mo2sync
+from .. import mo2live, mo2sync, plugin
 
 NAME = "deploy"
 HELP = "copy a mod from the repo into its [WIP] mod in MO2 (shows what it would do; --apply does it)"
@@ -29,7 +29,7 @@ def report(items, plugin_details=True):
         note = {"edited_in_mo2": "  (not in the repo's history: pull it first, or --force)",
                 "only_in_mo2": "  (left alone)"}.get(item.action, "")
         print(f"  {WORDS[item.action]:<14} {item.rel}{note}")
-        if plugin_details and item.action in ("replace", "edited_in_mo2") and item.rel.lower().endswith(mo2sync.release.PLUGIN_ENDINGS):
+        if plugin_details and item.action in ("replace", "edited_in_mo2") and item.rel.lower().endswith(plugin.ENDINGS):
             with open(item.dst, "rb") as old, open(item.src, "rb") as new:
                 for line in mo2sync.plugin_changes(old.read(), new.read()):
                     print(f"                 {line}")

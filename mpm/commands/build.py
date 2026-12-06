@@ -38,7 +38,7 @@ def run(args, cfg) -> int:
         failed, copied_any = None, False
         for step in chosen:
             why = build.why_run(folder, step, stamps.get(step.name), args.again)
-            after = [e.name for e in will_run if build._feeds(e, step)]
+            after = [e.name for e in will_run if build.feeds(e, step)]
             if not why:
                 note = f" (unless {', '.join(after)} changes its outputs)" if after and not args.apply else ""
                 print(f"  {step.name:<{width}} up to date{note}")
@@ -55,7 +55,7 @@ def run(args, cfg) -> int:
                 print(f"  {step.name} failed: {e}. The steps after it didn't run; nothing of it was copied.")
                 failed = step.name
                 break
-            build._write_stamps(cfg, mod, stamps)
+            build.write_stamps(cfg, mod, stamps)
             for rel, word in copied:
                 print(f"    -> mod/{rel} ({word})")
                 copied_any = True

@@ -227,9 +227,10 @@ py mpm.py dialogue check main-quest            # reads main-quest/dialogue/*.md 
 py mpm.py dialogue build main-quest            # shows what it would make in the plugin
 py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
 py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
+py mpm.py dialogue stand-in main-quest         # Windows' own voice speaks the lines not recorded yet
 ```
 
-A quest's dialogue and its stages, written as text: how to write them, and what `check`, `build` and `script` do with them, is in [dialogue.md](dialogue.md).
+A quest's dialogue and its stages, written as text: how to write them, and what `check`, `build`, `script` and `stand-in` do with them, is in [dialogue.md](dialogue.md).
 
 ## `voice`
 

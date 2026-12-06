@@ -3,7 +3,8 @@
 For each mod with a dialogue/ folder (the text of mpm/dialogue.py), it reads:
     - the topics and their lines: who says what, the note for the actor, when (the
       conditions, as written), then (the stage it sets) and the flags;
-    - each response's voice file: there in the mod ("have"), not yet ("missing"), or no name
+    - each response's voice file: there in the mod ("have"), made from a stand-in voice ("stand-in",
+      mpm/stand_in.py), not yet ("missing"), or no name
       yet because the line has no form ID ("no id": run `mpm dialogue build --apply` first);
     - each line's test (mpm/dialogue_tests.py): passed / failed in the mod's newest `mpm test`
       run, "not run" yet, or "none" with why no test can be made for it;
@@ -16,7 +17,7 @@ It only reads.
 import json
 import os
 
-from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, stages, testrun
+from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, stages, stand_in, testrun
 from .build import RECIPE      # mod.json
 
 DIALOGUE_DIR = "dialogue"
@@ -47,8 +48,9 @@ def _speakers(mod_dir: str) -> dict:
     return speakers if isinstance(speakers, dict) else {}
 
 
-def _voices(mod_dir: str, found: list) -> dict:
-    """{(where, response number): (state, file)}; empty when the lines have no form IDs yet."""
+def _voices(mod_dir: str, found: list, recordings: str = "") -> dict:
+    """{(where, response number): (state, file)}; empty when the lines have no form IDs yet.
+    A voice file made from a stand-in (its .wav in the recordings folder is one, mpm/stand_in.py) is "stand-in"."""
     ids = dialogue_build.load_ids(os.path.join(mod_dir, DIALOGUE_DIR, "ids.json"))
     plugins = mo2sync.plugins_of(os.path.join(mod_dir, "mod"))
     if not ids or len(plugins) != 1:
@@ -56,11 +58,17 @@ def _voices(mod_dir: str, found: list) -> dict:
     lines, _ = dialogue_voice.voice_lines(found, ids)
     missing, _ = dialogue_voice.compare(os.path.join(mod_dir, "mod"), plugins[0], lines)
     gone = {id(x) for x in missing}
+    made = stand_in.read_made(recordings) if recordings else {}
     out, number = {}, {}
     for x in lines:
         number[x.where] = number.get(x.where, 0) + 1
-        out[(x.where, number[x.where])] = ("missing" if id(x) in gone else "have",
-                                           f"{x.voice_type}\\{x.file}.fuz")
+        if id(x) in gone:
+            state = "missing"
+        elif made and stand_in.state(recordings, x, made) in ("stand-in", "old stand-in"):
+            state = "stand-in"
+        else:
+            state = "have"
+        out[(x.where, number[x.where])] = (state, f"{x.voice_type}\\{x.file}.fuz")
     return out
 
 
@@ -117,7 +125,7 @@ def mod_dialogue(repo: str, mod: str, builds: str):
     quests, more = stages.check_folder(folder)
     problems = problems + more + stages.cross_check(found, quests)
     errors = [f"{p.file}:{p.line}: {p.text}" for p in problems if p.level == "error"]
-    voices = _voices(mod_dir, found) if not errors else {}
+    voices = _voices(mod_dir, found, os.path.join(builds, mod, "voice")) if not errors else {}
     last_run = next((r for r in testrun.latest(builds) if r.get("mod") == mod), None)
     speakers = _speakers(mod_dir)
     if not speakers:
@@ -128,7 +136,7 @@ def mod_dialogue(repo: str, mod: str, builds: str):
         tests = _tests(found, speakers, last_run) if not errors else {}
         none = {"state": "none", "why": "fix the dialogue text's problems first" if errors else ""}
 
-    topics, counts = [], {"topics": 0, "lines": 0, "responses": 0, "voiced": 0,
+    topics, counts = [], {"topics": 0, "lines": 0, "responses": 0, "voiced": 0, "stand_ins": 0,
                           "tests": 0, "passed": 0, "failed": 0}
     for d in found:
         for t in d.topics:
@@ -140,7 +148,8 @@ def mod_dialogue(repo: str, mod: str, builds: str):
                     state, file = voices.get((where, n), ("no id", ""))
                     responses.append({"text": r.text, "note": r.note, "voice": state, "file": file})
                     counts["responses"] += 1
-                    counts["voiced"] += state == "have"
+                    counts["voiced"] += state in ("have", "stand-in")
+                    counts["stand_ins"] += state == "stand-in"
                 test = tests.get(where, none)
                 counts["tests"] += test["state"] != "none"
                 counts["passed"] += test["state"] == "passed"

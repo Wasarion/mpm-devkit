@@ -40,14 +40,14 @@ HELP = "a quest's dialogue written as text: check it, build its records, list it
 
 def add_arguments(p):
     sub = p.add_subparsers(dest="action", required=True, metavar="<action>")
-    c = sub.add_parser("check", help="read <mod>/dialogue/*.md and show every problem with its file and line")
+    c = sub.add_parser("check", help="read <mod>/dialogue/*.md and show every problem with its file and line", description="read <mod>/dialogue/*.md and show every problem with its file and line")
     c.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
-    b = sub.add_parser("build", help="make the dialogue's records in the mod's plugin, through Spriggit")
+    b = sub.add_parser("build", help="make the dialogue's records in the mod's plugin, through Spriggit", description="make the dialogue's records in the mod's plugin, through Spriggit")
     b.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     b.add_argument("--apply", action="store_true",
                    help="build the plugin into <builds>/<mod>/dialogue/ and save the IDs in dialogue/ids.json")
     b.add_argument("--force", action="store_true", help="replace the earlier build: its plugin and fragment scripts")
-    s = sub.add_parser("script", help="the lines to record: lines.csv for mpm voice and a page per speaker")
+    s = sub.add_parser("script", help="the lines to record: lines.csv for mpm voice and a page per speaker", description="the lines to record: lines.csv for mpm voice and a page per speaker")
     s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     s.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
     s.add_argument("--force", action="store_true", help="replace lines.csv and the pages made before")

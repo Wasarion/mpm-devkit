@@ -104,7 +104,7 @@ def _known() -> list:
     return [f.name for f in fields(Config) if f.name not in NOT_SETTINGS]
 
 
-def _read(path: str) -> dict:
+def read(path: str) -> dict:
     """The file's settings, checked: valid JSON, an object, every setting of the right kind."""
     with open(path, encoding="utf-8-sig") as f:
         text = f.read()
@@ -133,7 +133,7 @@ def _unknown(data: dict) -> list:
     return [(key, (difflib.get_close_matches(key, known, n=1) or [""])[0]) for key in data if key not in known]
 
 
-def _registry_game_dir() -> str:
+def registry_game_dir() -> str:
     try:
         import winreg  # only on Windows
     except ImportError:
@@ -152,7 +152,7 @@ def _registry_game_dir() -> str:
 
 def load(path: str = LOCAL_FILE, env=None) -> Config:
     env = os.environ if env is None else env
-    data = _read(path) if os.path.isfile(path) else {}
+    data = read(path) if os.path.isfile(path) else {}
     cfg = Config(
         game_dir=env.get("MPM_GAME_DIR") or data.get("game_dir", ""),
         spriggit=env.get("MPM_SPRIGGIT") or data.get("spriggit", ""),
@@ -192,5 +192,5 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
     elif os.path.isfile(path):
         cfg.builds = DEFAULT_BUILDS
     if not cfg.game_dir and env is os.environ:
-        cfg.game_dir = _registry_game_dir()
+        cfg.game_dir = registry_game_dir()
     return cfg

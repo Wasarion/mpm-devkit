@@ -39,6 +39,7 @@ import time
 import webbrowser
 
 from . import papyrus_log, ready, studio, testrun
+from .journal import last_line
 
 LIVE_SECONDS = 2
 READY_SECONDS = 120
@@ -46,7 +47,6 @@ WIDTH = 340
 MARGIN, TASKBAR = 16, 64            # from the screen's edges; room for the Windows taskbar at the bottom
 MIN_HEIGHT = 160                    # the shortest you can make it by hand
 MOST_PROBLEMS = 6
-STUDIO_PORT = 8471
 JOURNAL_PART = "journal-box"        # the studio page's journal (its id in studio_page.html)
 PORT = 8472                         # the open window listens here, so a second start can bring it forward
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
@@ -62,11 +62,6 @@ STATUS = {"ok": "#7fc45a", "warn": "#f0c26b", "bad": "#f19a9a", "busy": "#b9b3f2
 
 def _seconds(s: int) -> str:
     return f"{s} s" if s < 90 else f"{round(s / 60)} min"
-
-
-def _last_line(text: str) -> str:
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
-    return lines[-1] if lines else ""
 
 
 def view(live: dict, checks) -> dict:
@@ -96,7 +91,7 @@ def view(live: dict, checks) -> dict:
         run = live["running"][0]
         v["status"] = "busy"
         v["headline"] = f"Running: {run['what']} · {_seconds(run.get('seconds', 0))}"
-        v["progress"] = _last_line(run.get("tail", ""))
+        v["progress"] = last_line(run.get("tail", ""))
 
     tests = live.get("tests") or []
     v["tests"], v["tests_status"], v["tests_failed"] = "", "info", ""
@@ -176,7 +171,7 @@ def fit_height(content: int, screen_h: int, chosen=None) -> int:
 
 def studio_url(part: str = "") -> str:
     """The studio page, or a part of it (e.g. JOURNAL_PART)."""
-    return f"http://{studio.HOST}:{STUDIO_PORT}/" + (f"#{part}" if part else "")
+    return f"http://{studio.HOST}:{studio.PORT}/" + (f"#{part}" if part else "")
 
 
 def _load_kept(path) -> dict:
@@ -504,7 +499,7 @@ class CornerWindow:
         """The full page (or a part of it): starts mpm studio inside this window's program if it isn't open yet."""
         if self.studio_server is None and self.source is not None:
             try:
-                self.studio_server = studio.make_server(self.source.studio, STUDIO_PORT)
+                self.studio_server = studio.make_server(self.source.studio, studio.PORT)
                 threading.Thread(target=self.studio_server.serve_forever, daemon=True).start()
             except OSError:
                 pass        # the port is taken: an mpm studio is already open; use that one

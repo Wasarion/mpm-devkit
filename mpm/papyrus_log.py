@@ -24,6 +24,7 @@ import os
 import re
 
 from . import xedit
+from .programs import running   # is the game running? (tests patch papyrus_log.running)
 
 KEYS = ("bEnableLogging", "bEnableTrace", "bLoadDebugInformation")
 SECTION = "Papyrus"
@@ -109,7 +110,7 @@ def _read(path: str) -> str:
         return f.read().decode("cp1252")    # the game's inis are 8-bit text
 
 
-def _check_profile(folder: str) -> None:
+def check_profile(folder: str) -> None:
     if not os.path.isdir(folder):
         raise Refused(f"MO2 has no '{xedit.PROFILE}' profile here: {folder}")
     settings = get_values(_read(os.path.join(folder, "settings.ini")), "General")
@@ -129,7 +130,7 @@ def state(folder: str) -> str:
 def switch(folder: str, on: bool) -> bool:
     """Set the three keys in the profile's skyrimcustom.ini. Returns False when it was already so
     (then the file isn't written at all)."""
-    _check_profile(folder)
+    check_profile(folder)
     if state(folder) == ("on" if on else "off"):
         return False
     path = os.path.join(folder, "skyrimcustom.ini")
@@ -144,11 +145,6 @@ def switch(folder: str, on: bool) -> bool:
 
 def profile_dir(cfg) -> str:
     return os.path.join(xedit.instance_dir(cfg.mo2_instance), "profiles", xedit.PROFILE)
-
-
-def running(exe_name: str) -> bool:
-    from . import win32   # Windows only
-    return bool(win32.pids_of(exe_name))
 
 
 def log_path() -> str:

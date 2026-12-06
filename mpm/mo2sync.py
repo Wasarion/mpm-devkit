@@ -24,7 +24,8 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from . import papyrus_log, plugin, release, xedit
+from . import plugin, release, xedit
+from .programs import running   # is the game or the CK open? (tests patch mo2sync.running)
 
 PROFILE = xedit.PROFILE
 TEXT_ENDINGS = (".psc", ".txt", ".ini", ".json", ".xml", ".md", ".yaml", ".yml", ".csv")
@@ -33,10 +34,6 @@ IGNORED = {"meta.ini"} | release.JUNK_NAMES
 
 class Refused(Exception):
     """Nothing was changed, because it couldn't be done safely. Exit code 2."""
-
-
-def running(exe: str) -> bool:
-    return papyrus_log.running(exe)
 
 
 class Mo2:
@@ -111,13 +108,13 @@ def pick_target(m: Mo2, plugin_names: list, to: str = None) -> str:
 def _files(top: str) -> dict:
     """{relative path in lower case: relative path} of a folder's files, without MO2's and junk files."""
     found = {}
-    for path, rel in release._files(top) if os.path.isdir(top) else []:
+    for path, rel in release.files_under(top) if os.path.isdir(top) else []:
         if os.path.basename(rel).lower() not in IGNORED:
             found[rel.lower()] = rel
     return found
 
 
-def _content(path: str) -> bytes:
+def content_of(path: str) -> bytes:
     """A file's bytes, text files with Unix line ends (as git keeps them)."""
     with open(path, "rb") as f:
         data = f.read()
@@ -131,7 +128,7 @@ def git_blob(data: bytes) -> str:
 
 def _known_versions(repo: str, path_in_repo: str) -> set:
     """The ids of every version of this file that git has, in any branch."""
-    out = release._git(repo, "log", "--all", "--format=", "--raw", "--no-abbrev", "--", path_in_repo) or b""
+    out = release.run_git(repo, "log", "--all", "--format=", "--raw", "--no-abbrev", "--", path_in_repo) or b""
     found = set()
     for line in out.decode("utf-8", "replace").splitlines():
         parts = line.split()
@@ -155,7 +152,7 @@ def _compare(src_dir: str, dst_dir: str):
         s = os.path.join(src_dir, src[key]) if key in src else None
         d = os.path.join(dst_dir, dst[key]) if key in dst else None
         rel = src.get(key) or dst[key]
-        same = bool(s and d and _content(s) == _content(d))
+        same = bool(s and d and content_of(s) == content_of(d))
         yield rel, s, d, same
 
 
@@ -169,7 +166,7 @@ def deploy_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
             items.append(Item(rel, "copy", s, dst))
         elif same:
             items.append(Item(rel, "same", s, d))
-        elif git_blob(_content(d)) in _known_versions(repo, f"{mod}/mod/{rel}"):
+        elif git_blob(content_of(d)) in _known_versions(repo, f"{mod}/mod/{rel}"):
             items.append(Item(rel, "replace", s, d))        # an earlier version from the repo
         else:
             items.append(Item(rel, "edited_in_mo2", s, d))  # changed in MO2 (the CK?): would be lost
@@ -215,7 +212,7 @@ def pull_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
 
 
 def _uncommitted(repo: str, path: str) -> bool:
-    out = release._git(repo, "status", "--porcelain", "--", os.path.relpath(path, repo))
+    out = release.run_git(repo, "status", "--porcelain", "--", os.path.relpath(path, repo))
     return bool(out and out.strip())
 
 
@@ -273,7 +270,7 @@ def ours_in_overwrite(m: Mo2, plugin_names: list, script_names) -> list:
     plugins = {p.lower() for p in plugin_names}
     scripts = {s.lower() for s in script_names}
     found = []
-    for path, rel in release._files(m.overwrite) if os.path.isdir(m.overwrite) else []:
+    for path, rel in release.files_under(m.overwrite) if os.path.isdir(m.overwrite) else []:
         parts = [p.lower() for p in rel.split("/")]
         stem = os.path.splitext(parts[-1])[0]
         if plugins & set(parts[:-1]) or (stem in scripts and parts[-1].endswith((".pex", ".psc"))):
@@ -299,7 +296,7 @@ def split_mod(folder: str, mods_repo: str = ""):
 
 
 def plugins_of(folder: str) -> list:
-    return sorted(n for n in os.listdir(folder) if n.lower().endswith(release.PLUGIN_ENDINGS)) \
+    return sorted(n for n in os.listdir(folder) if n.lower().endswith(plugin.ENDINGS)) \
         if os.path.isdir(folder) else []
 
 

@@ -17,9 +17,9 @@ import json
 import os
 
 from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, stages, testrun
+from .build import RECIPE      # mod.json
 
 DIALOGUE_DIR = "dialogue"
-RECIPE = "mod.json"
 
 
 def _when(conditions) -> str:

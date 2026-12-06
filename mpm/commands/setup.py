@@ -119,7 +119,7 @@ def run(args, cfg) -> int:
     current, broken = {}, ""
     if os.path.isfile(path):
         try:
-            current = config._read(path)
+            current = config.read(path)
         except config.ConfigError as e:
             broken = str(e)
     if broken:

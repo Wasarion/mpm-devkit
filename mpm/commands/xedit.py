@@ -8,7 +8,7 @@ import os
 import platform
 import tempfile
 
-from .. import plugin, xedit
+from .. import plugin, programs, xedit
 
 NAME = "xedit"
 HELP = "run an xEdit script on one of our plugins, unattended, through MO2's Mod Dev profile"
@@ -64,12 +64,12 @@ def run(args, cfg) -> int:
         params = _params(args.param)
         from .. import xedit_windows   # Windows only
         if args.save:
-            blocker = xedit.save_blocker(xedit_windows.running)
+            blocker = xedit.save_blocker(programs.running)
             if blocker:
                 raise xedit.Refused(blocker)
-        if xedit_windows.running(xedit.XEDIT_EXE):
+        if programs.running(xedit.XEDIT_EXE):
             raise xedit.Refused("xEdit is already open: close it first, so this run can't be mixed up with it")
-        blocker = xedit.mo2_blocker(xedit_windows.running)
+        blocker = xedit.mo2_blocker(programs.running)
         if blocker:
             raise xedit.Refused(blocker)
         out_root = os.path.abspath(args.out) if args.out else os.path.join(tempfile.gettempdir(), "mpm-xedit")

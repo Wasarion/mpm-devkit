@@ -6,7 +6,7 @@ look at the changes with git first. See mpm/mo2sync.py. Exit codes: 0 done, 2 re
 """
 import os
 
-from .. import mo2sync, papyrus_log
+from .. import mo2sync, papyrus_log, plugin
 
 NAME = "pull"
 HELP = "bring a mod's [WIP] mod in MO2 (the CK's work) back into the repo (shows it first; --apply does it)"
@@ -27,7 +27,7 @@ def report(items):
             continue
         note = "  (left alone)" if item.action == "only_in_repo" else ""
         print(f"  {WORDS[item.action]:<13} {item.rel}{note}")
-        if item.action == "replace" and item.rel.lower().endswith(mo2sync.release.PLUGIN_ENDINGS):
+        if item.action == "replace" and item.rel.lower().endswith(plugin.ENDINGS):
             with open(item.dst, "rb") as old, open(item.src, "rb") as new:
                 for line in mo2sync.plugin_changes(old.read(), new.read()):
                     print(f"                {line}")

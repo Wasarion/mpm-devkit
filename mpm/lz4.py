@@ -1,4 +1,4 @@
-"""LZ4 decompression in pure Python (block and frame format), for compressed SSE BSA files and saves.
+"""LZ4 decompression in pure Python (the frame format, and the blocks inside it), for compressed SSE BSA files.
 
 Format: https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md and lz4_Frame_format.md.
 Only decompression; checksums are skipped, not verified.
@@ -64,18 +64,6 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None, cap: int | No
         else:  # the match overlaps itself: it repeats the last `offset` bytes
             piece = bytes(out[start:])
             out += (piece * (length // offset + 1))[:length]
-
-
-def block_decompress(data: bytes, size: int | None = None, limit: int | None = None) -> bytes:
-    """Decompress one block; with limit, only (at least) the first limit bytes, returned cut to limit.
-    With size, the output may never grow past it (a damaged block can't unpack to gigabytes)."""
-    out = bytearray()
-    _decode(data, out, limit, size if limit is None else None)
-    if limit is not None:
-        return bytes(out[:limit])
-    if size is not None and len(out) != size:
-        raise ValueError(f"LZ4: expected {size} bytes, got {len(out)}")
-    return bytes(out)
 
 
 def frame_decompress(data: bytes, limit: int | None = None, expect: int | None = None) -> bytes:

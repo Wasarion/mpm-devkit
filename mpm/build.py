@@ -137,7 +137,7 @@ def load_recipe(folder: str) -> list:
 
 # --- what changed --------------------------------------------------------------------------------
 def _blob(path: str) -> str:
-    return mo2sync.git_blob(mo2sync._content(path))
+    return mo2sync.git_blob(mo2sync.content_of(path))
 
 
 def input_files(folder: str, step: Step) -> dict:
@@ -183,7 +183,7 @@ def why_run(folder: str, step: Step, stamp, again: bool = False) -> list:
     return why
 
 
-def _feeds(earlier: Step, later: Step) -> bool:
+def feeds(earlier: Step, later: Step) -> bool:
     """Does an earlier step's output (in mod/) match one of a later step's inputs?"""
     for out in earlier.outputs:
         made = "mod/" + out
@@ -205,7 +205,7 @@ def read_stamps(cfg, name: str) -> dict:
         return {}
 
 
-def _write_stamps(cfg, name: str, stamps: dict) -> None:
+def write_stamps(cfg, name: str, stamps: dict) -> None:
     path = _stamps_path(cfg, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -290,7 +290,7 @@ def _plan_copies(folder: str, made: dict, stamp: dict, force: bool) -> list:
         dst = os.path.join(folder, "mod", *rel.split("/"))
         if not os.path.isfile(dst):
             copies.append((rel, src, dst, "new"))
-        elif mo2sync._content(src) == mo2sync._content(dst):
+        elif mo2sync.content_of(src) == mo2sync.content_of(dst):
             continue
         elif earlier.get(rel) == _blob(dst) or force:
             copies.append((rel, src, dst, "changed"))

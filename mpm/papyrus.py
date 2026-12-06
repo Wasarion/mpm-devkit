@@ -15,9 +15,8 @@ The compiler is run as a separate program (it is Bethesda's, never part of the k
 """
 import os
 import struct
-import subprocess
 
-from . import pex
+from . import pex, programs
 
 FLAGS = "TESV_Papyrus_Flags.flg"
 ANONYMOUS = "anonymous"
@@ -60,11 +59,7 @@ def game_sources(cfg) -> str:
     return os.path.join(cfg.game_dir, "Data", "Source", "Scripts") if cfg.game_dir else ""
 
 
-def run_program(cmd: list) -> tuple:
-    """Runs the compiler without a console window; returns (exit code, what it printed)."""
-    done = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return done.returncode, (done.stdout or "") + (done.stderr or "")
+run_program = programs.run_without_window     # runs the compiler (the tests replace it with a fake)
 
 
 def _scripts(sources: list) -> list:

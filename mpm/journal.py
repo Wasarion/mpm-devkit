@@ -68,9 +68,10 @@ def _plain(value):
     return str(value)
 
 
-def _last_line(text: str) -> str:
-    lines = [line for line in text.splitlines() if line.strip()]
-    return lines[-1].strip()[:SUMMARY_LENGTH] if lines else ""
+def last_line(text: str) -> str:
+    """The last line with something on it (the line a run ends with)."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1] if lines else ""
 
 
 def _new_id(folder: str, started: float, command: str) -> str:
@@ -153,7 +154,7 @@ def recorded(folder: str, command: str, args, run):
     try:
         with redirect_stdout(tee):
             exit_value = run()
-        summary = _last_line(tee.copy.getvalue())
+        summary = last_line(tee.copy.getvalue())[:SUMMARY_LENGTH]
         return exit_value
     except KeyboardInterrupt:
         exit_value, summary = "stopped", "stopped with Ctrl+C"

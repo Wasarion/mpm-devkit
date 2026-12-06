@@ -17,15 +17,15 @@ HELP = "plugins as readable text (for the repo) and back, with Spriggit"
 
 def add_arguments(p):
     sub = p.add_subparsers(dest="action", required=True, metavar="<action>")
-    s = sub.add_parser("save", help="every plugin in <mod>/mod/ as text in <mod>/source/spriggit/")
+    s = sub.add_parser("save", help="every plugin in <mod>/mod/ as text in <mod>/source/spriggit/", description="every plugin in <mod>/mod/ as text in <mod>/source/spriggit/")
     s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. lamp-book)")
     s.add_argument("--force", action="store_true", help="replace text saved before (commit it first)")
-    t = sub.add_parser("to-text", help="one plugin as text")
-    t.add_argument("plugin")
+    t = sub.add_parser("to-text", help="one plugin as text", description="one plugin as text")
+    t.add_argument("plugin", help="the plugin file (.esp, .esm or .esl)")
     t.add_argument("--out", required=True, help="the folder for the text")
     t.add_argument("--force", action="store_true", help="replace text already in that folder")
-    b = sub.add_parser("to-plugin", help="text back into a plugin")
-    b.add_argument("text")
+    b = sub.add_parser("to-plugin", help="text back into a plugin", description="text back into a plugin")
+    b.add_argument("text", help="the folder of text (made by save or to-text)")
     b.add_argument("--out", required=True, help="the plugin file to write")
     b.add_argument("--force", action="store_true", help="replace the plugin if it is already there")
 

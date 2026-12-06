@@ -16,7 +16,7 @@ class NoWindow(unittest.TestCase):
     def test_git_starts_without_a_window(self):
         done = subprocess.CompletedProcess([], 0, b"", b"")
         with mock.patch.object(release.subprocess, "run", return_value=done) as run:
-            release._git(".", "status")
+            release.run_git(".", "status")
         self.assertEqual(run.call_args.kwargs.get("creationflags"), NO_WINDOW)
 
     @unittest.skipUnless(os.name == "nt", "tasklist is Windows only")

@@ -105,6 +105,76 @@ class Reader(unittest.TestCase):
         self.assertTrue(any("cells" in t for t in errors(problems)))
 
 
+ALIASES = """
+## Aliases
+
+| Alias | Fill | Flags | Packages |
+|---|---|---|---|
+| Luna | MPM_MQ_LunaRef | essential, quest object | MPM_MQ_LunaFollow, 0317C8:Skyrim.esm |
+| Player | player | | |
+| Elder | unique MPM_MQ_Elder | optional | |
+"""
+
+
+class StartAndAliases(unittest.TestCase):
+    """Plan step 15a: the quest's start, its journal tab and its aliases, written above or below the table."""
+
+    def test_start_type_and_aliases(self):
+        text = STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nType: main\nStart: game start, once\n")
+        s, problems = parse(text + ALIASES)
+        self.assertEqual(errors(problems), [])
+        self.assertEqual((s.type, s.start, s.once), ("MainQuest", "game", True))
+        self.assertEqual(len(s.stages), 7)
+        self.assertEqual([(a.name, a.fill_kind, a.fill, a.flags, a.packages) for a in s.aliases], [
+            ("Luna", "ref", "MPM_MQ_LunaRef", ["QuestObject", "Essential"],
+             ["MPM_MQ_LunaFollow", "0317C8:Skyrim.esm"]),
+            ("Player", "player", "", [], []),
+            ("Elder", "unique", "MPM_MQ_Elder", ["Optional"], [])])
+
+    def test_left_out_they_stay_as_the_ck_has_them(self):
+        s, _ = parse()
+        self.assertEqual((s.type, s.start, s.once, s.aliases), (None, None, None, None))
+
+    def test_start_words(self):
+        for words, want in (("when a stage is set", ("stage", False)), ("game start", ("game", False)),
+                            ("Game start, once", ("game", True)), ("when a stage is set, once", ("stage", True))):
+            s, problems = parse(STAGES.replace("Name: The Last Dusk\n", f"Name: The Last Dusk\nStart: {words}\n"))
+            self.assertEqual(errors(problems), [], words)
+            self.assertEqual((s.start, s.once), want, words)
+
+    def test_mistakes(self):
+        cases = [("Start: tomorrow\n", "Start"), ("Type: epic\n", "Type"),
+                 ]
+        for line, word in cases:
+            _, problems = parse(STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\n" + line))
+            self.assertTrue(any(word in e for e in errors(problems)), (line, errors(problems)))
+        for bad, word in (("| Luna | MPM_MQ_LunaRef | essential, sparkly | |", "sparkly"),
+                          ("| Luna | MPM_MQ_LunaRef | essential, protected | |", "protected"),
+                          ("| Luna | not an id | | |", "not an id"),
+                          ("| Lu na | MPM_MQ_LunaRef | | |", "Lu na"),
+                          ("| Player | MPM_MQ_LunaRef | | |", "twice"),
+                          ("| Luna | MPM_MQ_LunaRef | | bad pkg |", "bad pkg")):
+            text = STAGES + ALIASES.replace("| Luna | MPM_MQ_LunaRef | essential, quest object | "
+                                            "MPM_MQ_LunaFollow, 0317C8:Skyrim.esm |", bad)
+            _, problems = parse(text)
+            self.assertTrue(any(word in e for e in errors(problems)), (bad, errors(problems)))
+        _, problems = parse(STAGES + "\n## Scenes\n")
+        self.assertTrue(errors(problems))
+
+    def test_about(self):
+        s, _ = parse(STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nStart: game start\nType: misc\n"))
+        self.assertEqual(stages.about(s), "starts with a new game; misc quest")
+        self.assertEqual(stages.about(parse()[0]), "")
+
+    def test_short_alias_tables(self):
+        s, problems = parse(STAGES + "\n## Aliases\n\n| Alias | Fill |\n|---|---|\n| Luna | MPM_MQ_LunaRef |\n")
+        self.assertEqual(errors(problems), [])
+        self.assertEqual([(a.name, a.flags, a.packages) for a in s.aliases], [("Luna", [], [])])
+        s, problems = parse(STAGES + "\n## Aliases\n\nNone yet.\n")
+        self.assertEqual(errors(problems), [])
+        self.assertEqual(s.aliases, [])
+
+
 class Folder(unittest.TestCase):
     def folder(self, stages_text=STAGES, dialogue_text=GOOD):
         d = tempfile.mkdtemp(prefix="mpm-quest-")
@@ -281,6 +351,70 @@ class Build(unittest.TestCase):
         self.assertNotIn("- Stage: 5\n", q)
         self.assertIn("- Stage: 200\n", q)
 
+    def with_records(self, quest=None):
+        extra = {f"Packages/MPM_MQ_LunaFollow - 000D70_{PLUGIN}.yaml":
+                 f"FormKey: 000D70:{PLUGIN}\nEditorID: MPM_MQ_LunaFollow\n",
+                 f"Npcs/MPM_MQ_Elder - 000D71_{PLUGIN}.yaml": f"FormKey: 000D71:{PLUGIN}\nEditorID: MPM_MQ_Elder\n",
+                 # Luna's reference sits in a vanilla cell, inside Spriggit's Worldspaces folder
+                 "Worldspaces/Tamriel - 00003C_Skyrim.esm/RecordData.yaml": "FormKey: 00003C:Skyrim.esm\n",
+                 "Worldspaces/Tamriel - 00003C_Skyrim.esm/a/b/MorthalExterior01 - 00A1B2_Skyrim.esm/Temporary/"
+                 f"MPM_MQ_LunaRef - 000D64_{PLUGIN}.yaml": f"FormKey: 000D64:{PLUGIN}\nEditorID: MPM_MQ_LunaRef\n"}
+        if quest:
+            extra[f"Quests/MPM_MQ_Quest - 000900_{PLUGIN}.yaml"] = quest
+        return a_text(extra=extra)
+
+    def test_start_type_and_aliases_in_the_quest(self):
+        t = self.with_records()
+        text = STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nType: main\nStart: game start, once\n")
+        r = self.build(t, stages_text=text + ALIASES, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertIn("Flags:\n- StartGameEnabled\n- RunOnce\n", q)
+        self.assertIn("Type: MainQuest\n", q)
+        self.assertIn("NextAliasID: 3\nAliases:\n"
+                      "- Name: Luna\n  Flags:\n  - QuestObject\n  - Essential\n"
+                      f"  ForcedReference: 000D64:{PLUGIN}\n"
+                      f"  PackageData:\n  - 000D70:{PLUGIN}\n  - 0317C8:Skyrim.esm\n  VoiceTypes: Null\n"
+                      "- ID: 1\n  Name: Player\n  Flags: []\n  ForcedReference: 000014:Skyrim.esm\n  VoiceTypes: Null\n"
+                      f"- ID: 2\n  Name: Elder\n  Flags:\n  - Optional\n  UniqueActor: 000D71:{PLUGIN}\n"
+                      "  VoiceTypes: Null\n", q)
+        keys = [line.split(":")[0] for line in q.splitlines() if line and not line.startswith((" ", "-"))]
+        self.assertEqual(keys, ["FormKey", "EditorID", "VirtualMachineAdapter", "Name", "Flags", "Type", "Stages",
+                                "Objectives", "NextAliasID", "Aliases"])
+
+    def test_the_ck_aliases_keep_their_ids_and_the_others_stay(self):
+        # a dialogue condition or a script property names an alias by its ID: rebuilding must not change it
+        quest = (f"FormKey: 000900:{PLUGIN}\nEditorID: MPM_MQ_Quest\nFlags:\n- AllowRepeatedStages\n- RunOnce\n"
+                 "Stages:\n- Index: 5\nNextAliasID: 6\nAliases:\n"
+                 "- Name: Thief\n  Flags: []\n  Conditions:\n  - MutagenObjectType: ConditionFloat\n  VoiceTypes: Null\n"
+                 "- ID: 4\n  Name: Luna\n  Flags: []\n  ForcedReference: 000AAA:Skyrim.esm\n  VoiceTypes: Null\n")
+        t = self.with_records(quest)
+        text = STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nStart: when a stage is set\n")
+        r = self.build(t, stages_text=text + ALIASES, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertIn("Flags:\n- AllowRepeatedStages\nStages:", q)     # RunOnce gone: not "once"; the rest kept
+        self.assertIn("NextAliasID: 8\nAliases:\n"
+                      "- Name: Thief\n  Flags: []\n  Conditions:\n  - MutagenObjectType: ConditionFloat\n"
+                      "  VoiceTypes: Null\n"
+                      "- ID: 4\n  Name: Luna\n  Flags:\n  - QuestObject\n  - Essential\n", q)
+        self.assertIn("- ID: 6\n  Name: Player\n", q)
+        self.assertIn("- ID: 7\n  Name: Elder\n", q)
+        self.assertNotIn("000AAA", q)
+        self.assertTrue(any("Thief" in n for n in r.notes), r.notes)
+
+    def test_an_alias_fill_that_isnt_there(self):
+        t = a_text()
+        r = self.build(t, stages_text=STAGES + ALIASES, dialogue_text=None)
+        self.assertTrue(any("MPM_MQ_LunaRef" in e for e in r.errors), r.errors)
+        self.assertTrue(any("MPM_MQ_LunaFollow" in e for e in r.errors), r.errors)
+
+    def test_a_form_key_from_a_plugin_that_isnt_a_master(self):
+        t = self.with_records()
+        text = STAGES + ALIASES.replace("0317C8:Skyrim.esm", "000800:Moth Priest - What the Lamp Saw.esp")
+        r = self.build(t, stages_text=text, dialogue_text=None)
+        self.assertTrue(any("What the Lamp Saw" in e and "master" in e for e in r.errors), r.errors)
+
     def test_the_quest_id_is_kept_in_ids_json(self):
         t = a_text()
         r = self.build(t, ids={"MPM_MQ_Quest": "000950"})
@@ -306,6 +440,13 @@ class Command(unittest.TestCase):
         code, out = self.run_cmd("check", self.a_mod())
         self.assertEqual(code, 0, out)
         self.assertIn("stages.md: quest MPM_MQ_Quest, 7 stage(s), 3 objective(s)", out)
+
+    def test_check_shows_the_start_and_aliases(self):
+        text = STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nStart: when a stage is set\nType: main\n")
+        code, out = self.run_cmd("check", self.a_mod(text + ALIASES))
+        self.assertEqual(code, 0, out)
+        self.assertIn("stages.md: quest MPM_MQ_Quest, 7 stage(s), 3 objective(s), 3 alias(es); "
+                      "starts when a stage is set; main quest", out)
 
     def test_check_finds_a_stage_the_quest_hasnt(self):
         code, out = self.run_cmd("check", self.a_mod(dialogue_text=GOOD.replace("then: stage 40", "then: stage 45")))

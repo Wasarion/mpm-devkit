@@ -210,6 +210,26 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
             return got
         return new_id(key, what)
 
+    masters = {plugin.lower(), "skyrim.esm"} | {m.lower() for m in re.findall(r"^\s*- Master:\s*(.+?)\s*$", head, re.M)}
+    named = {rec.editor_id: rec for rec in inner.values() if rec.editor_id}
+    named.update(by_eid)
+
+    def resolve(st):
+        """For a quest's alias table: an editor ID or form key -> the form key, or "" (an error said why)."""
+        def find(value: str, what: str) -> str:
+            if dialogue.FORM_KEY.match(value):
+                number, master = value.split(":", 1)
+                if master.lower() not in masters:
+                    r.errors.append(f"{st.file}: {what} {value}: {master} isn't a master of {plugin} "
+                                    "(add it as a master in xEdit or the CK first)")
+                    return ""
+                return f"{number.upper()}:{master}"
+            if value in named:
+                return fk(named[value].form_id)
+            r.errors.append(f"{st.file}: {what} {value} isn't in {plugin} (make it first, or give a master's form key)")
+            return ""
+        return find
+
     for st in quests:      # first, so the dialogue finds its quest made
         known = st.quest in by_eid
         quest_id = id_for(st.quest, f"quest {st.quest}", st.quest)
@@ -223,10 +243,11 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
         else:
             rel = f"Quests/{st.quest} - {quest_id:06X}_{plugin}.yaml"
             old = f"FormKey: {fk(quest_id)}\nEditorID: {st.quest}\nNextAliasID: 0\n"
-            r.notes.append(f"quest {st.quest} is new: open it in the CK to give it its start and aliases")
+            r.notes.append(f"quest {st.quest} is new" + ("" if st.start and st.aliases is not None else
+                            f": give it its start and aliases (Start: and ## Aliases in {st.file}, or the CK)"))
             by_eid[st.quest] = Record(quest_id, st.quest, rel)
         try:
-            r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts)
+            r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts, resolve(st), r.notes)
         except ValueError as e:
             r.errors.append(f"{st.file}: {e}")
 
@@ -329,7 +350,21 @@ def _blocks(text: str) -> list:
     return blocks
 
 
-def _put(blocks: list, key: str, text) -> None:
+# The order Spriggit writes an alias's parts in (Mutagen's QuestAlias).
+ALIAS_ORDER = ["MutagenObjectType", "ID", "Name", "Flags", "AliasIDToForceIntoWhenFilled", "SpecificLocation",
+               "ForcedReference", "UniqueActor", "Location", "External", "CreateReferenceToObject",
+               "FindMatchingRefNearAlias", "FindMatchingRefFromEvent", "Conditions", "Keywords", "Items",
+               "SpectatorOverridePackageList", "ObserveDeadBodyOverridePackageList", "GuardWarnOverridePackageList",
+               "CombatOverridePackageList", "DisplayName", "Spells", "Factions", "PackageData", "VoiceTypes"]
+FILLS = ["ForcedReference", "UniqueActor", "Location", "External", "CreateReferenceToObject",
+         "FindMatchingRefNearAlias", "FindMatchingRefFromEvent"]
+PLAYER = "000014:Skyrim.esm"
+# The quest's own flags, in Mutagen's order (Quest.Flag); the table sets the first two from "Start:".
+QUEST_FLAGS = ["StartGameEnabled", "AllowRepeatedStages", "RunOnce", "ExcludeFromDialogExport",
+               "WarnOnAliasFillFailure"]
+
+
+def _put(blocks: list, key: str, text, order=None) -> None:
     """Set a top-level part (None takes it away), in Spriggit's order when it's new."""
     for i, (k, _) in enumerate(blocks):
         if k == key:
@@ -340,17 +375,89 @@ def _put(blocks: list, key: str, text) -> None:
             return
     if text is None:
         return
-    rank = QUEST_ORDER.index(key)
+    order = order or QUEST_ORDER
+    rank = order.index(key)
     for i, (k, _) in enumerate(blocks):
-        if k in QUEST_ORDER and QUEST_ORDER.index(k) > rank:
+        if k in order and order.index(k) > rank:
             blocks.insert(i, [key, text])
             return
     blocks.append([key, text])
 
 
-def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict) -> str:
+def _list(block: str) -> list:
+    """The items of a YAML list block ("Flags:\n- A\n- B\n" -> ["A", "B"]; "Flags: []" -> [])."""
+    return re.findall(r"^- (.+?)\s*$", block, re.M)
+
+
+def _alias_items(block: str) -> list:
+    """The quest's Aliases block as one text per alias, each as its own small YAML (keys at the left)."""
+    items = []
+    for line in block.splitlines(keepends=True)[1:]:
+        if line.startswith("- "):
+            items.append("  " + line[2:])
+        elif items:
+            items[-1] += line
+    return ["".join(x[2:] if x.startswith("  ") else x for x in item.splitlines(keepends=True)) for item in items]
+
+
+def _alias_id(item_blocks: list) -> int:
+    got = next((t for k, t in item_blocks if k == "ID"), "")
+    m = re.search(r"ID:\s*(\d+)", got)
+    return int(m.group(1)) if m else 0
+
+
+def _alias_name(item_blocks: list) -> str:
+    got = next((t for k, t in item_blocks if k == "Name"), "")
+    return got.split(":", 1)[1].strip() if got else ""
+
+
+def aliases_text(old_block: str, next_alias: int, table: list, resolve, notes: list, quest: str) -> tuple:
+    """(NextAliasID, the Aliases block) with the table's aliases written over the quest's own ones of the
+    same name, keeping their IDs and every part the table doesn't set; the quest's other aliases stay."""
+    olds = [_blocks(x) for x in _alias_items(old_block)] if old_block else []
+    by_name = {_alias_name(b).lower(): b for b in olds}
+    used = [_alias_id(b) for b in olds]
+    next_id = max([next_alias] + [i + 1 for i in used])
+    wanted = {a.name.lower() for a in table}
+    for b in olds:
+        if _alias_name(b).lower() not in wanted:
+            notes.append(f"quest {quest}: the alias {_alias_name(b)} isn't in the alias table; it stays as it is")
+    out = list(olds)
+    for a in table:
+        b = by_name.get(a.name.lower())
+        if b is None:
+            b = [["ID", f"ID: {next_id}\n"]] if next_id else []
+            b.append(["Name", f"Name: {a.name}\n"])
+            next_id += 1
+            out.append(b)
+        _put(b, "Flags", "Flags:\n" + "".join(f"- {f}\n" for f in a.flags) if a.flags else "Flags: []\n",
+             ALIAS_ORDER)
+        for k in FILLS:
+            _put(b, k, None, ALIAS_ORDER)
+        if a.fill_kind == "player":
+            _put(b, "ForcedReference", f"ForcedReference: {PLAYER}\n", ALIAS_ORDER)
+        else:
+            _put(b, "UniqueActor" if a.fill_kind == "unique" else "ForcedReference",
+                 f"{'UniqueActor' if a.fill_kind == 'unique' else 'ForcedReference'}: "
+                 f"{resolve(a.fill, f'the alias {a.name}: its fill')}\n", ALIAS_ORDER)
+        packages = [resolve(p, f"the alias {a.name}: its package") for p in a.packages]
+        _put(b, "PackageData", "PackageData:\n" + "".join(f"- {p}\n" for p in packages) if packages else None,
+             ALIAS_ORDER)
+        if not any(k == "VoiceTypes" for k, _ in b):
+            _put(b, "VoiceTypes", "VoiceTypes: Null\n", ALIAS_ORDER)
+    text = "Aliases:\n"
+    for b in out:
+        if any(k == "ID" for k, _ in b) and _alias_id(b) == 0:
+            _put(b, "ID", None, ALIAS_ORDER)     # Spriggit leaves out an ID of 0
+        lines = "".join(t if t.endswith("\n") else t + "\n" for _, t in b).splitlines(keepends=True)
+        text += "".join(("- " if i == 0 else "  ") + x for i, x in enumerate(lines))
+    return next_id, text
+
+
+def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=None, notes=None) -> str:
     """The quest's YAML with the stage table's name, stages, journal entries, objectives and
-    fragment script; everything else in it (the CK's aliases, flags...) stays as it was."""
+    fragment script, and (when the file has them) its type, start and aliases; everything else in
+    it (the CK's other aliases, flags...) stays as it was. resolve: editor ID or form key -> form key."""
     from . import stages as stages_mod
     blocks = _blocks(old)
     vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), "")
@@ -373,8 +480,16 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict) -> str:
         _put(blocks, "VirtualMachineAdapter", None)
     if st.name:
         _put(blocks, "Name", f"Name:\n  TargetLanguage: English\n  Value: {q(st.name)}\n")
+    if st.start is not None:
+        flags = _list(next((t for k, t in blocks if k == "Flags"), ""))
+        flags = [f for f in flags if f not in ("StartGameEnabled", "RunOnce")]
+        flags += ["StartGameEnabled"] * (st.start == "game") + ["RunOnce"] * bool(st.once)
+        flags.sort(key=lambda f: QUEST_FLAGS.index(f) if f in QUEST_FLAGS else len(QUEST_FLAGS))
+        _put(blocks, "Flags", "Flags:\n" + "".join(f"- {f}\n" for f in flags) if flags else None)
     if st.priority is not None:
         _put(blocks, "Priority", f"Priority: {st.priority}\n")
+    if st.type is not None:
+        _put(blocks, "Type", f"Type: {st.type}\n")
     out = ["Stages:"]
     for stage in st.stages:
         first = [f"- Index: {stage.index}", "  LogEntries:"] if stage.index else ["- LogEntries:"]
@@ -393,6 +508,13 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict) -> str:
         _put(blocks, "Objectives", "\n".join(out) + "\n")
     else:
         _put(blocks, "Objectives", None)
+    if st.aliases is not None:
+        old_next = re.search(r"\d+", next((t for k, t in blocks if k == "NextAliasID"), "0")).group(0)
+        next_alias, text = aliases_text(next((t for k, t in blocks if k == "Aliases"), ""), int(old_next),
+                                        st.aliases, resolve or (lambda v, what: v),
+                                        notes if notes is not None else [], st.quest)
+        _put(blocks, "NextAliasID", f"NextAliasID: {next_alias}\n")
+        _put(blocks, "Aliases", text if st.aliases or "Aliases" in dict(blocks) else None)
     return "".join(t if t.endswith("\n") else t + "\n" for _, t in blocks)
 
 

@@ -84,7 +84,10 @@ def _check(folder):
     quests, more = stages.check_folder(folder)
     problems += more + stages.cross_check(found, quests)
     for s in quests:
-        print(f"{s.file}: quest {s.quest or '?'}, {len(s.stages)} stage(s), {len(s.objectives())} objective(s)")
+        more = f", {len(s.aliases)} alias(es)" if s.aliases is not None else ""
+        said = stages.about(s)
+        print(f"{s.file}: quest {s.quest or '?'}, {len(s.stages)} stage(s), {len(s.objectives())} objective(s)"
+              + more + (f"; {said}" if said else ""))
     for d in found:
         lines = sum(len(t.lines) for t in d.topics)
         print(f"{d.file}: quest {d.quest or '?'}, {len(d.speakers)} speaker(s), "

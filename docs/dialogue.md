@@ -151,7 +151,39 @@ Priority: 60
 What `build` makes from it:
 - The quest's stages, journal entries and objectives.
 - The quest's fragment script, the way the CK makes them (`QF_<quest>_<ID>`): at each stage it shows the objective and marks the earlier ones done. Its source goes to `builds\<mod>\dialogue\Source\Scripts\` with the other fragments, and is compiled with them into `Scripts\`.
-- When the plugin has no such quest yet, it makes the quest; the CK then gives it its start and aliases. When the quest is there, only its name, stages, objectives and fragment script are replaced; its flags, aliases and the rest stay as the CK made them. A quest that has other scripts (or alias scripts) is refused, because the build would lose them.
+- When the plugin has no such quest yet, it makes the quest. When the quest is there, only what the file says is replaced (its name, stages, objectives and fragment script, and the start, type and aliases below when written); everything else stays as the CK made it. A quest that has other scripts (or alias scripts) is refused, because the build would lose them.
+
+**How the quest starts, its journal tab and its aliases** can go in the same file. Each is optional; left out, the quest keeps what it has (from the CK, or nothing for a new quest):
+
+```
+# Quest: MPM_MQ_Quest
+Name: The Last Dusk
+Priority: 60
+Type: main
+Start: when a stage is set, once
+
+| Stage | What happens | Journal | Objective | Ends |
+...
+
+## Aliases
+
+| Alias | Fill | Flags | Packages |
+|---|---|---|---|
+| Luna | MPM_MQ_LunaRef | essential, quest object | MPM_MQ_LunaFollow |
+| Player | player | | |
+| Elder | unique MPM_MQ_Elder | optional | |
+```
+
+- `Type:` is the journal's tab: `main`, `side`, `misc`, `daedric`, `civil war`, `mages guild`, `thieves guild`, `dark brotherhood`, `companions`, `dawnguard`, `dragonborn` or `none`.
+- `Start:` is `game start` (the quest runs from a new game on: the CK's *Start Game Enabled*) or `when a stage is set` (it waits until a script or a dialogue line sets one of its stages, e.g. a book's script when it's read). Add `, once` and the quest never runs a second time (*Run Once*). The quest's other flags stay.
+- An **alias** is a role in the quest that a reference fills while it runs. Dialogue and scripts name the role, and its flags and AI packages hold only while the quest runs, so a quest can make someone essential, or have them follow the player, without changing the NPC itself.
+- *Fill*: a placed reference by editor ID (the plugin's own, placed anywhere, a vanilla cell too) or a master's form key (`01A6B1:Skyrim.esm`); `player`; or `unique <NPC>` for a unique actor wherever it is. "Find matching reference" (filled by conditions) isn't written as text yet: make that alias in the CK, and the build keeps it.
+- *Flags*, comma separated, in the CK's words: `optional`, `essential`, `protected`, `quest object`, `allow dead`, `allow disabled`, `initially disabled`, `reserves reference`, `allow reserved`, `allow reuse in quest`, `stores text`, `uses stored text`, `allow destroyed`, `allow cleared`, `clear name when removed`, `in loaded area`, `closest`. An alias is essential or protected, not both.
+- *Packages*: the AI packages the alias runs, in order (editor IDs or form keys); the first whose conditions fit wins. Make the packages in the CK. The *Flags* and *Packages* columns may be left out.
+- Each alias keeps its ID between builds, matched by name: dialogue conditions and scripts name an alias by its ID. An alias the quest has that the table doesn't name stays as it is (`build` notes it).
+- A form key must come from the plugin itself or one of its masters; `build` refuses one from a plugin that isn't a master yet.
+
+Tried in the game (6 Dec, Main Quest): with `Start: when a stage is set, once`, `Type: main` and the Luna and Player aliases above (without packages), `setstage MPM_MQ_Quest 10` started the quest, both aliases filled, the journal showed it as a main quest, and a killing blow from the player only made Luna bleed out: essential through the alias.
 
 `check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
 

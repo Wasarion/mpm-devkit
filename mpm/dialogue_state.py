@@ -112,7 +112,11 @@ def _quests(quests: list, last_run, errors) -> list:
             where = f"{q.file}:{s.line}"
             rows.append({"stage": s.index, "where": where, "note": s.note, "journal": s.journal,
                          "objective": s.objective, "ends": s.ends, "test": tests.get(where, none)})
-        out.append({"quest": q.quest, "name": q.name, "file": q.file, "stages": rows})
+        aliases = None if q.aliases is None else [
+            {"alias": a.name, "fill": stages.fill_words(a), "flags": stages.flag_words(a),
+             "packages": ", ".join(a.packages), "where": f"{q.file}:{a.line}"} for a in q.aliases]
+        out.append({"quest": q.quest, "name": q.name, "file": q.file, "stages": rows,
+                    "about": stages.about(q), "aliases": aliases})
     return out
 
 

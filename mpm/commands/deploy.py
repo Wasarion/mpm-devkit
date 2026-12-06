@@ -1,4 +1,4 @@
-"""mpm deploy <mod folder> [--to "[WIP] ..."] [--apply] [--force]
+"""mpm deploy <mod> [--to "[WIP] ..."] [--apply] [--force]
 
 Copies a mod from the repo into its working copy in MO2 (on in Mod Dev only), to test it in
 the game or the CK. Without --apply it only shows what it would do. See mpm/mo2sync.py.

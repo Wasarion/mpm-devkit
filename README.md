@@ -129,8 +129,8 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 ### `release`
 
 ```
-python mpm.py release ../moth-priest-mods/duskwing-moth --check   # only check
-python mpm.py release ../moth-priest-mods/duskwing-moth           # check, then build the zips in out/
+py mpm.py release duskwing-moth --check   # only check (a name needs "mods_repo"; a full path always works)
+py mpm.py release duskwing-moth           # check, then build the zips in out/
 ```
 
 It checks everything that goes into the zips: `mod/` and each folder in `optional/`.

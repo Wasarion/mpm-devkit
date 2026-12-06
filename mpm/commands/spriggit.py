@@ -1,4 +1,4 @@
-"""mpm spriggit save <mod folder> [--force]
+"""mpm spriggit save <mod> [--force]
    mpm spriggit to-text <plugin> --out <folder> [--force]
    mpm spriggit to-plugin <text folder> --out <plugin> [--force]
 
@@ -9,7 +9,7 @@ Tell the kit where it is with "spriggit" in mpm.local.json.
 """
 import os
 
-from .. import spriggit
+from .. import mo2sync, spriggit
 
 NAME = "spriggit"
 HELP = "plugins as readable text (for the repo) and back, with Spriggit"
@@ -18,7 +18,7 @@ HELP = "plugins as readable text (for the repo) and back, with Spriggit"
 def add_arguments(p):
     sub = p.add_subparsers(dest="action", required=True, metavar="<action>")
     s = sub.add_parser("save", help="every plugin in <mod>/mod/ as text in <mod>/source/spriggit/")
-    s.add_argument("mod", help="the mod's folder, e.g. lamp-book")
+    s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. lamp-book)")
     s.add_argument("--force", action="store_true", help="replace text saved before (commit it first)")
     t = sub.add_parser("to-text", help="one plugin as text")
     t.add_argument("plugin")
@@ -37,7 +37,8 @@ def run(args, cfg) -> int:
         return 2
     try:
         if args.action == "save":
-            made = spriggit.save(exe, os.path.abspath(args.mod), force=args.force)
+            repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
+            made = spriggit.save(exe, os.path.join(repo, mod), force=args.force)
             for path in made:
                 print(f"  saved {path}")
             print(f"{len(made)} plugin(s) saved as text." if made else "No plugins in this mod's mod/ folder.")
@@ -47,7 +48,7 @@ def run(args, cfg) -> int:
         else:
             spriggit.to_plugin(exe, os.path.abspath(args.text), os.path.abspath(args.out), force=args.force)
             print(f"  built {os.path.abspath(args.out)}")
-    except FileExistsError as e:
+    except (FileExistsError, mo2sync.Refused) as e:
         print(f"Refused: {e}")
         return 2
     except (OSError, RuntimeError) as e:

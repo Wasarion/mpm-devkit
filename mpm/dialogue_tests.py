@@ -12,6 +12,9 @@ The stages tried are the ones the text uses, and 0 (a quest that has just starte
 builder makes exactly those, so the console's setstage finds them. Lines that need "stage done" or
 "stage not done" get no test yet (a note says so): a stage being done depends on the way there.
 
+A greeting's lines get no test yet (a note says so): nothing is picked, so the test would have to
+read what the NPC says.
+
 When a topic has several lines, the game says the first whose conditions are true; a test for a
 later line then fails if an earlier line is also true at the stage chosen. That's worth knowing.
 
@@ -120,6 +123,10 @@ def make(dialogues: list, speakers: dict) -> tuple[list, list]:
         for t in d.topics:
             for line in t.lines:
                 where = f"{d.file}:{line.line}"
+                if t.greeting:
+                    notes.append(f"{where}: no test: a greeting can't be tested yet (the game says it, "
+                                 "nothing is picked)")
+                    continue
                 ref = speakers.get(line.speaker)
                 if not ref:
                     notes.append(f"{where}: no test: {line.speaker} has no place in the game in mod.json "

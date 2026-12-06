@@ -149,6 +149,50 @@ class Refusals(unittest.TestCase):
         self.assertEqual(GOOD.splitlines()[problems[0].line - 1], "when: stage 20-30")
 
 
+GREETING = """
+## MPM_MQ_Hellos (greeting)
+
+Luna: You came back.
+when: stage 40
+
+Shelur: Hm.
+"""
+
+
+class Greetings(unittest.TestCase):
+    """A greeting (a Hello topic): said when the player starts talking to someone. It has no prompt."""
+
+    def test_a_greeting_topic(self):
+        d, problems = read(GOOD + GREETING)
+        self.assertEqual(messages(problems), [])
+        t = d.topics[-1]
+        self.assertEqual((t.editor_id, t.greeting, t.prompt), ("MPM_MQ_Hellos", True, ""))
+        self.assertEqual([x.speaker for x in t.lines], ["Luna", "Shelur"])
+        self.assertFalse(d.topics[0].greeting)
+
+    def test_a_greeting_has_no_prompt(self):
+        errs = messages(read(GOOD + GREETING.replace("\nLuna: You", "> Player: Hello?\nLuna: You"))[1])
+        self.assertTrue(any("greeting" in e and "prompt" in e for e in errs), errs)
+
+    def test_one_greeting_topic_a_quest(self):
+        two = GREETING + GREETING.replace("MPM_MQ_Hellos", "MPM_MQ_MoreHellos")
+        errs = messages(read(GOOD + two)[1])
+        self.assertTrue(any("MPM_MQ_MoreHellos" in e and "one greeting" in e for e in errs), errs)
+
+    def test_one_greeting_topic_a_quest_across_files(self):
+        folder = tempfile.mkdtemp(prefix="mpm-dialogue-")
+        write(os.path.join(folder, "a.md"), (GOOD + GREETING).encode())
+        other = GOOD.replace("MPM_MQ_LunaAskScroll", "MPM_MQ_A").replace("MPM_MQ_ShelurHello", "MPM_MQ_B")
+        write(os.path.join(folder, "b.md"), (other + GREETING.replace("MPM_MQ_Hellos", "MPM_MQ_H2")).encode())
+        _, problems = dialogue.check_folder(folder)
+        self.assertTrue(any("MPM_MQ_H2" in t and "one greeting" in t for t in messages(problems)),
+                        [p.text for p in problems])
+
+    def test_an_unknown_word_after_the_topic(self):
+        errs = messages(read(GOOD + GREETING.replace("(greeting)", "(greting)"))[1])
+        self.assertTrue(any("greting" in e for e in errs), errs)
+
+
 class AcrossFiles(unittest.TestCase):
     def test_same_topic_twice(self):
         folder = tempfile.mkdtemp(prefix="mpm-dialogue-")

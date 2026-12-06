@@ -88,7 +88,8 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
         for x in mine:
             if x.topic != topic:
                 topic = x.topic
-                page += [f"## {x.topic}", "", f"> Player: {x.prompt}", ""]
+                said = f"> Player: {x.prompt}" if x.prompt else f"(greeting: said when the player starts talking to {s})"
+                page += [f"## {x.topic}", "", said, ""]
             page += [f"**{x.text}**" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]
         with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:

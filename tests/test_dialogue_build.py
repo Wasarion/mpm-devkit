@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, dialogue, dialogue_build  # noqa: E402
 from mpm.commands import dialogue as dialogue_command  # noqa: E402
 from helpers import write  # noqa: E402
-from test_dialogue import GOOD  # noqa: E402
+from test_dialogue import GOOD, GREETING  # noqa: E402
 
 PLUGIN = "Moth Priest - Main Quest.esp"
 
@@ -201,6 +201,30 @@ class Build(unittest.TestCase):
         folder = topic_dir(t, "MPM_MQ_ShelurHello")
         self.assertNotIn(f"000951_{PLUGIN}.yaml", os.listdir(os.path.join(folder, "Responses")))
         self.assertTrue(any("000951" in n for n in r.notes), r.notes)   # says a line made elsewhere went
+
+    def test_a_greeting_is_a_hello_topic_as_the_ck_makes_it(self):
+        # as HearthFires.esm's Hello topics (BYOHRelationshipAdoptable_Hellos, 6 Dec): Misc, Hello, no branch
+        t = a_text()
+        r = self.build(t, text=GOOD + GREETING)
+        self.assertEqual(r.errors, [])
+        hellos = topic_dir(t, "MPM_MQ_Hellos")
+        data = read(os.path.join(hellos, "RecordData.yaml"))
+        self.assertEqual(data, f"FormKey: {r.ids['MPM_MQ_Hellos']}:{PLUGIN}\nEditorID: MPM_MQ_Hellos\n"
+                               f"Quest: {r.ids['MPM_MQ_Quest']}:{PLUGIN}\nCategory: Misc\nSubtype: Hello\n"
+                               "SubtypeName: HELO\n")
+        self.assertEqual(len(os.listdir(os.path.join(hellos, "Responses"))), 2)
+        branches = os.listdir(os.path.join(t, "DialogBranches"))
+        self.assertFalse(any("Hellos" in b for b in branches), branches)
+        self.assertNotIn("MPM_MQ_HellosBranch", r.ids)
+
+    def test_a_topic_that_becomes_a_greeting_loses_its_branch(self):
+        t = a_text()
+        as_player = GOOD + GREETING.replace(" (greeting)", "\n> Player: Hello?")
+        first = self.build(t, text=as_player).ids
+        self.assertIn("MPM_MQ_HellosBranch", first)
+        self.build(t, ids=dict(first), text=GOOD + GREETING)
+        branches = os.listdir(os.path.join(t, "DialogBranches"))
+        self.assertFalse(any("Hellos" in b for b in branches), branches)
 
     def test_text_that_yaml_must_quote(self):
         t = a_text()

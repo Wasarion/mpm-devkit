@@ -241,10 +241,16 @@ flags: once, goodbye
 
 Luna: I told you already.
 when: stage >= 40, global MPM_MQ_ActiveCompanion = 1
+
+## MPM_MQ_Hellos (greeting)
+
+Luna: You came back.
+when: stage 40
 ```
 
 - `# Quest:` names the quest. The table names each speaker: the name used in the lines, the NPC's editor ID and its voice type.
 - `##` starts a topic, and `> Player:` is what the player picks.
+- `## <editor ID> (greeting)` is the quest's greeting: what the NPC says when the player starts talking to them. It has no `> Player:` line, and a quest has one greeting topic, holding the greetings of all its speakers. It is a Hello topic, like the ones the CK's Misc tab makes.
 - A paragraph of `Luna: ...` lines is one line of dialogue, and each of its lines is one response, said one after the other. `(...)` at the end is a note for the actor. A blank line starts the next one: the game says the first one whose conditions are true.
 - Under it:
   - `when:` lists conditions that must all be true: `stage 20`, `stage 20-30`, `stage >= 20` (also `=`, `!=`, `<`, `<=`, `>`), `stage done 10`, `stage not done 10`, or `global <editor ID> = 1`.
@@ -256,7 +262,9 @@ Anything else inside a topic is an error, so a typo never becomes a silently wro
 - a speaker missing from the table;
 - two speakers in one line;
 - a topic without a prompt or without lines;
+- a greeting with a prompt;
 - the same topic twice across files;
+- two greeting topics for one quest;
 - letters a plugin can't hold.
 
 Notes, which aren't errors: a speaker who says nothing, and a topic that doesn't start with `MPM_`. Read-only.
@@ -265,7 +273,7 @@ In the speaker table, an NPC from a master (a vanilla NPC) is given by its form 
 
 **`build`** makes the records in the mod's one plugin, through Spriggit (it needs `"spriggit"` set, like `mpm spriggit`):
 1. Spriggit turns the plugin into text in a scratch folder.
-2. The kit writes the dialogue into that text, in the files Spriggit reads: a player branch and a topic for each `##`, one record for each line, with the speaker, its conditions and its flags. It also makes the quest, with the stages the lines use, when the plugin has none; the CK then gives it its start, journal and aliases.
+2. The kit writes the dialogue into that text, in the files Spriggit reads: a player branch and a topic for each `##` (a greeting gets no branch: it is a Hello topic, made the way HearthFires.esm has them), one record for each line, with the speaker, its conditions and its flags. It also makes the quest, with the stages the lines use, when the plugin has none; the CK then gives it its start, journal and aliases.
 3. Spriggit builds the plugin from the text.
 
 Without `--apply` it only shows what it would make. With `--apply` it writes:
@@ -391,7 +399,7 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
 - each mod in the moth-priest-mods clone (`"mods_repo"`): its version, the release checks (every 30 seconds), and its plugins: how much of the light range they use and the header's next object ID;
 - the Papyrus log's entries about our mods, as `papyrus-log show` finds them;
 - **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on;
-- **Dialogue**: for each mod with dialogue written as text (`dialogue/*.md`), its topics and lines: who says what, the note for the actor, when, then and the flags. Each response shows whether its voice file is in the mod ("♪ voice", "♪ no voice yet", or "not built yet" before `dialogue build --apply` gives it a name). Each line shows its test's last result (passed, failed with why, not run yet) or why it has no test. Topics with a failed test open by themselves; the ones you open stay open.
+- **Dialogue**: for each mod with dialogue written as text (`dialogue/*.md`), its topics (a greeting shows as "Greeting") and lines: who says what, the note for the actor, when, then and the flags. Each response shows whether its voice file is in the mod ("♪ voice", "♪ no voice yet", or "not built yet" before `dialogue build --apply` gives it a name). Each line shows its test's last result (passed, failed with why, not run yet) or why it has no test. Topics with a failed test open by themselves; the ones you open stay open.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
 
@@ -526,7 +534,7 @@ A mod with dialogue written as text (see `dialogue` above) gets **a test per lin
 {"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
 ```
 
-(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done" gets no test yet; `--list` says which lines got none and why. Tried on the PC on 5 Dec with a test plugin and Jonna in Morthal's inn: the made test passed 8 times in a row.
+(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done", and a greeting, get no test yet; `--list` says which lines got none and why. Tried on the PC on 5 Dec with a test plugin and Jonna in Morthal's inn: the made test passed 8 times in a row.
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 

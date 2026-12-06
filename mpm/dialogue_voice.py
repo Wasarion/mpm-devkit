@@ -10,8 +10,9 @@ the topic to what's left (25 minus the quest's length). Found on 5 Dec from the 
 Skyrim.esm's lines against the names in Skyrim - Voices_en0.bsa, 34,334 of 34,818 names; the rest
 belong to lines Bethesda deleted or renamed after recording.
 
-The form ID part is the object ID alone (no load order). For a light plugin, whether the game
-looks for 00000xxx (as here) is still to be seen in the game.
+The form ID part is the object ID alone (no load order), for a light plugin too: seen in the game
+on 6 Dec, when Moth Priest - Main Quest.esp (light, slot FE) played its line from
+MPM_MQ_Que_MPM_MQ_LunaBook_00000D6B_1.fuz, with Luna's lips moving.
 """
 from __future__ import annotations
 

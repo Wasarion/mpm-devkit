@@ -227,6 +227,15 @@ class VanillaVoices(unittest.TestCase):
         self.assertNotIn(("femaleorc", 0x6D93B), have)
         self.assertIn(("femaleorc", 0x1234), dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Dawnguard.esm"))
 
+    def test_a_dlcs_voices_in_the_games_voice_archive(self):
+        # Skyrim SE keeps Dawnguard's voices in Skyrim - Voices_en0.bsa, under sound\voice\dawnguard.esm\ (seen 6 Dec)
+        game = tempfile.mkdtemp(prefix="mpm-game-")
+        write(os.path.join(game, "Data", "Skyrim - Voices_en0.bsa"), bsa({
+            "sound\\voice\\dawnguard.esm\\femalekhajiit\\voicepowers_shout03_0000c6fc_1.fuz": b"FUZE",
+            "sound\\voice\\skyrim.esm\\femaleorc\\x__000e0cba_1.fuz": b"FUZE"}))
+        have = dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Dawnguard.esm")
+        self.assertEqual(have, {("femalekhajiit", 0xC6FC)})
+
     def test_loose_files_count_too(self):
         game = a_game(loose=True)
         self.assertIn(("femaleorc", 0x6D93B), dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Skyrim.esm"))

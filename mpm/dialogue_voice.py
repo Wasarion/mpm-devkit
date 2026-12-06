@@ -123,8 +123,9 @@ _ID_IN_NAME = re.compile(r"_([0-9a-f]{8})_\d+\.fuz$", re.I)
 
 
 def vanilla_voices(data_dir: str, master: str) -> set:
-    """(voice type, object ID) of every voice file a master's lines have, from its archives (Skyrim.esm's
-    are in "Skyrim - Voices_en0.bsa", a DLC's in its own .bsa) and loose files in Data\\Sound\\Voice.
+    """(voice type, object ID) of every voice file a master's lines have, from the game's voice archives
+    (any "... Voices ...bsa": Skyrim SE keeps Skyrim.esm's and the DLCs' voices in Skyrim - Voices_en0.bsa),
+    the master's own archive (a mod's X.esp in X.bsa) and loose files in Data\\Sound\\Voice.
     Read from the file names, which end in the line's object ID (see file_name), so the master
     itself needn't be read. Lower-case voice types."""
     stem = os.path.splitext(master)[0].lower()
@@ -132,7 +133,7 @@ def vanilla_voices(data_dir: str, master: str) -> set:
     names = []
     for n in (sorted(os.listdir(data_dir)) if os.path.isdir(data_dir) else []):
         low = n.lower()
-        if low.endswith(".bsa") and (low == stem + ".bsa" or (low.startswith(stem) and "voices" in low)):
+        if low.endswith(".bsa") and (low == stem + ".bsa" or "voices" in low):
             names += bsa.names(os.path.join(data_dir, n))
     loose = _folder(data_dir, "Sound", "Voice", master)
     if os.path.isdir(loose):

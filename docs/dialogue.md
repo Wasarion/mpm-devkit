@@ -8,6 +8,7 @@ py mpm.py dialogue build main-quest            # shows what it would make in the
 py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
 py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
 py mpm.py dialogue stand-in main-quest         # Windows' own voice speaks the lines not recorded yet
+py mpm.py dialogue vanilla "just this once" --voice-type FemaleYoungEager   # a line of the game's own, by its words
 ```
 
 A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
@@ -108,7 +109,15 @@ A mod can mix voices, line by line, with `voice:` under the line:
 `check` counts them (`voices: 6 actor, 1 ai, 1 vanilla`), and `script` says how many are for an actor and how many for an AI voice.
 
 **A vanilla line** is built as the CK's shared line: the line keeps its own conditions, flags and `then:`, but has no text of its own; the game says the vanilla line's text with its voice. Write the vanilla line's words in the text anyway, so the reader knows what's heard (they only go into the line's key, which keeps its ID). To find one:
-- In xEdit, find the line (an INFO record) and copy its form ID with its plugin, like `0E0CBA:Skyrim.esm`. A line from a DLC is `xxxxxx:Dawnguard.esm`, and the plugin must have that DLC as a master.
+- **`py mpm.py dialogue vanilla "just this once" --voice-type FemaleYoungEager`** searches the game's lines by their words (every word, any order, any case) and shows each line's form key, its text, its topic, and the voice types that have a voice file for it, ending with the `voice: vanilla ...` line to copy. `--master Dawnguard.esm` looks in a DLC (or any master in Data); `--limit` shows more than 20. It reads the master and its strings file from the game's folder (`game_dir`), in about a second for Skyrim.esm. Only the master's own lines, in English.
+  ```
+  0E0CBA:Skyrim.esm  (topic DialogueGenericSharedInfo)
+    "Okay. Just this once."
+    voices (40): FemaleArgonian, FemaleChild, ..., FemaleYoungEager, ..., MaleSoldier
+    use it: voice: vanilla 0E0CBA:Skyrim.esm
+  ```
+- Or in xEdit: find the line (an INFO record) and copy its form ID with its plugin, like `0E0CBA:Skyrim.esm`.
+- A line from a DLC is `xxxxxx:Dawnguard.esm`, and the plugin must have that DLC as a master.
 - The speaker must have a voice for it: a vanilla line is recorded only for some voice types. With `game_dir` set, `check` and `build` look in the game's voice archives (and loose files) and name a vanilla line the speaker's voice type has no file for, since the game would say it silently. That's a note, not an error, since another language's voice archive may differ.
 
 Seen in the game (6 Dec): Luna's greeting as `voice: vanilla 0E0CBA:Skyrim.esm` showed the vanilla line's text, "Okay. Just this once.", in place of hers.

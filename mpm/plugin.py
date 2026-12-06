@@ -39,7 +39,7 @@ class PluginInfo:
     navmesh_index: list = None                     # FormIDs listed in the navmesh index (NAVI); None: no NAVI
 
 
-def _subrecords(data: bytes):
+def subrecords(data: bytes):
     """Yield (signature, data). An XXXX subrecord gives the size of the next one when it's over 65535 bytes."""
     i, big = 0, None
     while i + 6 <= len(data):
@@ -56,7 +56,7 @@ def _subrecords(data: bytes):
         i += size
 
 
-def _record_data(data: bytes, offset: int) -> bytes:
+def record_data(data: bytes, offset: int) -> bytes:
     size, flags = struct.unpack_from("<II", data, offset + 4)
     body = data[offset + 24:offset + 24 + size]
     if flags & FLAG_COMPRESSED:
@@ -87,7 +87,7 @@ def read(data: bytes) -> PluginInfo:
     size, flags = struct.unpack_from("<II", data, 4)
     masters, next_id = [], 0
     end = 24 + size
-    for sig, sub in _subrecords(data[24:end]):
+    for sig, sub in subrecords(data[24:end]):
         if sig == b"MAST":
             masters.append(sub.split(b"\0", 1)[0].decode("cp1252"))
         elif sig == b"HEDR" and len(sub) >= 12:
@@ -106,7 +106,7 @@ def read(data: bytes) -> PluginInfo:
         elif sig == b"NAVI":
             if info.navmesh_index is None:
                 info.navmesh_index = []
-            for sub_sig, sub in _subrecords(_record_data(data, offset)):
+            for sub_sig, sub in subrecords(record_data(data, offset)):
                 if sub_sig == b"NVMI" and len(sub) >= 4:
                     info.navmesh_index.append(struct.unpack_from("<I", sub)[0])
     return info

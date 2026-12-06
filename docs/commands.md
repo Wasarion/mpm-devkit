@@ -228,6 +228,7 @@ py mpm.py dialogue build main-quest            # shows what it would make in the
 py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
 py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
 py mpm.py dialogue stand-in main-quest         # Windows' own voice speaks the lines not recorded yet
+py mpm.py dialogue vanilla "just this once" --voice-type FemaleYoungEager   # a line of the game's own, by its words
 ```
 
 A quest's dialogue and its stages, written as text: how to write them, and what `check`, `build`, `script` and `stand-in` do with them, is in [dialogue.md](dialogue.md).

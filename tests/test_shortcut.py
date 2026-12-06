@@ -33,9 +33,9 @@ class Icon(unittest.TestCase):
 
 class Script(unittest.TestCase):
     def test_quotes_are_safe(self):
-        text = shortcut.script(r"C:\Users\x\Desktop\Moth window.lnk", r"C:\Py\pythonw.exe",
-                               "\"H:\\it's here\\mpm.py\" corner", r"H:\it's here", r"H:\b\moth.ico", "The window")
-        self.assertIn("'H:\\it''s here'", text)        # a ' inside a PowerShell '...' is doubled
+        text = shortcut.script(r"C:\Users\x\Desktop\Moth window.lnk", r"X:\Py\pythonw.exe",
+                               "\"X:\\it's here\\mpm.py\" corner", r"X:\it's here", r"X:\b\moth.ico", "The window")
+        self.assertIn("'X:\\it''s here'", text)        # a ' inside a PowerShell '...' is doubled
         self.assertIn("CreateShortcut('C:\\Users\\x\\Desktop\\Moth window.lnk')", text)
         self.assertIn(".Save()", text)
 

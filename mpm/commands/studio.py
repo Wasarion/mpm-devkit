@@ -34,7 +34,7 @@ def run(args, cfg) -> int:
     print(f"mpm studio: {url}")
     print("Only this PC can open it, and it only reads. Ctrl+C stops it.")
     if not cfg.journal:
-        print("(The journal is off, so there are no runs to show: see the README, 'journal'.)")
+        print("(The journal is off, so there are no runs to show: see docs/commands.md, 'journal'.)")
     if not cfg.mods_repo:
         print("(No mods repo set, so no mods and plugin names only for Papyrus: set \"mods_repo\" in mpm.local.json.)")
     if not args.no_browser:

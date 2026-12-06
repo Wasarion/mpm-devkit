@@ -1,0 +1,126 @@
+# Dialogue and quest stages, written as text
+
+How to write a quest's dialogue and its stages as text, and what `py mpm.py dialogue check`, `build` and `script` do with them. The command itself is in [commands.md](commands.md#dialogue); the tests made from the text are under [`test`](commands.md#test).
+
+```
+py mpm.py dialogue check main-quest            # reads main-quest/dialogue/*.md and shows every problem with its file and line
+py mpm.py dialogue build main-quest            # shows what it would make in the plugin
+py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
+py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
+```
+
+A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
+
+```
+# Quest: MPM_MQ_Quest
+
+| Speaker | Editor ID | Voice type |
+|---|---|---|
+| Luna | MPM_MQ_Luna | FemaleYoungEager |
+
+## MPM_MQ_LunaAskScroll
+> Player: What is the Scroll of the Last Dusk?
+
+Luna: It was my grandmother's. (whispered)
+Luna: She kept it under the lamp.
+when: stage 20-30
+then: stage 40
+flags: once, goodbye
+
+Luna: I told you already.
+when: stage >= 40, global MPM_MQ_ActiveCompanion = 1
+
+## MPM_MQ_Hellos (greeting)
+
+Luna: You came back.
+when: stage 40
+```
+
+- `# Quest:` names the quest. The table names each speaker: the name used in the lines, the NPC's editor ID and its voice type.
+- `##` starts a topic, and `> Player:` is what the player picks.
+- `## <editor ID> (greeting)` is the quest's greeting: what the NPC says when the player starts talking to them. It has no `> Player:` line, and a quest has one greeting topic, holding the greetings of all its speakers. It is a Hello topic, like the ones the CK's Misc tab makes. Give the quest a priority (`Priority: 60` in its `stages.md`): the game takes the greeting from the quest with the highest priority, so at 0 an innkeeper's own greeting wins over yours. `check` notes a greeting whose quest has none.
+- A paragraph of `Luna: ...` lines is one line of dialogue, and each of its lines is one response, said one after the other. `(...)` at the end is a note for the actor. A blank line starts the next one: the game says the first one whose conditions are true.
+- Under it:
+  - `when:` lists conditions that must all be true: `stage 20`, `stage 20-30`, `stage >= 20` (also `=`, `!=`, `<`, `<=`, `>`), `stage done 10`, `stage not done 10`, or `global <editor ID> = 1`.
+  - `then: stage 40` sets the stage when the line ends.
+  - `flags: once, goodbye` means the line is said only once and ends the conversation.
+- Text before the first topic is a note for the reader. A comment on its own line (`<!-- ... -->`) is skipped.
+
+Anything else inside a topic is an error, so a typo never becomes a silently wrong condition. The check also finds:
+- a speaker missing from the table;
+- two speakers in one line;
+- a topic without a prompt or without lines;
+- a greeting with a prompt;
+- the same topic twice across files;
+- two greeting topics for one quest;
+- letters a plugin can't hold.
+
+Notes, which aren't errors: a speaker who says nothing, and a topic that doesn't start with `MPM_`. Read-only.
+
+In the speaker table, an NPC from a master (a vanilla NPC) is given by its form key instead of an editor ID, like `01A6B1:Skyrim.esm`.
+
+**`build`** makes the records in the mod's one plugin, through Spriggit (it needs `"spriggit"` set, like `mpm spriggit`):
+1. Spriggit turns the plugin into text in a scratch folder.
+2. The kit writes the dialogue into that text, in the files Spriggit reads: a player branch and a topic for each `##` (a greeting gets no branch: it is a Hello topic, made the way HearthFires.esm has them), one record for each line, with the speaker, its conditions and its flags. It also makes the quest, with the stages the lines use, when the plugin has none; the CK then gives it its start, journal and aliases.
+3. Spriggit builds the plugin from the text.
+
+Without `--apply` it only shows what it would make. With `--apply` it writes:
+- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2. An earlier build there is refused; `--force` replaces all of it (plugin, `Scripts\`, `Source\Scripts\`), so no fragment of a topic since removed is left behind;
+- `then: stage N` as a small fragment script, the way the CK makes them (`<quest>_TIF_<ID>`, extends TopicInfo, sets the stage when the line ends): its source goes to `builds\<mod>\dialogue\Source\Scripts\` (where the CK looks for a fragment's code), and the kit compiles it into `builds\<mod>\dialogue\Scripts\` when the Papyrus compiler is set up (as for `mpm compile`). Without the compiler the build still works and says how to compile them later;
+- `<mod>\dialogue\ids.json`, the form IDs it gave. **Commit it:** each line keeps its ID, and so its voice file's name, in every build. New IDs come after every ID the plugin uses, also those of references placed in a vanilla cell (Luna in Morthal), which Spriggit writes inside that cell's file.
+
+To try it, copy everything in `builds\<mod>\dialogue\` (the plugin, `Scripts\` and `Source\Scripts\`) into the `[WIP]` mod's folder.
+
+The plugin is written the way the CK saves it: a line with no flags gets `Flags: {}`, and the plugin's header gets `INTV: 1`. So when you open the build in the CK and save, Spriggit's text of the saved plugin shows only what you changed there.
+
+How IDs stay the same:
+- A record the plugin already has keeps its ID, found by its editor ID.
+- A line is known by its topic, speaker and first words: change those and it's a new line with a new ID. It needs a new recording anyway.
+- An ID is never given twice, even after its line is gone.
+- A topic the plugin already has is replaced by the text's, and lines in it that aren't in the text are named as they go.
+
+**`script`** lists the lines to record, after a build has given them their IDs:
+- `lines.csv` is the file `mpm voice` reads: voice type, file name, text, plus the speaker and the note.
+- There's one page per speaker (`Luna.md`), with each topic's prompt, every response with its note, and the `.wav` name to save it as.
+
+They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Record each response as `<voice type>\<file>.wav` in that folder, then run `mpm voice` on it, as the command says at the end. `check` also says how many responses have no voice file in the mod yet, and which voice files no line uses.
+
+**The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule is the game's own: by it, 34,334 of Skyrim.esm's 34,818 lines have their voice file in `Skyrim - Voices_en0.bsa`, and the rest are lines Bethesda deleted or renamed after recording.
+
+**A quest's stages** go in the same folder, in `stages.md` (or `<name>.stages.md` for more quests): its stages, journal entries and objectives as one table. `check` reads it, and `build` makes it in the quest along with the dialogue:
+
+```
+# Quest: MPM_MQ_Quest
+Name: The Last Dusk
+Priority: 60
+
+| Stage | What happens | Journal | Objective | Ends |
+|---|---|---|---|---|
+| 0 | Not started | | | |
+| 10 | The player reads the book | I have read a strange book. | Learn more about the Dusk Wing | |
+| 30 | Morthal | | Find Luna | |
+| 200 | The end | I helped the Dusk Wing. | | complete |
+```
+
+- `Name:` is the quest's name in the journal.
+- `Priority:` (optional, 0 to 255) is the quest's priority. When several quests have a line for the same moment, a greeting above all, the game takes the one from the highest. Without it the quest keeps its own (a new quest gets 0).
+- *What happens* is a note for you; the game never shows it.
+- *Journal* is the stage's journal entry.
+- *Objective* is shown when the quest reaches that stage. It takes the stage's number (objective 10 for stage 10), and the objectives shown before it are marked done then.
+- *Ends* (the column is optional): `complete` or `fail` ends the quest at that stage, marking every objective done (or failed).
+
+What `build` makes from it:
+- The quest's stages, journal entries and objectives.
+- The quest's fragment script, the way the CK makes them (`QF_<quest>_<ID>`): at each stage it shows the objective and marks the earlier ones done. Its source goes to `builds\<mod>\dialogue\Source\Scripts\` with the other fragments, and is compiled with them into `Scripts\`.
+- When the plugin has no such quest yet, it makes the quest; the CK then gives it its start and aliases. When the quest is there, only its name, stages, objectives and fragment script are replaced; its flags, aliases and the rest stay as the CK made them. A quest that has other scripts (or alias scripts) is refused, because the build would lose them.
+
+`check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
+
+Building again onto the same quest, with the same table, changes nothing.
+
+**In the game:** `py mpm.py test <mod>` also runs a test for each stage with an objective or an end, made from the table (no `mod.json` entry needed; `--list` shows them). Each resets and starts the quest, sets the stages with objectives before it one by one (the way a player gets there), then that stage, and asks the game:
+- an objective stage: its objective shows and isn't done yet, and every earlier one is done;
+- a `complete` stage: every objective is done and the quest is completed;
+- a `fail` stage: every objective is failed.
+
+They need the quest built from the table (`dialogue build --apply`) with its fragment script compiled, both in the game. A failed one names what the game answered (`IsObjectiveDisplayed` … wanted True). The studio's Dialogue panel shows each quest's stages, journal entries and objectives with these tests' results.

@@ -14,6 +14,16 @@ builder makes exactly those, so the console's setstage finds them. Lines that ne
 
 When a topic has several lines, the game says the first whose conditions are true; a test for a
 later line then fails if an earlier line is also true at the stage chosen. That's worth knowing.
+
+A quest's stage table (mpm/stages.py) gets tests too (stage_tests): one per stage with an objective,
+and one per stage that ends the quest. Each resets and starts the quest, then sets the stages with
+objectives before it, one by one, the way a player gets there (a stage's fragment only marks done
+the objectives that are shown), then the stage itself. Then it asks the game:
+- an objective stage: its objective is shown and not done yet, and every earlier one is done;
+- a "complete" stage: every objective is done and the quest is completed;
+- a "fail" stage: every objective is failed.
+These need the quest built from the table (mpm dialogue build) and its fragment script compiled
+and in the game.
 """
 from __future__ import annotations
 
@@ -49,10 +59,11 @@ def _console(command: str) -> dict:
     return {"tool": "console", "args": {"command": command, "capture": True}}
 
 
-def _quest(quest: str, function: str, want) -> dict:
-    return {"tool": "papyrus", "args": {"action": "call", "script": "Quest", "function": function,
-                                        "self": {"form": quest}},
-            "expect": {"returned": want}}
+def _quest(quest: str, function: str, want, *args) -> dict:
+    call = {"action": "call", "script": "Quest", "function": function, "self": {"form": quest}}
+    if args:
+        call["args"] = list(args)
+    return {"tool": "papyrus", "args": call, "expect": {"returned": want}}
 
 
 def _start(quest: str, stage: int) -> list:
@@ -61,6 +72,44 @@ def _start(quest: str, stage: int) -> list:
     if stage:
         steps.append(_console(f"setstage {quest} {stage}"))
     return steps + [_quest(quest, "IsRunning", True), _quest(quest, "GetStage", stage)]
+
+
+FRAGMENT_WAIT_MS = 500      # after a setstage: the stage's fragment runs on Papyrus' own time
+
+
+def _set_stage(quest: str, stage: int) -> list:
+    return [_console(f"setstage {quest} {stage}"), {"tool": "wait", "args": {"ms": FRAGMENT_WAIT_MS}}]
+
+
+def stage_tests(quests: list) -> list:
+    """The tests made from stage tables (mpm/stages.py), in mod.json's form."""
+    tests = []
+    for q in quests:
+        objectives = [s.index for s in q.objectives()]
+        for stage in q.stages:
+            if not (stage.objective or stage.ends):
+                continue
+            before = [n for n in objectives if n < stage.index]
+            if stage.ends:
+                what = "the quest completes" if stage.ends == "complete" else "the quest fails"
+            else:
+                what = f"objective {stage.index} shows"
+            steps = [_console(f"resetquest {q.quest}"), _console(f"startquest {q.quest}")]
+            for n in before:
+                steps += _set_stage(q.quest, n)
+            steps += _set_stage(q.quest, stage.index)
+            steps.append(_quest(q.quest, "GetStage", stage.index))
+            if stage.ends == "complete":
+                steps += [_quest(q.quest, "IsObjectiveCompleted", True, n) for n in before]
+                steps.append(_quest(q.quest, "IsCompleted", True))
+            elif stage.ends == "fail":
+                steps += [_quest(q.quest, "IsObjectiveFailed", True, n) for n in before]
+            else:
+                steps += [_quest(q.quest, "IsObjectiveDisplayed", True, stage.index),
+                          _quest(q.quest, "IsObjectiveCompleted", False, stage.index)]
+                steps += [_quest(q.quest, "IsObjectiveCompleted", True, n) for n in before]
+            tests.append({"name": f"stage {q.quest} {stage.index}: {what} ({q.file}:{stage.line})", "steps": steps})
+    return tests
 
 
 def make(dialogues: list, speakers: dict) -> tuple[list, list]:

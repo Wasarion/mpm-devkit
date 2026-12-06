@@ -44,6 +44,10 @@ text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
 
 (a placed reference: a form key from a master, or the editor ID of one of ours).
 
+A quest's stage table in the same folder (dialogue/stages.md, mpm/stages.py) gets a test per stage
+with an objective or an end, with nothing in mod.json: the objective shows, the earlier ones are
+done, the quest completes or fails (mpm/dialogue_tests.py, stage_tests).
+
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
 its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
@@ -205,6 +209,8 @@ def load_tests(folder: str) -> list:
         if not isinstance(tests, list):
             _bad("\"tests\" is a list of tests, each with a \"name\" and \"steps\"")
         tests = tests + _dialogue_tests(folder, data["dialogue"])
+    if isinstance(tests, list):
+        tests = tests + _stage_tests(folder)
     if not isinstance(tests, list) or not tests:
         _bad("has no \"tests\" yet: a list of tests, each with a \"name\" and \"steps\"")
     names = set()
@@ -256,6 +262,19 @@ def _dialogue_tests(folder: str, settings) -> list:
     for note in notes:
         print(f"  note: {note}")
     return tests
+
+
+def _stage_tests(folder: str) -> list:
+    """The tests made from the mod's stage tables (dialogue/stages.md; mpm/dialogue_tests.py)."""
+    text_dir = os.path.join(folder, "dialogue")
+    if not os.path.isdir(text_dir):
+        return []
+    from . import dialogue_tests, stages
+    quests, problems = stages.check_folder(text_dir)
+    errors = [p for p in problems if p.level == "error"]
+    if errors:
+        _bad(f"the stage tables have {len(errors)} problem(s): run mpm dialogue check first")
+    return dialogue_tests.stage_tests(quests)
 
 
 # --- checking answers ----------------------------------------------------------------------------------

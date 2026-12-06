@@ -7,13 +7,16 @@ For each mod with a dialogue/ folder (the text of mpm/dialogue.py), it reads:
       yet because the line has no form ID ("no id": run `mpm dialogue build --apply` first);
     - each line's test (mpm/dialogue_tests.py): passed / failed in the mod's newest `mpm test`
       run, "not run" yet, or "none" with why no test can be made for it;
+    - each quest's stage table (stages.md, mpm/stages.py): its stages with their notes, journal
+      entries and objectives, and each stage's test (an objective shows, the quest ends) the
+      same way as the lines' tests;
     - the problems `mpm dialogue check` would show.
 It only reads.
 """
 import json
 import os
 
-from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, testrun
+from . import dialogue, dialogue_build, dialogue_tests, dialogue_voice, mo2sync, stages, testrun
 
 DIALOGUE_DIR = "dialogue"
 RECIPE = "mod.json"
@@ -67,18 +70,40 @@ def _tests(found: list, speakers: dict, last_run) -> dict:
         tests, notes = dialogue_tests.make(found, speakers)
     except ValueError as e:
         return {"": {"state": "none", "why": str(e)}}
-    results = {t.get("name"): t for t in (last_run or {}).get("tests", [])}
     out = {}
     for note in notes:
         where, _, why = note.partition(": no test: ")
         out[where] = {"state": "none", "why": why}
+    out.update(_results(tests, last_run))
+    return out
+
+
+def _results(tests: list, last_run) -> dict:
+    """{where: {"state", "why"}} for tests named "... (<file>:<line>)"."""
+    ran = {t.get("name"): t for t in (last_run or {}).get("tests", [])}
+    out = {}
     for t in tests:
         where = t["name"].rsplit("(", 1)[-1].rstrip(")")
-        ran = results.get(t["name"])
-        if ran and ran.get("state") in ("passed", "failed"):
-            out[where] = {"state": ran["state"], "why": ran.get("failure", "")}
+        result = ran.get(t["name"])
+        if result and result.get("state") in ("passed", "failed"):
+            out[where] = {"state": result["state"], "why": result.get("failure", "")}
         else:
             out[where] = {"state": "not run", "why": "run mpm test to try it in the game"}
+    return out
+
+
+def _quests(quests: list, last_run, errors) -> list:
+    """Each stage table, with each stage's test."""
+    tests = _results(dialogue_tests.stage_tests(quests), last_run) if not errors else {}
+    none = {"state": "none", "why": "fix the problems first" if errors else "no objective and no end: nothing to check"}
+    out = []
+    for q in quests:
+        rows = []
+        for s in q.stages:
+            where = f"{q.file}:{s.line}"
+            rows.append({"stage": s.index, "where": where, "note": s.note, "journal": s.journal,
+                         "objective": s.objective, "ends": s.ends, "test": tests.get(where, none)})
+        out.append({"quest": q.quest, "name": q.name, "file": q.file, "stages": rows})
     return out
 
 
@@ -89,6 +114,8 @@ def mod_dialogue(repo: str, mod: str, builds: str):
     if not os.path.isdir(folder):
         return None
     found, problems = dialogue.check_folder(folder)
+    quests, more = stages.check_folder(folder)
+    problems = problems + more + stages.cross_check(found, quests)
     errors = [f"{p.file}:{p.line}: {p.text}" for p in problems if p.level == "error"]
     voices = _voices(mod_dir, found) if not errors else {}
     last_run = next((r for r in testrun.latest(builds) if r.get("mod") == mod), None)
@@ -125,8 +152,16 @@ def mod_dialogue(repo: str, mod: str, builds: str):
             topics.append({"editor_id": t.editor_id, "quest": d.quest, "prompt": t.prompt,
                            "where": f"{d.file}:{t.line}", "lines": lines})
     counts["topics"] = len(topics)
+    quest_rows = _quests(quests, last_run, errors)
+    counts["stages"] = 0
+    for q in quest_rows:
+        for s in q["stages"]:
+            counts["stages"] += 1
+            counts["tests"] += s["test"]["state"] != "none"
+            counts["passed"] += s["test"]["state"] == "passed"
+            counts["failed"] += s["test"]["state"] == "failed"
     return {"mod": mod, "files": [{"file": d.file, "quest": d.quest} for d in found],
-            "errors": errors, "topics": topics, "counts": counts,
+            "errors": errors, "topics": topics, "quests": quest_rows, "counts": counts,
             "test_run": (last_run or {}).get("run", "")}
 
 

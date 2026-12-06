@@ -262,6 +262,103 @@ class WhenRead(unittest.TestCase):
             self.assertTrue(any(word in e for e in errors(problems)), (line, errors(problems)))
 
 
+TRIGGERS = ("When time: 20:00 to 05:00, after stage 10, sets stage 20\n"
+            "When sleep: after stage 20, sets stage 30\n"
+            "When days: 3 after stage 10, sets stage 40\n")
+
+
+class WhenTimeSleepDays(unittest.TestCase):
+    """Plan feature 17: a time of day, the player's sleep, or days passing set a stage."""
+
+    def test_the_three_lines(self):
+        s, problems = parse(with_header(STAGES, TRIGGERS))
+        self.assertEqual(errors(problems), [])
+        self.assertEqual([(t.kind, t.after, t.stage) for t in s.triggers],
+                         [("time", 10, 20), ("sleep", 20, 30), ("days", 10, 40)])
+        night = s.triggers[0]
+        self.assertEqual((night.start, night.end, night.line), (20.0, 5.0, 3))
+        self.assertEqual(s.triggers[2].days, 3.0)
+        self.assertEqual(stages.about(s), "stage 20 between 20:00 and 05:00 after stage 10; stage 30 when the "
+                                          "player sleeps after stage 20; stage 40 3 days after stage 10")
+
+    def test_the_words_may_be_written_more_freely(self):
+        s, problems = parse(with_header(STAGES, "when Time: 9:30 to 14:00 after stage 10 sets stage 20\n"
+                                                "When days: 1.5 days after stage 10 sets stage 40\n"))
+        self.assertEqual(errors(problems), [])
+        self.assertEqual((s.triggers[0].start, s.triggers[0].end), (9.5, 14.0))
+        self.assertEqual(s.triggers[1].days, 1.5)
+        self.assertIn("stage 20 between 09:30 and 14:00 after stage 10", stages.about(s))
+        self.assertIn("stage 40 1.5 days after stage 10", stages.about(s))
+
+    def test_mistakes(self):
+        for line, word in (("When time: 20:00 after stage 10 sets stage 20\n", "When time"),
+                           ("When time: 25:00 to 05:00 after stage 10 sets stage 20\n", "25:00"),
+                           ("When time: 20:00 to 20:00 after stage 10 sets stage 20\n", "the same"),
+                           ("When sleep: sets stage 20\n", "When sleep"),
+                           ("When days: after stage 10 sets stage 40\n", "When days"),
+                           ("When days: 0 after stage 10 sets stage 40\n", "more than 0"),
+                           ("When sleep: after stage 15 sets stage 20\n", "15"),
+                           ("When sleep: after stage 10 sets stage 25\n", "25"),
+                           ("When sleep: after stage 20 sets stage 10\n", "after stage 20"),
+                           ("When it rains: after stage 10 sets stage 20\n", "When read, When time")):
+            _, problems = parse(with_header(STAGES, line))
+            self.assertTrue(any(word in e for e in errors(problems)), (line, errors(problems)))
+
+
+class TriggerScript(unittest.TestCase):
+    def test_none_without_the_lines(self):
+        self.assertIsNone(stages.trigger_script(parse()[0]))
+
+    def test_the_script(self):
+        s, _ = parse(with_header(STAGES, TRIGGERS))
+        name, source = stages.trigger_script(s)
+        self.assertEqual(name, "MPM_MQ_Quest_Triggers")
+        self.assertTrue(source.startswith(f"Scriptname {name} extends Quest\n"))
+        self.assertIn("\tRegisterForSleep()\n\tRegisterForSingleUpdate(5.0)\nEndFunction", source)
+        # days: counted from when the script first sees the stage done
+        self.assertIn("Float Since10 = -1.0", source)
+        self.assertIn("\tIf GetStageDone(10) && GetStage() < 40\n\t\tIf Since10 < 0.0\n\t\t\tSince10 = now\n"
+                      "\t\tElseIf now - Since10 >= 3.0\n\t\t\tSetStage(40)\n", source)
+        # a time of day that runs past midnight, and only at a quiet moment
+        self.assertIn("If GetStageDone(10) && GetStage() < 20 && (hour >= 20.0 || hour < 5.0) && Quiet()\n"
+                      "\t\tSetStage(20)", source)
+        self.assertIn("\t; When time: 20:00 to 05:00, after stage 10, sets stage 20\n", source)
+        # sleep
+        self.assertIn("Event OnSleepStop(Bool abInterrupted)\n\t; When sleep: after stage 20, sets stage 30\n"
+                      "\tIf GetStageDone(20) && GetStage() < 30\n\t\tSetStage(30)\n", source)
+        # it keeps watching only while a line can still set its stage
+        self.assertIn("If (GetStageDone(10) && GetStage() < 20) || (GetStageDone(10) && GetStage() < 40)\n"
+                      "\t\tRegisterForSingleUpdate(5.0)", source)
+
+    def test_a_time_within_one_day(self):
+        s, _ = parse(with_header(STAGES, "When time: 09:30 to 14:00 after stage 10 sets stage 20\n"))
+        _, source = stages.trigger_script(s)
+        self.assertIn("(hour >= 9.5 && hour < 14.0)", source)
+        self.assertNotIn("RegisterForSleep", source)
+        self.assertNotIn("OnSleepStop", source)
+
+    def test_sleep_alone_needs_no_watching_every_few_seconds(self):
+        s, _ = parse(with_header(STAGES, "When sleep: after stage 20 sets stage 30\n"))
+        _, source = stages.trigger_script(s)
+        self.assertNotIn("RegisterForSingleUpdate", source)
+        self.assertNotIn("OnUpdate", source)
+
+    def test_the_stages_waited_for_start_the_watch(self):
+        s, _ = parse(with_header(STAGES, TRIGGERS))
+        _, source, fragments = stages.fragment_script(s, 0x800)
+        watch = "MPM_MQ_Quest_Triggers kmyQuest = __temp as MPM_MQ_Quest_Triggers\nkmyQuest.Watch()"
+        for stage in (10, 20):
+            part = source.split(";BEGIN FRAGMENT " + dict(fragments)[stage], 1)[1].split(";END FRAGMENT", 1)[0]
+            self.assertIn(watch, part)
+        part = source.split(";BEGIN FRAGMENT " + dict(fragments)[30], 1)[1].split(";END FRAGMENT", 1)[0]
+        self.assertNotIn(watch, part)
+
+    def test_a_stage_waited_for_gets_a_fragment_of_its_own(self):
+        s, _ = parse(with_header(STAGES, "When sleep: after stage 40 sets stage 50\n"))
+        _, source, fragments = stages.fragment_script(s, 0x800)
+        self.assertIn(40, dict(fragments))
+
+
 class Folder(unittest.TestCase):
     def folder(self, stages_text=STAGES, dialogue_text=GOOD):
         d = tempfile.mkdtemp(prefix="mpm-quest-")
@@ -437,6 +534,25 @@ class Build(unittest.TestCase):
         _, q = self.quest(t)
         self.assertNotIn("- Stage: 5\n", q)
         self.assertIn("- Stage: 200\n", q)
+
+    def test_the_trigger_script_goes_on_the_quest(self):
+        t = a_text()
+        r = self.build(t, stages_text=with_header(STAGES, TRIGGERS), dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        qf = f"QF_MPM_MQ_Quest_00{r.ids['MPM_MQ_Quest']}"
+        # in the order Spriggit writes them back (seen 6 Dec)
+        self.assertIn(f"VirtualMachineAdapter:\n  Scripts:\n  - Name: MPM_MQ_Quest_Triggers\n  - Name: {qf}\n"
+                      f"  FileName: {qf}\n  Fragments:\n", q)
+        self.assertIn("MPM_MQ_Quest_Triggers", r.scripts)
+        # built again (the quest has both scripts now), and then without the lines: the script goes
+        r = self.build(t, stages_text=with_header(STAGES, TRIGGERS), dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        r = self.build(t, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertNotIn("MPM_MQ_Quest_Triggers", q)
+        self.assertNotIn("MPM_MQ_Quest_Triggers", r.scripts)
 
     def with_records(self, quest=None):
         extra = {f"Packages/MPM_MQ_LunaFollow - 000D70_{PLUGIN}.yaml":

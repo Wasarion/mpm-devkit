@@ -68,6 +68,20 @@ A book that starts the quest (plan step 15b), one line per book, before the tabl
   properties) and puts it on the book. A book from another plugin is copied into ours with the
   script added (an override), and that plugin becomes a master of ours.
 
+A time of day, the player's sleep, or days passing (plan feature 17), one line each, before the table:
+
+    When time: 20:00 to 05:00, after stage 10, sets stage 20
+    When sleep: after stage 20, sets stage 22
+    When days: 3 after stage 10, sets stage 27
+
+- Each waits until the quest has done the "after" stage, and sets its stage when the quest hasn't
+  reached it yet (so the courier of stage 27 never comes once the player is at stage 30).
+- "When time:" sets it at the first quiet moment between those hours (no fight, no menu open); the
+  hours may run past midnight. "When sleep:" when the player wakes up. "When days:" that many game
+  days after the script first saw the "after" stage done (it looks every 5 seconds).
+- The builder writes one script for them (<quest>_Triggers) and puts it on the quest; the fragment
+  of each "after" stage starts its watch.
+
 The builder (mpm/dialogue_build.py, through Spriggit) makes the stages, the journal entries, the
 objectives, and the quest's script fragment that shows the objectives (QF_<quest>_<ID>, the way the
 Creation Kit names it). Its source needs compiling like our other scripts (mpm compile).
@@ -120,6 +134,18 @@ class ReadStart:
 
 
 @dataclass
+class Trigger:
+    """A 'When time:', 'When sleep:' or 'When days:' line: once stage 'after' is done, it sets 'stage'."""
+    kind: str       # "time", "sleep" or "days"
+    after: int
+    stage: int
+    line: int
+    start: float = 0.0      # time: the hours it runs between (20.0 and 5.0 runs past midnight)
+    end: float = 0.0
+    days: float = 0.0       # days: how many game days after the stage
+
+
+@dataclass
 class Alias:
     name: str
     line: int
@@ -141,6 +167,7 @@ class Stages:
     once: bool | None = None        # Run Once; None (no Start: line): kept as it is
     aliases: list | None = None     # None: no "## Aliases" section, the quest's aliases stay as they are
     read_starts: list = field(default_factory=list)    # ReadStart: books that set a stage when read
+    triggers: list = field(default_factory=list)       # Trigger: a time, sleep or days that set a stage
 
     def objectives(self) -> list:
         return [s for s in self.stages if s.objective]
@@ -156,7 +183,27 @@ def about(s: Stages) -> str:
         word = next(k for k, v in TYPES.items() if v == s.type)
         parts.append("no journal tab" if word == "none" else f"{word} quest")
     parts += [f"stage {r.stage} when {r.book} is read" for r in s.read_starts]
+    parts += [f"stage {t.stage} {trigger_words(t)} after stage {t.after}" for t in s.triggers]
     return "; ".join(parts)
+
+
+def _clock(hours: float) -> str:
+    return f"{int(hours):02d}:{round(hours % 1 * 60):02d}"
+
+
+def as_written(t: Trigger) -> str:
+    """The line as stages.md has it (in its tidy form)."""
+    what = {"time": f"{_clock(t.start)} to {_clock(t.end)}, ", "days": f"{t.days:g} "}.get(t.kind, "")
+    return f"When {t.kind}: {what}after stage {t.after}, sets stage {t.stage}"
+
+
+def trigger_words(t: Trigger) -> str:
+    """What sets the stage, in words: "between 20:00 and 05:00", "when the player sleeps", "3 days"."""
+    if t.kind == "time":
+        return f"between {_clock(t.start)} and {_clock(t.end)}"
+    if t.kind == "sleep":
+        return "when the player sleeps"
+    return f"{t.days:g} day" + "s" * (t.days != 1)
 
 
 def fill_words(a: Alias) -> str:
@@ -240,6 +287,9 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
             else:
                 s.read_starts.append(ReadStart(m.group(1), int(m.group(2)), n))
             continue
+        if not header_seen and re.match(r"when\s[^:|]*:", line, re.I):
+            _trigger(line, n, s, error)
+            continue
         if not header_seen and re.match(r"name\s*:", line, re.I):
             s.name = line.split(":", 1)[1].strip()
             why = _text_problem(s.name)
@@ -303,9 +353,58 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
     for r in s.read_starts:
         if s.stages and r.stage not in have:
             error(r.line, f"'When read: {r.book}' sets stage {r.stage}, which isn't in the stage table")
+    for t in s.triggers:
+        missing = [x for x in (t.after, t.stage) if x not in have]
+        if s.stages and missing:
+            error(t.line, f"'When {t.kind}:' names stage {missing[0]}, which isn't in the stage table")
+        elif t.stage <= t.after:
+            error(t.line, f"'When {t.kind}:' sets stage {t.stage} after stage {t.after}: the stage it sets comes "
+                          "later in the quest (a higher number)")
     _check_markers(s, problems)
     s.stages.sort(key=lambda x: x.index)
     return s, problems
+
+
+_AFTER_WORDS = r"after\s+stage\s+(\d+),?\s+sets\s+stage\s+(\d+)"
+_AFTER = r",?\s+" + _AFTER_WORDS
+_TRIGGERS = {   # each line's words, and how to say it right
+    "time": (r"(\d{1,2}):(\d{2})\s+to\s+(\d{1,2}):(\d{2})" + _AFTER,
+             "'When time: 20:00 to 05:00, after stage <number>, sets stage <number>'"),
+    "sleep": (_AFTER_WORDS, "'When sleep: after stage <number>, sets stage <number>'"),
+    "days": (r"(\d+(?:\.\d+)?)(?:\s+days?)?" + _AFTER, "'When days: 3 after stage <number>, sets stage <number>'"),
+}
+
+
+def _trigger(line: str, n: int, s: Stages, error) -> None:
+    """Read a 'When time:', 'When sleep:' or 'When days:' line into s.triggers."""
+    kind, rest = (x.strip() for x in line.split(":", 1))
+    kind = " ".join(kind.lower().split()[1:])
+    if kind not in _TRIGGERS:
+        error(n, f"'{line[:50]}': the lines that set a stage are When read, When time, When sleep and When days")
+        return
+    pattern, say = _TRIGGERS[kind]
+    m = re.fullmatch(pattern, rest, re.I)
+    if not m:
+        error(n, f"'{line}': say {say}")
+        return
+    *values, after, stage = m.groups()
+    t = Trigger(kind, int(after), int(stage), n)
+    if kind == "time":
+        h1, m1, h2, m2 = (int(v) for v in values)
+        for h, mins in ((h1, m1), (h2, m2)):
+            if h > 23 or mins > 59:
+                error(n, f"'{h}:{mins:02d}' isn't a time of day (00:00 to 23:59)")
+                return
+        t.start, t.end = h1 + m1 / 60, h2 + m2 / 60
+        if t.start == t.end:
+            error(n, f"'{line}': the time starts and ends at the same hour")
+            return
+    elif kind == "days":
+        t.days = float(values[0])
+        if t.days <= 0:
+            error(n, f"'{line}': the number of days must be more than 0")
+            return
+    s.triggers.append(t)
 
 
 def _names(cell: str) -> list:
@@ -457,14 +556,77 @@ def cross_check(dialogues: list, quests: list) -> list:
     return problems
 
 
+def trigger_script_name(quest: str) -> str:
+    return f"{quest}_Triggers"
+
+
+WATCH_EVERY = 5.0   # seconds (real time) between looks at the clock, for 'When time:' and 'When days:'
+
+
+def trigger_script(s: Stages):
+    """(name, Papyrus source) of the script that sets the stages of the 'When time:', 'When sleep:' and
+    'When days:' lines, or None when the file has none. It goes on the quest itself; the fragment of
+    each stage a line waits for calls its Watch(). It looks every few seconds (while a line can still
+    set its stage) or, for sleep, waits for the game to say the player woke up."""
+    if not s.triggers:
+        return None
+    name = trigger_script_name(s.quest)
+    timed = [t for t in s.triggers if t.kind != "sleep"]
+    slept = [t for t in s.triggers if t.kind == "sleep"]
+
+    def armed(t):
+        return f"GetStageDone({t.after}) && GetStage() < {t.stage}"
+
+    out = [f"Scriptname {name} extends Quest",
+           "{Sets stages of the quest at a time of day, when the player sleeps, or some days after a stage.",
+           " Made by mpm dialogue build from the quest's stages.md ('When time:', 'When sleep:', 'When days:');",
+           " a change here is lost at the next build.}", ""]
+    for after in dict.fromkeys(t.after for t in timed if t.kind == "days"):
+        out.append(f"Float Since{after} = -1.0   ; the game day this script first saw stage {after} done")
+    out += ["", "Function Watch()", "\t{The quest's fragment calls this when a stage these lines wait for is set.}"]
+    out += ["\tRegisterForSleep()"] * bool(slept) + [f"\tRegisterForSingleUpdate({WATCH_EVERY})"] * bool(timed)
+    out += ["EndFunction", ""]
+    if timed:
+        out += ["Event OnUpdate()", "\tIf !IsRunning()", "\t\tReturn", "\tEndIf",
+                "\tFloat now = Utility.GetCurrentGameTime()     ; in days",
+                "\tFloat hour = (now - Math.Floor(now)) * 24.0"]
+        for t in timed:
+            out.append(f"\t; {as_written(t)}")
+            if t.kind == "days":
+                out += [f"\tIf {armed(t)}", f"\t\tIf Since{t.after} < 0.0", f"\t\t\tSince{t.after} = now",
+                        f"\t\tElseIf now - Since{t.after} >= {t.days!r}", f"\t\t\tSetStage({t.stage})",
+                        "\t\tEndIf", "\tEndIf"]
+            else:
+                joint = "||" if t.start > t.end else "&&"
+                out += [f"\tIf {armed(t)} && (hour >= {t.start!r} {joint} hour < {t.end!r}) && Quiet()",
+                        f"\t\tSetStage({t.stage})", "\tEndIf"]
+        out += ["\tIf " + " || ".join(f"({armed(t)})" for t in timed) if len(timed) > 1 else f"\tIf {armed(timed[0])}",
+                f"\t\tRegisterForSingleUpdate({WATCH_EVERY})", "\tEndIf", "EndEvent", "",
+                "Bool Function Quiet()",
+                "\t{No fight and no menu open. A conversation isn't seen: IsInMenuMode() is False while the",
+                "\t dialogue menu is open (seen in the game, 6 Dec).}",
+                "\tReturn !Game.GetPlayer().IsInCombat() && !Utility.IsInMenuMode()", "EndFunction", ""]
+    if slept:
+        out.append("Event OnSleepStop(Bool abInterrupted)")
+        for t in slept:
+            out += [f"\t; {as_written(t)}", f"\tIf {armed(t)}", f"\t\tSetStage({t.stage})", "\tEndIf"]
+        out += ["EndEvent", ""]
+    return name, "\n".join(out)
+
+
 def fragment_script(s: Stages, quest_id: int):
-    """(name, Papyrus source, [(stage, fragment name)]) for the stages that show objectives or end
-    the quest, in the Creation Kit's own layout (it reads these back); None when no stage has any."""
+    """(name, Papyrus source, [(stage, fragment name)]) for the stages that show objectives, end the
+    quest, or start the watch of a 'When time/sleep/days:' line, in the Creation Kit's own layout (it
+    reads these back); None when no stage has any."""
     name = f"QF_{s.quest}_{quest_id:08X}"
+    watched = {t.after for t in s.triggers}
     shown = []
     parts, fragments = [], []
     for stage in s.stages:
         code = []
+        if stage.index in watched:     # the CK's own way to reach another script on the quest
+            watcher = trigger_script_name(s.quest)
+            code += ["Quest __temp = Self as Quest", f"{watcher} kmyQuest = __temp as {watcher}", "kmyQuest.Watch()"]
         if stage.ends:
             code.append("CompleteAllObjectives()" if stage.ends == "complete" else "FailAllObjectives()")
         elif stage.objective:

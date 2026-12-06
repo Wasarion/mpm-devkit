@@ -269,9 +269,13 @@ In the speaker table, an NPC from a master (a vanilla NPC) is given by its form 
 3. Spriggit builds the plugin from the text.
 
 Without `--apply` it only shows what it would make. With `--apply` it writes:
-- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2 (copy it into the `[WIP]` mod to try it; `--force` replaces an earlier build);
-- `then: stage N` as a small fragment script, the way the CK makes them (`<quest>_TIF_<ID>`, extends TopicInfo, sets the stage when the line ends): its source goes to `builds\<mod>\dialogue\Source\Scripts\`, to compile with our other scripts;
+- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2 (`--force` replaces an earlier build);
+- `then: stage N` as a small fragment script, the way the CK makes them (`<quest>_TIF_<ID>`, extends TopicInfo, sets the stage when the line ends): its source goes to `builds\<mod>\dialogue\Source\Scripts\` (where the CK looks for a fragment's code), and the kit compiles it into `builds\<mod>\dialogue\Scripts\` when the Papyrus compiler is set up (as for `mpm compile`). Without the compiler the build still works and says how to compile them later;
 - `<mod>\dialogue\ids.json`, the form IDs it gave. **Commit it:** each line keeps its ID, and so its voice file's name, in every build.
+
+To try it, copy everything in `builds\<mod>\dialogue\` (the plugin, `Scripts\` and `Source\Scripts\`) into the `[WIP]` mod's folder.
+
+The plugin is written the way the CK saves it: a line with no flags gets `Flags: {}`, and the plugin's header gets `INTV: 1`. So when you open the build in the CK and save, Spriggit's text of the saved plugin shows only what you changed there.
 
 How IDs stay the same:
 - A record the plugin already has keeps its ID, found by its editor ID.
@@ -311,7 +315,7 @@ Name: The Last Dusk
 
 What `build` makes from it:
 - The quest's stages, journal entries and objectives.
-- The quest's fragment script, the way the CK makes them (`QF_<quest>_<ID>`): at each stage it shows the objective and marks the earlier ones done. Its source goes to `builds\<mod>\dialogue\Source\Scripts\` with the other fragments: compile them with `mpm compile`.
+- The quest's fragment script, the way the CK makes them (`QF_<quest>_<ID>`): at each stage it shows the objective and marks the earlier ones done. Its source goes to `builds\<mod>\dialogue\Source\Scripts\` with the other fragments, and is compiled with them into `Scripts\`.
 - When the plugin has no such quest yet, it makes the quest; the CK then gives it its start and aliases. When the quest is there, only its name, stages, objectives and fragment script are replaced; its flags, aliases and the rest stay as the CK made them. A quest that has other scripts (or alias scripts) is refused, because the build would lose them.
 
 `check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).

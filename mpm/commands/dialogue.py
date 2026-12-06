@@ -9,9 +9,10 @@ Each problem is shown with its file and line. Read-only.
 build: makes the dialogue's records (quest if new, branches, topics, lines) in the mod's plugin,
 through Spriggit: the plugin as text in a scratch folder, the records written into it, Spriggit
 builds the plugin. Without --apply it only shows what it would make. With --apply it writes the
-plugin and the fragment scripts' sources into <builds>/<mod>/dialogue/, and the form IDs it gave
-into <mod>/dialogue/ids.json (commit that file: it keeps every line's ID, and so its voice file
-name, the same in the next build). It never changes the repo's plugin or MO2.
+plugin into <builds>/<mod>/dialogue/, the fragment scripts' sources into its Source/Scripts/ (where
+the CK reads them) and, when the Papyrus compiler is set up, the compiled scripts into its Scripts/;
+and the form IDs it gave into <mod>/dialogue/ids.json (commit that file: it keeps every line's ID,
+and so its voice file name, the same in the next build). It never changes the repo's plugin or MO2.
 
 script: the recording list for the built lines: lines.csv (what mpm voice reads) and a page per
 speaker, with each response's voice file name the way the CK names it (mpm/dialogue_voice.py).
@@ -29,7 +30,7 @@ import os
 import shutil
 import tempfile
 
-from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, spriggit, stages
+from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, papyrus, spriggit, stages
 
 NAME = "dialogue"
 HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record"
@@ -182,6 +183,20 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
         shutil.rmtree(scratch, ignore_errors=True)
     print(f"  IDs kept in {ids_path} (commit it)")
     if result.scripts:
-        print(f"  fragment sources in {sources}: compile them with our other scripts")
+        _compile(cfg, sources, os.path.join(out_dir, "Scripts"))
     print(f"Built {target} with {what}.")
+    print(f"To try it: copy everything in {out_dir} into the mod's folder (the plugin, Scripts\\ and "
+          "Source\\Scripts\\, where the CK reads the fragments' code).")
     return 0
+
+
+def _compile(cfg, sources, out):
+    """The fragments compiled next to the plugin (Scripts\\), when the Papyrus compiler is set up.
+    Without it the build still counts: the sources are there to compile later (mpm compile)."""
+    try:
+        made = papyrus.compile_scripts(cfg, [sources], out, force=True)
+    except (papyrus.Refused, papyrus.Failed) as e:
+        print(f"  fragments not compiled: {e}")
+        print(f"  their sources are in {sources}: py mpm.py compile \"{sources}\" --out \"{out}\"")
+        return
+    print(f"  compiled {len(made)} fragment script(s) into {out}")

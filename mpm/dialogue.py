@@ -36,8 +36,8 @@ It reads like a script:
 - "## <editor ID> (whisper)" and "## <editor ID> (dream)" are said outside a conversation, when the
   quest reaches a stage: "when: stage 20" under the first line says which (it isn't a condition
   then), "then:" under the last line sets a stage when all of it has been said. A whisper is one
-  line, said in the player's head with a subtitle; a dream is several, one after the other, on a
-  black screen. Neither has a prompt or flags. Built by mpm/whispers.py's script.
+  line, heard as if in the player's head; a dream is several, one after the other, on a black
+  screen. Neither has a prompt or flags. Built as scenes, the way vanilla does it (mpm/whispers.py).
 - A paragraph of "<Speaker>: ..." lines is one line of dialogue (an INFO record); each of its
   lines is one response, said one after the other. "(...)" at the end is a note for the actor.
   A blank line starts the next one: the game picks the first whose conditions are true.
@@ -69,8 +69,8 @@ FLAGS = ("once", "goodbye")
 # speech program (so the mod's page can say it has AI voices); vanilla: a line of the game's own, whose
 # voice the line plays (the CK's shared line), so nothing of Bethesda's is in the mod.
 VOICES = ("actor", "ai", "vanilla")
-# Lines said outside a conversation, when the quest reaches a stage: a whisper is one line, said in the
-# player's head with a subtitle; a dream is several, one after the other, on a black screen.
+# Lines said outside a conversation, when the quest reaches a stage: a whisper is one line, heard as if
+# in the player's head; a dream is several, one after the other, on a black screen.
 OUTSIDE = ("whisper", "dream")
 MAX_STAGE = 65535   # a quest stage's index is 16 bits
 PREFIX = "MPM_"     # every record we make starts with it

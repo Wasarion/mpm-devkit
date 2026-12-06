@@ -144,16 +144,23 @@ Shelur: Wake up.
 then: stage 40
 ```
 
-- A **whisper** is one line (a paragraph, which may have several responses). The player hears it in their head, with a subtitle.
+- A **whisper** is one line (a paragraph, which may have several responses). The player hears it as if in their head, with the speaker's name in the subtitle.
 - A **dream** is several lines, said one after the other on a black screen: the screen fades to black, the lines are said, and it fades back. The player can't move meanwhile.
 - `when: stage N`, under the first line, is the stage it is said at; it isn't a condition. The stage must be in the quest's stage table (`stages.md`), which a quest with whispers needs.
 - `then: stage N`, under the last line, sets the stage after everything has been said.
 - No prompt, no flags, no `voice: vanilla`, and no other `when:`.
 - It waits for a quiet moment: no fight, no menu and no conversation.
-- A line is said in the voice of the quest's alias with the speaker's name (Luna's alias for Luna's lines), so record it as usual (`script` marks it on the speaker's page). A speaker with no such alias speaks in the player's own voice.
-- Its subtitle shows only when the player has subtitles on.
+- A line is said in the speaker's own voice (their NPC's voice type), so record it as usual: `script` puts it on the speaker's page, under the whisper's or dream's name.
+- Its subtitle is the game's own, so it follows the player's subtitle setting.
 
-How it's built: each topic sits in a top-level player branch with no prompt (the game says nothing for `Say()` without a branch, seen 6 Dec). Each line's only condition is the global `<quest>_Saying` at the line's number, which only the quest's script `<quest>_Whispers` sets while saying it, so no conversation ever offers them. That script goes on the quest with the stage fragments, and the stage's fragment calls it. It uses SKSE (for the subtitle and to see a conversation), so put SKSE's script sources in `papyrus_imports` (see [settings](settings.md)) to compile it, and the mod needs SKSE. `test` makes no test for them yet (a note says so). The studio's Dialogue panel shows them as "Whisper" and "Dream", with their stage.
+How it's built: the way the game says Miraak's voice at the standing stones, and Meridia's at her beacon (found in Dragonborn.esm and the game's scripts, 6 Dec):
+
+- Each whisper and dream is a **scene** (`<topic>Scene`), with a phase for each line.
+- Each line is a **scene topic** of its own (`<topic>`, then `<topic>_2`, `<topic>_3`... for a dream's later lines; the voice files are named after them). Its response names the speaker's NPC, so the game uses their voice, and the game's own audio setting that is heard the same anywhere.
+- The scene's actor is an invisible marker, one for each speaker: an alias `<Speaker>WhisperVoice` on the quest, which the quest makes at the player when it starts (at the alias table's player alias, or at a `WhisperPlayer` alias of its own). The marker's name in subtitles is a message, `<quest>_<Speaker>Name`.
+- The quest's script `<quest>_Whispers` brings the markers to the player and plays the scene, and for a dream it does it inside the game's own fade to black. The stage's fragment calls it.
+
+The build makes and updates all of these; a speaker, line or dream taken out of the text loses its records. A whisper or dream taken out altogether keeps its scene and topics in the plugin (remove them in the CK). The script uses SKSE only to see a conversation, so put SKSE's script sources in `papyrus_imports` (see [settings](settings.md)) to compile it, and the mod needs SKSE. `test` makes no test for them yet (a note says so). The studio's Dialogue panel shows them as "Whisper" and "Dream", with their stage.
 
 The studio's Dialogue panel shows each line's voice: an "AI voice" mark on `voice: ai` lines, and "the game's own line" on a vanilla line (with its form key when you point at it), and counts them. `release --check` warns about `voice: ai` lines when the mod's `README.md` doesn't say AI, so players know.
 

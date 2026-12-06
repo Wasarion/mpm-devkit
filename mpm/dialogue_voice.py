@@ -21,7 +21,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from . import bsa
+from . import bsa, whispers
 from .dialogue_build import line_keys
 
 NAME_BUDGET = 25    # letters for quest + topic in a voice file's name
@@ -52,6 +52,7 @@ class VoiceLine:
     voice: str = "actor"   # "actor" or "ai" (dialogue.VOICES); a vanilla line has no file of its own
     outside: str = ""      # "whisper" or "dream": said outside a conversation (mpm/whispers.py)
     stage: int | None = None   # for those: the stage it is said at
+    heading: str = ""      # the topic as the text names it, when the line has a scene topic of its own
 
 
 def file_name(quest: str, topic: str, object_id: int, response: int) -> str:
@@ -65,7 +66,7 @@ def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
     out, errors = [], []
     for d in dialogues:
         for t in d.topics:
-            for line, key in line_keys(t):
+            for i, (line, key) in enumerate(line_keys(t)):
                 if line.voice == "vanilla":
                     continue
                 where = f"{d.file}:{line.line}"
@@ -73,11 +74,13 @@ def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
                     errors.append(f"{where}: this line has no form ID yet: run 'mpm dialogue build --apply' first")
                     continue
                 speaker = d.speakers[line.speaker]
+                # a whisper's or dream's line is said by a scene topic of its own (mpm/whispers.py)
+                topic = whispers.line_topic(t.editor_id, i) if t.outside else t.editor_id
                 for n, resp in enumerate(line.responses, 1):
                     out.append(VoiceLine(line.speaker, speaker.voice_type,
-                                         file_name(d.quest, t.editor_id, int(ids[key], 16), n),
-                                         resp.text, resp.note, t.editor_id, t.prompt, where, line.voice,
-                                         t.outside, t.stage))
+                                         file_name(d.quest, topic, int(ids[key], 16), n),
+                                         resp.text, resp.note, topic, t.prompt, where, line.voice,
+                                         t.outside, t.stage, t.editor_id if topic != t.editor_id else ""))
     return out, errors
 
 
@@ -111,8 +114,8 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
                 "(\"line 4, take 2\").", ""]
         topic = None
         for n, x in enumerate(mine, 1):
-            if x.topic != topic:
-                topic = x.topic
+            if (x.heading or x.topic) != topic:
+                topic = x.heading or x.topic
                 if x.outside == "whisper":
                     said = f"(a whisper: said in the player's head at stage {x.stage})"
                 elif x.outside == "dream":
@@ -121,7 +124,7 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
                     said = f"> Player: {x.prompt}"
                 else:
                     said = f"(greeting: said when the player starts talking to {s})"
-                page += [f"## {x.topic}", "", said, ""]
+                page += [f"## {topic}", "", said, ""]
             page += [f"**{n}.** {x.text}" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]
         with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:

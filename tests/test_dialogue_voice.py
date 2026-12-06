@@ -171,6 +171,18 @@ class Script(unittest.TestCase):
         self.assertIn("## MPM_MQ_NightWhisper\n\n(a whisper: said in the player's head at stage 20)", page)
         self.assertIn("## MPM_MQ_MarshDream\n\n(a dream: said on a black screen at stage 30)", page)
 
+    def test_a_dreams_later_lines_have_topics_of_their_own(self):
+        # each line of a dream is its own scene topic (MPM_MQ_MarshDream_2 ...), so its voice file is named so
+        text = GOOD + ("\n## MPM_MQ_MarshDream (dream)\n\nLuna: The water is still.\nwhen: stage 30\n"
+                       "\nLuna: Wake up.\n")
+        lines, errors = dialogue_voice.voice_lines(parsed(text), dict(IDS, **{
+            "MPM_MQ_MarshDream|Luna|The water is still.": "000822",
+            "MPM_MQ_MarshDream|Luna|Wake up.": "000823"}))
+        self.assertEqual(errors, [])
+        wake = next(x for x in lines if x.text == "Wake up.")
+        self.assertEqual(wake.topic, "MPM_MQ_MarshDream_2")
+        self.assertEqual(wake.file, dialogue_voice.file_name("MPM_MQ_Quest", "MPM_MQ_MarshDream_2", 0x823, 1))
+
     def test_only_actor_lines_on_the_actors_page(self):
         text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
             "when: stage done 10", "voice: ai\nwhen: stage done 10")

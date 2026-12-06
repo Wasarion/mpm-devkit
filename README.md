@@ -321,7 +321,12 @@ Tried on 5 Dec with Spriggit 0.41:
 - A second build onto that quest changed nothing.
 - The fragment script compiled with the CK's compiler.
 
-Next (the plan's step 9b): `mpm test` checks that each objective shows in the game.
+**In the game:** `py mpm.py test <mod>` also runs a test for each stage with an objective or an end, made from the table (no `mod.json` entry needed; `--list` shows them). Each resets and starts the quest, sets the stages with objectives before it one by one (the way a player gets there), then that stage, and asks the game:
+- an objective stage: its objective shows and isn't done yet, and every earlier one is done;
+- a `complete` stage: every objective is done and the quest is completed;
+- a `fail` stage: every objective is failed.
+
+They need the quest built from the table (`dialogue build --apply`) with its fragment script compiled, both in the game. A failed one names what the game answered (`IsObjectiveDisplayed` … wanted True). The studio's Dialogue panel shows each quest's stages, journal entries and objectives with these tests' results.
 
 ### `xedit`
 

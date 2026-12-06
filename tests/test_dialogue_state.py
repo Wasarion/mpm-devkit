@@ -47,6 +47,19 @@ def a_mod(repo, text=TEXT, speakers=None, ids=None, voiced=()):
     return folder
 
 
+STAGES = """# Quest: MPM_DP_Quest
+Name: A Probe
+
+| Stage | What happens | Journal | Objective | Ends |
+|---|---|---|---|---|
+| 0 | Not started | | | |
+| 10 | Jonna is asked | I asked Jonna. | Talk to Jonna | |
+| 20 | Moths seen | | Find the moths | |
+| 30 | Jonna remembers | | | |
+| 40 | Jonna told us | | | |
+| 200 | Done | I found them. | | complete |
+"""
+
 IDS = {"MPM_DP_JonnaMoths|Jonna|Only the big grey ones.": "000803",
        "MPM_DP_LunaScroll|Luna|My grandmother's.": "000805"}
 
@@ -130,6 +143,45 @@ class State(unittest.TestCase):
         d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
         self.assertEqual(len(d["errors"]), 1)
         self.assertIn("probe.md:", d["errors"][0])
+
+    def test_a_quests_stages(self):
+        folder = a_mod(self.repo)
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES)
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        q = d["quests"][0]
+        self.assertEqual((q["quest"], q["name"], q["file"]), ("MPM_DP_Quest", "A Probe", "stages.md"))
+        self.assertEqual(d["errors"], [])
+        self.assertEqual([s["stage"] for s in q["stages"]], [0, 10, 20, 30, 40, 200])
+        ten = q["stages"][1]
+        self.assertEqual((ten["note"], ten["journal"], ten["objective"], ten["ends"]),
+                         ("Jonna is asked", "I asked Jonna.", "Talk to Jonna", ""))
+        self.assertEqual(ten["where"], "stages.md:7")
+        self.assertEqual(ten["test"]["state"], "not run")
+        self.assertEqual(q["stages"][0]["test"]["state"], "none")          # nothing to check at stage 0
+        self.assertEqual(q["stages"][5]["ends"], "complete")
+        self.assertEqual(d["counts"]["stages"], 6)
+        self.assertEqual(d["counts"]["tests"], 3)                            # 10, 20 and 200; Jonna's line has no speakers
+
+    def test_a_stage_tests_last_result(self):
+        folder = a_mod(self.repo)
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES)
+        name = "stage MPM_DP_Quest 20: objective 20 shows (stages.md:8)"
+        run = testrun.Record(os.path.join(self.builds, "probe", "tests", "20261206-090000"), "probe", [name])
+        run.start_test(name, steps=1)
+        run.step("papyrus call IsObjectiveDisplayed")
+        run.fail("returned = False (wanted True)")
+        run.finish(0, 1, [])
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        twenty = d["quests"][0]["stages"][2]["test"]
+        self.assertEqual(twenty["state"], "failed")
+        self.assertIn("wanted True", twenty["why"])
+        self.assertEqual(d["counts"]["failed"], 1)
+
+    def test_problems_in_a_stage_table(self):
+        folder = a_mod(self.repo)
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES + "| 20 | twice | | | |\n")
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        self.assertTrue(any("stages.md:" in e and "twice" in e for e in d["errors"]), d["errors"])
 
     def test_every_mod_with_dialogue(self):
         a_mod(self.repo)

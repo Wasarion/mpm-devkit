@@ -143,6 +143,20 @@ class Build(unittest.TestCase):
         info = read(os.path.join(topic_dir(t, "MPM_MQ_LunaAskScroll"), "Responses", f"{second}_{PLUGIN}.yaml"))
         self.assertIn(f"FormKey: {second}:{PLUGIN}\nFlags: {{}}\nPreviousDialog: ", info)
 
+    def test_a_vanilla_line_is_a_shared_line(self):
+        # 'voice: vanilla <form key>': the line points at the game's own line (DNAM, Mutagen's ResponseData)
+        # and has no responses of its own: the game says the vanilla line's text with its voice file.
+        text = GOOD.replace("when: stage done 10", "voice: vanilla 0e0cba:Skyrim.esm\nwhen: stage done 10")
+        t = a_text()
+        r = self.build(t, text=text)
+        self.assertEqual(r.errors, [])
+        line = r.ids["MPM_MQ_ShelurHello|Shelur|An old priest. Leave me be."]
+        info = read(os.path.join(topic_dir(t, "MPM_MQ_ShelurHello"), "Responses", f"{line}_{PLUGIN}.yaml"))
+        self.assertIn("FavorLevel: None\nResponseData: 0E0CBA:Skyrim.esm\nConditions:\n", info)
+        self.assertNotIn("Responses:", info)
+        self.assertNotIn("Leave me be", info)
+        self.assertIn("GetStageDoneConditionData", info)                # its conditions stay
+
     def test_the_header_gets_intv_as_the_ck_writes_it(self):
         t = a_text()
         self.build(t)

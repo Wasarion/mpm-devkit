@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, dialogue, dialogue_voice, voice  # noqa: E402
 from mpm.commands import dialogue as dialogue_command  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import bsa, write  # noqa: E402
 from test_dialogue import GOOD  # noqa: E402
 
 PLUGIN = "Moth Priest - Main Quest.esp"
@@ -202,6 +202,47 @@ class Compare(unittest.TestCase):
         self.assertEqual(dialogue_voice.compare(mod, PLUGIN, lines), ([], []))
 
 
+def a_game(loose=False):
+    """A game folder whose voice archive has two of Skyrim.esm's lines for FemaleOrc (and one for
+    another voice type), like Skyrim - Voices_en0.bsa; a DLC's voices are in its own archive."""
+    game = tempfile.mkdtemp(prefix="mpm-game-")
+    voices = "sound\\voice\\skyrim.esm\\"
+    write(os.path.join(game, "Data", "Skyrim - Voices_en0.bsa"), bsa({
+        voices + "femaleorc\\dialoguege_dialoguegeneric_000e0cba_1.fuz": b"FUZE",
+        voices + "femaleorc\\dialoguegeneric__0006d93a_1.fuz": b"FUZE",
+        voices + "maleeventoned\\dialoguegeneric__0006d93b_1.fuz": b"FUZE"}))
+    write(os.path.join(game, "Data", "Dawnguard.bsa"), bsa({
+        "sound\\voice\\dawnguard.esm\\femaleorc\\dlc1hello__00001234_1.fuz": b"FUZE"}))
+    if loose:
+        write(os.path.join(game, "Data", "Sound", "Voice", "Skyrim.esm", "FemaleOrc", "x__0006d93b_1.fuz"), b"FUZE")
+    return game
+
+
+class VanillaVoices(unittest.TestCase):
+    def test_which_voice_types_have_a_vanilla_line(self):
+        game = a_game()
+        have = dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Skyrim.esm")
+        self.assertIn(("femaleorc", 0xE0CBA), have)
+        self.assertIn(("femaleorc", 0x6D93A), have)
+        self.assertNotIn(("femaleorc", 0x6D93B), have)
+        self.assertIn(("femaleorc", 0x1234), dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Dawnguard.esm"))
+
+    def test_loose_files_count_too(self):
+        game = a_game(loose=True)
+        self.assertIn(("femaleorc", 0x6D93B), dialogue_voice.vanilla_voices(os.path.join(game, "Data"), "Skyrim.esm"))
+
+    def test_lines_whose_speaker_has_no_such_voice(self):
+        game = a_game()
+        good = GOOD.replace("when: stage done 10", "voice: vanilla 0E0CBA:Skyrim.esm\nwhen: stage done 10")
+        self.assertEqual(dialogue_voice.check_vanilla(parsed(good), os.path.join(game, "Data")), [])
+        bad = GOOD.replace("when: stage done 10", "voice: vanilla 06D93B:Skyrim.esm\nwhen: stage done 10")
+        problems = dialogue_voice.check_vanilla(parsed(bad), os.path.join(game, "Data"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("luna.md:", problems[0])
+        self.assertIn("06D93B:Skyrim.esm", problems[0])
+        self.assertIn("FemaleOrc", problems[0])          # Shelur's voice type
+
+
 class Command(unittest.TestCase):
     def a_mod(self, ids=True, text=GOOD):
         folder = tempfile.mkdtemp(prefix="mpm-dlgmod-")
@@ -214,7 +255,7 @@ class Command(unittest.TestCase):
 
     def run_cmd(self, action, folder, **kw):
         args = argparse.Namespace(action=action, mod=folder, out=kw.get("out"), force=kw.get("force", False))
-        cfg = config.Config(builds=tempfile.mkdtemp(prefix="mpm-builds-"))
+        cfg = config.Config(builds=tempfile.mkdtemp(prefix="mpm-builds-"), game_dir=kw.get("game_dir", ""))
         with redirect_stdout(io.StringIO()) as buf:
             code = dialogue_command.run(args, cfg)
         return code, buf.getvalue(), cfg
@@ -243,6 +284,19 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("voices: 1 actor, 1 ai, 1 vanilla", out)
         self.assertIn("3 response(s) have no voice file yet", out)    # the vanilla line needs none
+
+    def test_check_names_a_vanilla_line_the_speaker_cant_say(self):
+        game = a_game()
+        bad = GOOD.replace("when: stage done 10", "voice: vanilla 06D93B:Skyrim.esm\nwhen: stage done 10")
+        code, out, _ = self.run_cmd("check", self.a_mod(text=bad), game_dir=game)
+        self.assertEqual(code, 0, out)                     # a note: the game may be another language
+        self.assertIn("note: luna.md:", out)
+        self.assertIn("would be silent", out)
+        good = GOOD.replace("when: stage done 10", "voice: vanilla 0E0CBA:Skyrim.esm\nwhen: stage done 10")
+        code, out, _ = self.run_cmd("check", self.a_mod(text=good), game_dir=game)
+        self.assertNotIn("silent", out)
+        code, out, _ = self.run_cmd("check", self.a_mod(text=bad))      # no game_dir: nothing to look in
+        self.assertNotIn("silent", out)
 
     def test_script_needs_the_ids(self):
         code, out, _ = self.run_cmd("script", self.a_mod(ids=False))

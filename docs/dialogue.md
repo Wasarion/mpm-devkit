@@ -105,7 +105,13 @@ A mod can mix voices, line by line, with `voice:` under the line:
 | `ai` | A speech program makes it | In `lines.csv` but not on the actor's page; a stand-in until you put the AI's `.wav` in its place |
 | `vanilla <form key>` | A line of the game's own (the CK's *shared line*): its voice plays, so no Bethesda file is in the mod | Nothing to record, and no voice file in the mod |
 
-`check` counts them (`voices: 6 actor, 1 ai, 1 vanilla`), and `script` says how many are for an actor and how many for an AI voice. Write a vanilla line's own text the way the game's line says it, so the reader knows what's heard. **Not built yet:** `build` still makes a vanilla line as an ordinary line with its own text and no voice (it says so); playing the game's line comes next.
+`check` counts them (`voices: 6 actor, 1 ai, 1 vanilla`), and `script` says how many are for an actor and how many for an AI voice.
+
+**A vanilla line** is built as the CK's shared line: the line keeps its own conditions, flags and `then:`, but has no text of its own; the game says the vanilla line's text with its voice. Write the vanilla line's words in the text anyway, so the reader knows what's heard (they only go into the line's key, which keeps its ID). To find one:
+- In xEdit, find the line (an INFO record) and copy its form ID with its plugin, like `0E0CBA:Skyrim.esm`. A line from a DLC is `xxxxxx:Dawnguard.esm`, and the plugin must have that DLC as a master.
+- The speaker must have a voice for it: a vanilla line is recorded only for some voice types. With `game_dir` set, `check` and `build` look in the game's voice archives (and loose files) and name a vanilla line the speaker's voice type has no file for, since the game would say it silently. That's a note, not an error, since another language's voice archive may differ.
+
+Seen in the game (6 Dec): Luna's greeting as `voice: vanilla 0E0CBA:Skyrim.esm` showed the vanilla line's text, "Okay. Just this once.", in place of hers.
 
 **The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule is the game's own: by it, 34,334 of Skyrim.esm's 34,818 lines have their voice file in `Skyrim - Voices_en0.bsa`, and the rest are lines Bethesda deleted or renamed after recording. The form ID part is the record's own number without the plugin's place in the load order, for a light plugin too (seen in the game with Main Quest, a light plugin: Luna's lines played).
 

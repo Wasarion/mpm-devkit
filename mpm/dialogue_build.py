@@ -408,8 +408,15 @@ def _info(form_key, previous, line, speaker_fk, quest_fk, globals_, quest, info_
         out += ["Flags:", "  Flags:"] + [f"  - {FLAG_NAMES[f]}" for f in sorted(line.flags)]
     else:
         out.append("Flags: {}")      # as the CK saves a line with none (5 Dec), so its save shows no diff
-    out += [f"PreviousDialog: {previous}", "FavorLevel: None", "Responses:"]
-    for n, resp in enumerate(line.responses, 1):
+    out += [f"PreviousDialog: {previous}", "FavorLevel: None"]
+    if line.voice == "vanilla":
+        # A shared line (the CK's "Shared Info", DNAM): no responses of its own; the game says the
+        # vanilla line's text, with its voice file from the game's archives.
+        hex_id, _, master = line.vanilla.partition(":")
+        out.append(f"ResponseData: {hex_id.upper()}:{master}")
+    else:
+        out.append("Responses:")
+    for n, resp in enumerate(line.responses if line.voice != "vanilla" else [], 1):
         out += ["- EmotionValue: 50", f"  ResponseNumber: {n}", "  Text:", "    TargetLanguage: English",
                 f"    Value: {q(resp.text)}", f"  ScriptNotes: {q(resp.note)}", "  Edits: ''"]
     out.append("Conditions:")

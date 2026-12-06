@@ -24,7 +24,7 @@ class PexHeader(unittest.TestCase):
         self.assertEqual(len(found), 2)
 
     def test_absolute_source_path_is_reported(self):
-        found = pex.problems(pex.read(make_pex(r"D:\Mods\Source\MyScript.psc")))
+        found = pex.problems(pex.read(make_pex(r"X:\Mods\Source\MyScript.psc")))
         self.assertEqual(len(found), 1)
         self.assertIn("full path", found[0])
 

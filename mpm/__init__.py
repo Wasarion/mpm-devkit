@@ -1,6 +1,6 @@
 """MPM dev kit: small tools for making the Moth Priest mods.
 
-Run it with:  python mpm.py <command> ...
+Run it with:  py mpm.py <command> ...
 Each command is one file in mpm/commands/. MIT license.
 """
 

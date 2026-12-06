@@ -45,7 +45,7 @@ It reads like a script:
   doesn't know is an error: a typo must never become a silently wrong condition.
   An HTML comment on its own line (<!-- ... -->) is skipped anywhere.
 
-Spriggit's text for these records was probed on 5 Dec (plan step 6a): see the README. Building
+How a person writes it is in docs/dialogue.md. Building
 the records from this text is in mpm/dialogue_build.py (6c); this module only reads and checks.
 """
 from __future__ import annotations

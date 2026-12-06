@@ -25,7 +25,7 @@ A quest's stages, journal entries and objectives go in the same folder as a tabl
 <name>.stages.md; see mpm/stages.py): check reads them too, and build makes them in the quest, with the
 quest's fragment script that shows the objectives.
 
-The format is in mpm/dialogue.py, mpm/stages.py and the README.
+The format is in mpm/dialogue.py, mpm/stages.py and docs/dialogue.md.
 Exit codes: 0 ok, 1 problems found, 2 refused (no dialogue folder, no Spriggit, no plugin...).
 """
 import os

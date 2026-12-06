@@ -1,5 +1,5 @@
 """mpm dialogue check: a quest's dialogue written as text (main-quest/dialogue/<quest>.md), read and checked.
-The format is in mpm/dialogue.py and the README. Step 6b of the plan; 6c builds records from it."""
+The format is in mpm/dialogue.py and docs/dialogue.md; mpm/dialogue_build.py builds records from it."""
 import argparse
 import io
 import os

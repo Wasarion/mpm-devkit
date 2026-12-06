@@ -47,6 +47,7 @@ when: stage 40
   - `then: stage 40` sets the stage when the line ends.
   - `flags: once, goodbye` means the line is said only once and ends the conversation.
   - `voice:` says where the line's voice comes from (see [Whose voice](#whose-voice)): `actor` (the default, so it's usually left out), `ai`, or `vanilla 0E0D45:Skyrim.esm`.
+- `## <editor ID> (whisper)` and `## <editor ID> (dream)` are said outside a conversation, when the quest reaches a stage (see [Whispers and dreams](#whispers-and-dreams)).
 - Text before the first topic is a note for the reader. A comment on its own line (`<!-- ... -->`) is skipped.
 
 Anything else inside a topic is an error, so a typo never becomes a silently wrong condition. The check also finds:
@@ -56,6 +57,7 @@ Anything else inside a topic is an error, so a typo never becomes a silently wro
 - a greeting with a prompt;
 - the same topic twice across files;
 - two greeting topics for one quest;
+- a whisper or dream with a prompt, flags, `voice: vanilla`, or without its `when: stage N`; a whisper with more than one line;
 - letters a plugin can't hold.
 
 Notes, which aren't errors: a speaker who says nothing, and a topic that doesn't start with `MPM_`. Read-only.
@@ -121,6 +123,37 @@ A mod can mix voices, line by line, with `voice:` under the line:
 - The speaker must have a voice for it: a vanilla line is recorded only for some voice types. With `game_dir` set, `check` and `build` look in the game's voice archives (and loose files) and name a vanilla line the speaker's voice type has no file for, since the game would say it silently. That's a note, not an error, since another language's voice archive may differ.
 
 Seen in the game (6 Dec): Luna's greeting as `voice: vanilla 0E0CBA:Skyrim.esm` showed the vanilla line's text, "Okay. Just this once.", in place of hers.
+
+### Whispers and dreams
+
+Some lines aren't part of a conversation: a voice the player hears in their head, or a dream. They're said when the quest reaches a stage:
+
+```
+## MPM_MQ_NightWhisper (whisper)
+
+Luna: Who reads the Lamp? (whispered)
+when: stage 20
+
+## MPM_MQ_MarshDream (dream)
+
+Luna: The water is still.
+Luna: The moons are in it.
+when: stage 30
+
+Shelur: Wake up.
+then: stage 40
+```
+
+- A **whisper** is one line (a paragraph, which may have several responses). The player hears it in their head, with a subtitle.
+- A **dream** is several lines, said one after the other on a black screen: the screen fades to black, the lines are said, and it fades back. The player can't move meanwhile.
+- `when: stage N`, under the first line, is the stage it is said at; it isn't a condition. The stage must be in the quest's stage table (`stages.md`), which a quest with whispers needs.
+- `then: stage N`, under the last line, sets the stage after everything has been said.
+- No prompt, no flags, no `voice: vanilla`, and no other `when:`.
+- It waits for a quiet moment: no fight, no menu and no conversation.
+- A line is said in the voice of the quest's alias with the speaker's name (Luna's alias for Luna's lines), so record it as usual (`script` marks it on the speaker's page). A speaker with no such alias speaks in the player's own voice.
+- Its subtitle shows only when the player has subtitles on.
+
+How it's built: each topic sits in a top-level player branch with no prompt (the game says nothing for `Say()` without a branch, seen 6 Dec). Each line's only condition is the global `<quest>_Saying` at the line's number, which only the quest's script `<quest>_Whispers` sets while saying it, so no conversation ever offers them. That script goes on the quest with the stage fragments, and the stage's fragment calls it. It uses SKSE (for the subtitle and to see a conversation), so put SKSE's script sources in `papyrus_imports` (see [settings](settings.md)) to compile it, and the mod needs SKSE. `test` makes no test for them yet (a note says so). The studio's Dialogue panel shows them as "Whisper" and "Dream", with their stage.
 
 The studio's Dialogue panel shows each line's voice: an "AI voice" mark on `voice: ai` lines, and "the game's own line" on a vanilla line (with its form key when you point at it), and counts them. `release --check` warns about `voice: ai` lines when the mod's `README.md` doesn't say AI, so players know.
 
@@ -220,8 +253,8 @@ When days: 3 after stage 10, sets stage 27
 ```
 
 - Each line waits until the quest has done its *after* stage. Then it sets its stage, if the quest hasn't reached it yet: once the player is at stage 30, the courier of stage 27 never comes.
-- `When time:` sets the stage at the first quiet moment between those hours: no fight and no menu open. The hours may run past midnight (20:00 to 05:00) or not (09:30 to 14:00).
-- A conversation doesn't count as "not quiet" yet: the game's own way to ask (`Utility.IsInMenuMode()`) says False while the dialogue menu is open.
+- `When time:` sets the stage at the first quiet moment between those hours: no fight, no menu open and no conversation. The hours may run past midnight (20:00 to 05:00) or not (09:30 to 14:00).
+- A conversation is seen through SKSE (`UI.IsMenuOpen("Dialogue Menu")`): the game's own way to ask (`Utility.IsInMenuMode()`) says False while the dialogue menu is open. So the mod needs SKSE.
 - `When sleep:` sets the stage when the player wakes up.
 - `When days:` sets it that many game days (`1.5` works too) after the stage was done.
 - Both stages must be in the table, and the stage set has the higher number.

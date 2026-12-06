@@ -92,6 +92,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from . import whispers
 from .dialogue import EDITOR_ID, FORM_KEY, MAX_STAGE, Problem, _text_problem
 
 ENDS = ("complete", "fail")
@@ -546,6 +547,9 @@ def cross_check(dialogues: list, quests: list) -> list:
         if have is None:
             continue
         for t in d.topics:
+            if t.stage is not None and t.stage not in have:     # a whisper's or dream's 'when: stage N'
+                problems.append(Problem("error", d.file, t.line,
+                                        f"{t.editor_id}: stage {t.stage} isn't in {d.quest}'s stage table"))
             for line in t.lines:
                 used = [c.value for c in line.conditions if c.kind != "global"]
                 if line.then_stage is not None:
@@ -603,9 +607,10 @@ def trigger_script(s: Stages):
         out += ["\tIf " + " || ".join(f"({armed(t)})" for t in timed) if len(timed) > 1 else f"\tIf {armed(timed[0])}",
                 f"\t\tRegisterForSingleUpdate({WATCH_EVERY})", "\tEndIf", "EndEvent", "",
                 "Bool Function Quiet()",
-                "\t{No fight and no menu open. A conversation isn't seen: IsInMenuMode() is False while the",
-                "\t dialogue menu is open (seen in the game, 6 Dec).}",
-                "\tReturn !Game.GetPlayer().IsInCombat() && !Utility.IsInMenuMode()", "EndFunction", ""]
+                "\t{No fight, no menu and no conversation (SKSE's UI.IsMenuOpen: IsInMenuMode() is False while",
+                "\t the dialogue menu is open, seen in the game 6 Dec).}",
+                '\tReturn !Game.GetPlayer().IsInCombat() && !Utility.IsInMenuMode() && !UI.IsMenuOpen("Dialogue Menu")',
+                "EndFunction", ""]
     if slept:
         out.append("Event OnSleepStop(Bool abInterrupted)")
         for t in slept:
@@ -614,19 +619,23 @@ def trigger_script(s: Stages):
     return name, "\n".join(out)
 
 
-def fragment_script(s: Stages, quest_id: int):
+def fragment_script(s: Stages, quest_id: int, said: dict | None = None):
     """(name, Papyrus source, [(stage, fragment name)]) for the stages that show objectives, end the
-    quest, or start the watch of a 'When time/sleep/days:' line, in the Creation Kit's own layout (it
-    reads these back); None when no stage has any."""
+    quest, start the watch of a 'When time/sleep/days:' line or say a whisper or dream, in the Creation
+    Kit's own layout (it reads these back); None when no stage has any. said: {stage: [topic editor IDs]}
+    of the whispers and dreams said at each stage (mpm/whispers.py's script says them)."""
     name = f"QF_{s.quest}_{quest_id:08X}"
     watched = {t.after for t in s.triggers}
+    said = said or {}
     shown = []
     parts, fragments = [], []
     for stage in s.stages:
         code = []
-        if stage.index in watched:     # the CK's own way to reach another script on the quest
+        if stage.index in watched or said.get(stage.index):     # the CK's own way to reach another script
+            code.append("Quest __temp = Self as Quest")
+        if stage.index in watched:
             watcher = trigger_script_name(s.quest)
-            code += ["Quest __temp = Self as Quest", f"{watcher} kmyQuest = __temp as {watcher}", "kmyQuest.Watch()"]
+            code += [f"{watcher} kmyQuest = __temp as {watcher}", "kmyQuest.Watch()"]
         if stage.ends:
             code.append("CompleteAllObjectives()" if stage.ends == "complete" else "FailAllObjectives()")
         elif stage.objective:
@@ -635,6 +644,10 @@ def fragment_script(s: Stages, quest_id: int):
             code.append(f"SetObjectiveDisplayed({stage.index})")
         if stage.objective:
             shown.append(stage.index)
+        if said.get(stage.index):   # last: it waits for a quiet moment, so it may take a while
+            player = whispers.script_name(s.quest)
+            code.append(f"{player} whispers = __temp as {player}")
+            code += [f"whispers.Play_{topic}()" for topic in said[stage.index]]
         if not code:
             continue
         fragment = f"Fragment_{len(fragments)}"

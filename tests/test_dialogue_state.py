@@ -99,6 +99,14 @@ class State(unittest.TestCase):
         self.assertEqual(d["errors"], [])
         hellos = d["topics"][-1]
         self.assertEqual((hellos["editor_id"], hellos["greeting"], hellos["prompt"]), ("MPM_DP_Hellos", True, ""))
+        self.assertEqual(hellos["outside"], "")
+
+    def test_a_whisper_topic(self):
+        a_mod(self.repo, text=TEXT + "\n## MPM_DP_Whisper (whisper)\n\nJonna: Hush.\nwhen: stage 10\n")
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        self.assertEqual(d["errors"], [])
+        whisper = d["topics"][-1]
+        self.assertEqual((whisper["outside"], whisper["stage"]), ("whisper", 10))
 
     def test_voice_files(self):
         jonna_1 = dialogue_voice.file_name("MPM_DP_Quest", "MPM_DP_JonnaMoths", 0x803, 1)

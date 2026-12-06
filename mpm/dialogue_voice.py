@@ -50,6 +50,8 @@ class VoiceLine:
     prompt: str      # what the player said before it
     where: str       # file:line in the dialogue text
     voice: str = "actor"   # "actor" or "ai" (dialogue.VOICES); a vanilla line has no file of its own
+    outside: str = ""      # "whisper" or "dream": said outside a conversation (mpm/whispers.py)
+    stage: int | None = None   # for those: the stage it is said at
 
 
 def file_name(quest: str, topic: str, object_id: int, response: int) -> str:
@@ -74,7 +76,8 @@ def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
                 for n, resp in enumerate(line.responses, 1):
                     out.append(VoiceLine(line.speaker, speaker.voice_type,
                                          file_name(d.quest, t.editor_id, int(ids[key], 16), n),
-                                         resp.text, resp.note, t.editor_id, t.prompt, where, line.voice))
+                                         resp.text, resp.note, t.editor_id, t.prompt, where, line.voice,
+                                         t.outside, t.stage))
     return out, errors
 
 
@@ -110,7 +113,14 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
         for n, x in enumerate(mine, 1):
             if x.topic != topic:
                 topic = x.topic
-                said = f"> Player: {x.prompt}" if x.prompt else f"(greeting: said when the player starts talking to {s})"
+                if x.outside == "whisper":
+                    said = f"(a whisper: said in the player's head at stage {x.stage})"
+                elif x.outside == "dream":
+                    said = f"(a dream: said on a black screen at stage {x.stage})"
+                elif x.prompt:
+                    said = f"> Player: {x.prompt}"
+                else:
+                    said = f"(greeting: said when the player starts talking to {s})"
                 page += [f"## {x.topic}", "", said, ""]
             page += [f"**{n}.** {x.text}" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]

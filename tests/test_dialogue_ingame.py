@@ -331,6 +331,12 @@ class FromText(unittest.TestCase):
         self.assertEqual(len(tests), 1)                       # the topic's line only
         self.assertTrue(any("greeting" in n and "no test" in n for n in notes), notes)
 
+    def test_a_whisper_gets_no_test_yet_and_says_so(self):
+        text = TEXT + "\n## MPM_DP_Whisper (whisper)\n\nJonna: Hush.\nwhen: stage 10\n"
+        tests, notes = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})
+        self.assertEqual(len(tests), 1)                       # the topic's line only
+        self.assertTrue(any("whisper" in n and "no test" in n for n in notes), notes)
+
     def test_a_line_after_a_once_line_gets_no_test(self):
         # the quest is reset for each test, and resetquest makes a "once" line sayable again (seen in the
         # game, 6 Dec): the line before it would be said, and its test would always fail

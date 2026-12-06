@@ -13,6 +13,12 @@ read back unchanged from hand-written files (plan step 6a, 5 Dec):
 A greeting topic ("## <topic> (greeting)") is a Hello topic, as in HearthFires.esm (seen 6 Dec):
 Category Misc, Subtype Hello, and no branch and no name, since the player picks nothing.
 
+A whisper or dream ("(whisper)", "(dream)": said outside a conversation, mpm/whispers.py) is a topic
+in a top-level player branch with no name: Say() plays nothing without a branch (seen 6 Dec). Its
+lines' one condition is the global <quest>_Saying (Globals/<quest>_Saying - <ID>_<plugin>.yaml) at
+the line's number, which only the quest's <quest>_Whispers script sets while saying it, so no
+conversation ever offers them. That script goes on the quest; the stage's fragment calls it.
+
 Form IDs stay the same between builds: they are kept in the mod's dialogue/ids.json (a line's ID
 is in its voice file's name). A record the plugin already has keeps its ID (found by editor ID).
 A line (it has no editor ID) is known by its topic, speaker and first words: change those and it is
@@ -28,9 +34,9 @@ import json
 import os
 import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from . import dialogue
+from . import dialogue, whispers
 
 FIRST_ID = 0x800          # the first object ID a plugin may use
 LIGHT_LAST = 0xFFF        # a light plugin (ESL flag, "Small") has 0x800-0xFFF
@@ -190,8 +196,14 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -
         return got
 
     replaced = set()   # owners (topic folders) the text takes over
+    given = {}         # key -> the ID id_for gave it in this build: asked twice, the same answer
 
     def id_for(key: str, what: str, editor_id: str = "") -> int:
+        if key not in given:
+            given[key] = _id_for(key, what, editor_id)
+        return given[key]
+
+    def _id_for(key: str, what: str, editor_id: str = "") -> int:
         """The record's ID: the plugin's own (by editor ID), else the one ids.json kept, else a new one."""
         if editor_id and editor_id in by_eid:
             rec = by_eid[editor_id]
@@ -231,11 +243,28 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -
             return ""
         return find
 
+    # whispers and dreams, by quest: the quest's script names their topics and the global that picks a line
+    said = {}
+    for d in dialogues:
+        said.setdefault(d.quest, []).extend(t for t in d.topics if t.outside)
+    number = {(id(t), id(line)): n for topics in said.values() for t, line, n in whispers.numbered(topics)}
+    saying_fk = {}      # quest -> its Saying global's form key
+
     for st in quests:      # first, so the dialogue finds its quest made
         known = st.quest in by_eid
         quest_id = id_for(st.quest, f"quest {st.quest}", st.quest)
         if not quest_id:
             continue
+        form_keys = {}
+        if said.get(st.quest):
+            saying = whispers.saying_global(st.quest)
+            global_id = id_for(saying, f"global {saying}", saying)
+            if saying not in by_eid:
+                r.files[f"Globals/{saying} - {global_id:06X}_{plugin}.yaml"] = (
+                    f"MutagenObjectType: GlobalShort\nFormKey: {fk(global_id)}\nEditorID: {saying}\nData: 0\n")
+            saying_fk[st.quest] = form_keys[saying] = fk(global_id)
+            for t in said[st.quest]:
+                form_keys[t.editor_id] = fk(id_for(t.editor_id, f"topic {t.editor_id}", t.editor_id))
         if known:
             rel = by_eid[st.quest].path
             with open(os.path.join(text_dir, *rel.split("/")), encoding="utf-8") as f:
@@ -248,7 +277,8 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -
                             f": give it its start and aliases (Start: and ## Aliases in {st.file}, or the CK)"))
             by_eid[st.quest] = Record(quest_id, st.quest, rel)
         try:
-            r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts, resolve(st), r.notes)
+            r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts, resolve(st), r.notes,
+                                      said.get(st.quest, []), form_keys)
         except ValueError as e:
             r.errors.append(f"{st.file}: {e}")
         _books_read(r, text_dir, st, fk(quest_id), plugin, find_book, masters)
@@ -295,6 +325,10 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -
         quest_fk = fk(quest_id)
 
         for t in d.topics:
+            if t.outside and d.quest not in saying_fk:
+                r.errors.append(f"{d.file}:{t.line}: {t.editor_id}: a {t.outside} is said when {d.quest} reaches "
+                                f"a stage, so the quest needs its stage table (stages.md)")
+                continue
             branch_eid = t.editor_id + "Branch"
             branch_id = 0 if t.greeting else id_for(branch_eid, f"branch {branch_eid}", branch_eid)
             topic_id = id_for(t.editor_id, f"topic {t.editor_id}", t.editor_id)
@@ -312,17 +346,25 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -
                 r.files[f"DialogBranches/{branch_eid} - {branch_id:06X}_{plugin}.yaml"] = (
                     f"FormKey: {fk(branch_id)}\nEditorID: {branch_eid}\nQuest: {quest_fk}\nCategory: Player\n"
                     f"Flags:\n- TopLevel\nStartingTopic: {fk(topic_id)}\n")
+                name = "" if t.outside else (f"Name:\n  TargetLanguage: English\n  Value: {q(t.prompt)}\n")
                 r.files[f"{topic_dir}/RecordData.yaml"] = (
-                    f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nName:\n  TargetLanguage: English\n"
-                    f"  Value: {q(t.prompt)}\nBranch: {fk(branch_id)}\nQuest: {quest_fk}\nSubtypeName: CUST\n")
+                    f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\n{name}Branch: {fk(branch_id)}\n"
+                    f"Quest: {quest_fk}\nSubtypeName: CUST\n")
             previous = "Null"
             ours = set()
             for line, key in line_keys(t):
                 info_id = id_for(key, f"{t.editor_id}'s line at {d.file}:{line.line}")
                 ours.add(info_id)
+                speaker_fk, line_globals = speakers.get(line.speaker, ""), globals_
+                if t.outside:
+                    # the player says it, in their head: only the Saying global at its number picks it,
+                    # and its 'then:' is the script's, after the last line
+                    saying = whispers.saying_global(d.quest)
+                    pick = dialogue.Condition("global", saying, "=", number[(id(t), id(line))])
+                    line = replace(line, conditions=[pick], then_stage=None)
+                    speaker_fk, line_globals = "", {saying: saying_fk[d.quest]}
                 r.files[f"{topic_dir}/Responses/{info_id:06X}_{plugin}.yaml"] = _info(
-                    fk(info_id), previous, line, speakers.get(line.speaker, ""), quest_fk, globals_,
-                    d.quest, info_id, r.scripts)
+                    fk(info_id), previous, line, speaker_fk, quest_fk, line_globals, d.quest, info_id, r.scripts)
                 previous = fk(info_id)
             if t.editor_id in by_eid:   # lines the plugin had in this topic that the text doesn't
                 owner = _owner(by_eid[t.editor_id].path)
@@ -659,37 +701,69 @@ def _targets_text(stage, old: list, ids: dict, quest: str, notes: list) -> str:
     return "  Targets:\n" + "".join(chosen) if chosen else ""
 
 
-def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=None, notes=None) -> str:
+def _quest_scripts(st, quest_id: int, quest_fk: str, scripts: dict, alias_ids: dict, said: list,
+                   form_keys: dict):
+    """The quest's VirtualMachineAdapter (or None): its stage fragments and the scripts they reach, the
+    one of the 'When time/sleep/days:' lines and the one that says its whispers and dreams (said: those
+    topics; form_keys: editor ID -> form key for them and the Saying global). Their sources go in scripts."""
+    from . import stages as stages_mod
+    by_stage = {}
+    for t in said:
+        by_stage.setdefault(t.stage, []).append(t.editor_id)
+    made = stages_mod.fragment_script(st, quest_id, by_stage)
+    if not made:
+        return None
+    name, source, fragments = made
+    scripts[name] = source
+    entries = {name: []}
+    watcher = stages_mod.trigger_script(st)     # 'When time/sleep/days:' lines: a script of its own on the quest
+    if watcher:
+        scripts[watcher[0]] = watcher[1]
+        entries[watcher[0]] = []
+    if said:
+        player, source = whispers.script(st.quest, said, set(alias_ids))
+        scripts[player] = source
+        props = ["    Properties:"]
+        for prop, (kind, *about) in whispers.properties(st.quest, said, set(alias_ids)):
+            if kind == "global":
+                value = form_keys[whispers.saying_global(st.quest)]
+            elif kind == "topic":
+                value = form_keys[about[0]]
+            elif kind == "alias":       # an alias is the quest's form key and the alias's ID
+                value = quest_fk
+            else:
+                value = about[0]        # a form of the game's own (the fades)
+            props += ["    - MutagenObjectType: ScriptObjectProperty", f"      Name: {prop}", f"      Object: {value}"]
+            if kind == "alias":
+                props.append(f"      Alias: {alias_ids[about[0]]}")
+        entries[player] = props
+    lines = ["VirtualMachineAdapter:", "  Scripts:"]
+    for n in sorted(entries):       # Spriggit writes them in this order
+        lines += [f"  - Name: {n}"] + entries[n]
+    lines += [f"  FileName: {name}", "  Fragments:"]
+    for stage, fragment in fragments:
+        lines += ([f"  - Stage: {stage}", "    Unknown2: 1"] if stage else ["  - Unknown2: 1"])
+        lines += [f"    ScriptName: {name}", f"    FragmentName: {fragment}"]
+    return "\n".join(lines) + "\n"
+
+
+def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=None, notes=None,
+               said=(), form_keys=None) -> str:
     """The quest's YAML with the stage table's name, stages, journal entries, objectives and
-    fragment script, and (when the file has them) its type, start and aliases; everything else in
-    it (the CK's other aliases, flags...) stays as it was. resolve: editor ID or form key -> form key."""
+    scripts, and (when the file has them) its type, start and aliases; everything else in it (the
+    CK's other aliases, flags...) stays as it was. resolve: editor ID or form key -> form key.
+    said: the quest's whispers and dreams (topics); form_keys: their form keys and the Saying global's."""
     from . import stages as stages_mod
     notes = notes if notes is not None else []
     blocks = _blocks(old)
     vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), "")
     ours = f"QF_{st.quest}_"
-    triggers = stages_mod.trigger_script_name(st.quest)
-    others = [n for n in re.findall(r"^  - Name: (\S+)", vmad, re.M) if not n.startswith(ours) and n != triggers]
+    made_here = {stages_mod.trigger_script_name(st.quest), whispers.script_name(st.quest)}
+    others = [n for n in re.findall(r"^  - Name: (\S+)", vmad, re.M) if not n.startswith(ours) and n not in made_here]
     if others or re.search(r"^  Aliases:", vmad, re.M):
         raise ValueError(f"quest {st.quest} has scripts the stage table doesn't make ("
                          f"{', '.join(others) or 'alias scripts'}); the build would lose them. "
                          "Take them out in the CK, or write the stages there")
-    made = stages_mod.fragment_script(st, quest_id)
-    watcher = stages_mod.trigger_script(st)     # 'When time/sleep/days:' lines: a script of its own on the quest
-    if watcher:
-        scripts[watcher[0]] = watcher[1]
-    if made:
-        name, source, fragments = made
-        scripts[name] = source
-        names = sorted([name] + ([watcher[0]] if watcher else []))     # Spriggit writes them in this order
-        lines = ["VirtualMachineAdapter:", "  Scripts:"] + [f"  - Name: {n}" for n in names]
-        lines += [f"  FileName: {name}", "  Fragments:"]
-        for stage, fragment in fragments:
-            lines += ([f"  - Stage: {stage}", "    Unknown2: 1"] if stage else ["  - Unknown2: 1"])
-            lines += [f"    ScriptName: {name}", f"    FragmentName: {fragment}"]
-        _put(blocks, "VirtualMachineAdapter", "\n".join(lines) + "\n")
-    else:
-        _put(blocks, "VirtualMachineAdapter", None)
     if st.name:
         _put(blocks, "Name", f"Name:\n  TargetLanguage: English\n  Value: {q(st.name)}\n")
     if st.start is not None:
@@ -718,6 +792,8 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=
         _put(blocks, "NextAliasID", f"NextAliasID: {next_alias}\n")
         _put(blocks, "Aliases", text if st.aliases or "Aliases" in dict(blocks) else None)
     ids = _alias_ids(next((t for k, t in blocks if k == "Aliases"), ""))
+    _put(blocks, "VirtualMachineAdapter",
+         _quest_scripts(st, quest_id, f"{quest_id:06X}:{plugin}", scripts, ids, list(said), form_keys or {}))
     old_targets = _objective_targets(next((t for k, t in blocks if k == "Objectives"), ""))
     objectives = st.objectives()
     if objectives:

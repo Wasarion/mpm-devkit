@@ -48,6 +48,7 @@ class FakeGame:
         self.deaf_presses = 0        # how many E presses the menu ignores after it opens (seen in the game)
         self.reads_left = 0          # state reads until a said line ends
         self.offered_when = lambda: self.running and self.stage == 20
+        self.nothing_to_say = lambda: False
         fake.answers.update(papyrus=self.papyrus, console=self.console, menu=self.menu, input=self.input)
 
     def entries(self):
@@ -65,6 +66,8 @@ class FakeGame:
         if fn == "GetFormFromFile":
             return 200, {"called": True, "returned": {"formId": "0x0001AA62"}}
         if fn == "Activate":
+            if self.nothing_to_say():   # the game opens no dialogue then (Luna, 6 Dec)
+                return 200, {"called": True, "returned": True}
             if self.busy:
                 self.busy -= 1
                 return 200, {"called": True, "returned": False}
@@ -234,6 +237,29 @@ class Steps(unittest.TestCase):
         ok, text = self.run_steps([{"talk": "0x0001AA62"}])
         self.assertFalse(ok, text)
         self.assertIn("dialogue", text)
+
+    def luna(self):
+        """Someone with no vanilla topics: with none of ours offered either, she says nothing at all."""
+        self.game.vanilla = []
+        self.game.nothing_to_say = lambda: not self.game.offered_when()
+
+    def test_someone_with_nothing_to_say_offers_no_topic(self):
+        self.luna()
+        self.game.running, self.game.stage = True, 10
+        ok, text = self.run_steps([{"talk": "MPM_MQ_LunaRef"}, {"topic": PROMPT, "offered": False}, {"bye": True}])
+        self.assertTrue(ok, text)
+        self.assertIn("nothing to say", text)
+
+    def test_nothing_to_say_still_fails_a_topic_that_should_be_offered(self):
+        self.luna()
+        self.game.running, self.game.stage = True, 10
+        for steps in ([{"talk": "MPM_MQ_LunaRef"}, {"topic": PROMPT, "offered": True}],
+                      [{"talk": "MPM_MQ_LunaRef"}, {"pick": PROMPT}],
+                      [{"talk": "MPM_MQ_LunaRef"}]):
+            with self.subTest(steps=steps):
+                ok, text = self.run_steps(steps)
+                self.assertFalse(ok, text)
+                self.assertIn("no dialogue opened", text)
 
     def test_bad_dialogue_steps_are_refused(self):
         for step in ({"topic": PROMPT}, {"topic": PROMPT, "offered": "yes"}, {"pick": ""}, {"talk": 5},

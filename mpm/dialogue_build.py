@@ -95,6 +95,32 @@ def read_text(text_dir: str):
     return plugin, light, records
 
 
+_INNER = re.compile(r"^(\s+)FormKey:\s*([0-9A-Fa-f]{6}):(.+?)\s*$((?:\n\1(?!FormKey:)\S.*$)*)", re.M)
+
+
+def inner_records(text_dir: str, plugin: str) -> dict:
+    """{form ID: Record} for our records written inside another record's file: a placed reference
+    (ACHR, REFR) lives in its cell's file, and a vanilla cell's file starts with the cell's own FormKey
+    (Luna's reference in MorthalExterior01, 6 Dec). read_text sees only the first FormKey of a file."""
+    found = {}
+    for top, dirs, files in os.walk(text_dir):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith(".yaml"):
+                continue
+            path = os.path.join(top, name)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for m in _INNER.finditer(text):
+                if m.group(3).lower() != plugin.lower():
+                    continue
+                eid = re.search(r"EditorID:\s*(.+?)\s*$", m.group(4), re.M)
+                form_id = int(m.group(2), 16)
+                found[form_id] = Record(form_id, eid.group(1) if eid else "",
+                                        os.path.relpath(path, text_dir).replace("\\", "/"))
+    return found
+
+
 def header_text(head: str) -> str:
     """The plugin's RecordData.yaml with "INTV: 1" in its header, the way the CK saves our plugins
     (seen 5 Dec), so a CK save shows no diff. Before INCC when there is one; a plugin's own INTV stays."""
@@ -144,7 +170,8 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
     if header_text(head) != head:
         r.files["RecordData.yaml"] = header_text(head)
     last = LIGHT_LAST if light else FULL_LAST
-    taken = set(records) | {int(v, 16) for v in ids.values()}
+    inner = inner_records(text_dir, plugin)     # placed references: taken, but never replaced by the text
+    taken = set(records) | set(inner) | {int(v, 16) for v in ids.values()}
     next_id = [max(taken | {FIRST_ID - 1}) + 1]
 
     def fk(form_id: int) -> str:
@@ -172,7 +199,11 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
         if key in ids:
             got = int(ids[key], 16)
             rec = records.get(got)
-            if rec and _owner(rec.path) not in replaced:
+            if got in inner:
+                rec = inner[got]
+                r.errors.append(f"{what}: its ID {ids[key]} (in ids.json) is now used by "
+                                f"{rec.editor_id or 'a record'} in {rec.path}")
+            elif rec and _owner(rec.path) not in replaced:
                 r.errors.append(f"{what}: its ID {ids[key]} (in ids.json) is now used by "
                                 f"{rec.editor_id or rec.path} in the plugin")
             r.ids[key] = ids[key]

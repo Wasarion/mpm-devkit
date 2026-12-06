@@ -299,6 +299,12 @@ class FromText(unittest.TestCase):
         self.assertIn("Jonna", notes[0])
         self.assertIn("mod.json", notes[0])
 
+    def test_a_greeting_gets_no_test_yet_and_says_so(self):
+        text = TEXT + "\n## MPM_DP_Hellos (greeting)\n\nJonna: Evening.\n"
+        tests, notes = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})
+        self.assertEqual(len(tests), 1)                       # the topic's line only
+        self.assertTrue(any("greeting" in n and "no test" in n for n in notes), notes)
+
     def test_a_line_with_no_condition_is_only_picked(self):
         text = TEXT.replace("when: stage 20\n", "")
         tests, _ = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})

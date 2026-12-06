@@ -112,6 +112,18 @@ class Script(unittest.TestCase):
         self.assertNotIn("Leave me be", page)                               # Shelur's line is on her page
         self.assertTrue(os.path.isfile(os.path.join(out, "Shelur.md")))
 
+    def test_a_greeting_on_the_page(self):
+        text = GOOD + "\n## MPM_MQ_Hellos (greeting)\n\nLuna: You came back.\n"
+        lines, errors = dialogue_voice.voice_lines(parsed(text), dict(IDS, **{
+            "MPM_MQ_Hellos|Luna|You came back.": "000820", "MPM_MQ_Hellos": "00081F"}))
+        self.assertEqual(errors, [])
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("## MPM_MQ_Hellos\n\n(greeting: said when the player starts talking to Luna)", page)
+        self.assertNotIn("> Player: \n", page)
+
     def test_refuses_to_overwrite(self):
         lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
         out = tempfile.mkdtemp(prefix="mpm-script-")

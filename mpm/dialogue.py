@@ -21,10 +21,18 @@ It reads like a script:
     Luna: I told you already.
     when: stage >= 40, global MPM_MQ_ActiveCompanion = 1
 
+    ## MPM_MQ_Hellos (greeting)
+
+    Luna: You came back.
+    when: stage 40
+
 - "# Quest: <editor ID>" names the quest the dialogue belongs to (once, at the top).
 - The table names each speaker: the name used in the lines, the NPC's editor ID (or, for an NPC from
   a master, its form key: 01A6B1:Skyrim.esm), its voice type.
 - "## <editor ID>" starts a topic (a DIAL record). "> Player: ..." is what the player picks.
+- "## <editor ID> (greeting)" is the quest's greeting topic (a Hello topic, as the CK's Misc tab
+  makes them): what the NPC says when the player starts talking to them. It has no prompt, and a
+  quest has one; the lines in it are for all its speakers, picked like any other topic's.
 - A paragraph of "<Speaker>: ..." lines is one line of dialogue (an INFO record); each of its
   lines is one response, said one after the other. "(...)" at the end is a note for the actor.
   A blank line starts the next one: the game picks the first whose conditions are true.
@@ -100,6 +108,7 @@ class Topic:
     line: int
     prompt: str = ""
     lines: list = field(default_factory=list)
+    greeting: bool = False      # a Hello topic: said when the player starts talking; it has no prompt
 
 
 @dataclass
@@ -180,9 +189,18 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             continue
         if s.startswith("## "):
             name = s[3:].strip()
+            greeting = re.fullmatch(r"(\S+)\s+\(greeting\)", name, re.I)
+            if greeting:
+                name = greeting.group(1)
             if not EDITOR_ID.match(name):
-                error(n, f"'{name}' isn't an editor ID (letters, digits and _ only)")
-            topic = Topic(name, n)
+                error(n, f"'{name}' isn't an editor ID (letters, digits and _ only)"
+                         + (", or an editor ID and (greeting)" if " " in name else ""))
+            topic = Topic(name, n, greeting=bool(greeting))
+            if topic.greeting:
+                first = next((t for t in d.topics if t.greeting), None)
+                if first:
+                    error(n, f"{name}: a quest has one greeting topic, and {first.editor_id} is it "
+                             "(put all the greetings in it)")
             d.topics.append(topic)
             current = None
             continue
@@ -210,7 +228,9 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             continue   # notes before the first topic
         if s.startswith(">"):
             m = re.fullmatch(r">\s*Player:\s*(.+)", s)
-            if not m:
+            if topic.greeting:
+                error(n, f"{topic.editor_id} is a greeting: the NPC speaks first, so it has no prompt")
+            elif not m:
                 error(n, "a prompt line is '> Player: <what the player says>'")
             elif topic.prompt:
                 error(n, f"{topic.editor_id} has two prompts")
@@ -287,8 +307,8 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
     if not d.quest:
         error(1, "the file has no '# Quest: <editor ID>' heading")
     for t in d.topics:
-        if not t.prompt:
-            error(t.line, f"{t.editor_id} has no prompt ('> Player: ...')")
+        if not t.prompt and not t.greeting:
+            error(t.line, f"{t.editor_id} has no prompt ('> Player: ...'; a greeting is '## {t.editor_id} (greeting)')")
         if not t.lines:
             error(t.line, f"{t.editor_id} has no lines")
     return d, problems
@@ -298,6 +318,7 @@ def check_folder(folder: str) -> tuple[list, list]:
     """Every dialogue file in the folder, and the problems in and across them."""
     found, problems = [], []
     seen: dict[str, str] = {}
+    greetings: dict[str, str] = {}      # quest -> where its greeting topic is
     for name in sorted(os.listdir(folder)):
         if not name.lower().endswith(".md") or name.lower() == "stages.md" or name.lower().endswith(".stages.md"):
             continue    # a quest's stages: mpm/stages.py reads those
@@ -315,6 +336,11 @@ def check_folder(folder: str) -> tuple[list, list]:
                                         f"topic {t.editor_id} is there twice (also in {seen[t.editor_id]})"))
             else:
                 seen[t.editor_id] = f"{name}:{t.line}"
+            if t.greeting and d.quest:
+                if d.quest in greetings and not greetings[d.quest].startswith(name + ":"):
+                    problems.append(Problem("error", name, t.line, f"{t.editor_id}: a quest has one greeting "
+                                            f"topic, and {d.quest}'s is at {greetings[d.quest]}"))
+                greetings.setdefault(d.quest, f"{name}:{t.line}")
             if EDITOR_ID.match(t.editor_id) and not t.editor_id.startswith(PREFIX):
                 problems.append(Problem("info", name, t.line, f"{t.editor_id} doesn't start with {PREFIX}, "
                                         "like every record we make"))

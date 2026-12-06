@@ -91,6 +91,14 @@ class State(unittest.TestCase):
         self.assertEqual(line["then"], 40)
         self.assertEqual(line["flags"], ["once"])
         self.assertEqual(scroll["lines"][0]["when"], "stage done 10")
+        self.assertFalse(moths["greeting"])
+
+    def test_a_greeting_topic(self):
+        a_mod(self.repo, text=TEXT + "\n## MPM_DP_Hellos (greeting)\n\nJonna: Evening.\n")
+        d = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)
+        self.assertEqual(d["errors"], [])
+        hellos = d["topics"][-1]
+        self.assertEqual((hellos["editor_id"], hellos["greeting"], hellos["prompt"]), ("MPM_DP_Hellos", True, ""))
 
     def test_voice_files(self):
         jonna_1 = dialogue_voice.file_name("MPM_DP_Quest", "MPM_DP_JonnaMoths", 0x803, 1)

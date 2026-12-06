@@ -10,6 +10,9 @@ read back unchanged from hand-written files (plan step 6a, 5 Dec):
   DialogTopics/<topic> - <ID>_<plugin>/RecordData.yaml the topic (DIAL): the player's prompt
   DialogTopics/<topic> - <ID>_<plugin>/Responses/<ID>_<plugin>.yaml   one line (INFO) each
 
+A greeting topic ("## <topic> (greeting)") is a Hello topic, as in HearthFires.esm (seen 6 Dec):
+Category Misc, Subtype Hello, and no branch and no name, since the player picks nothing.
+
 Form IDs stay the same between builds: they are kept in the mod's dialogue/ids.json (a line's ID
 is in its voice file's name). A record the plugin already has keeps its ID (found by editor ID).
 A line (it has no editor ID) is known by its topic, speaker and first words: change those and it is
@@ -239,19 +242,25 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
 
         for t in d.topics:
             branch_eid = t.editor_id + "Branch"
-            branch_id = id_for(branch_eid, f"branch {branch_eid}", branch_eid)
+            branch_id = 0 if t.greeting else id_for(branch_eid, f"branch {branch_eid}", branch_eid)
             topic_id = id_for(t.editor_id, f"topic {t.editor_id}", t.editor_id)
-            if branch_eid in by_eid:
+            if branch_eid in by_eid:    # also when a player topic became a greeting: it has no branch
                 r.remove.append(by_eid[branch_eid].path)
             if t.editor_id in by_eid:
                 r.remove.append(_owner(by_eid[t.editor_id].path))
             topic_dir = f"DialogTopics/{t.editor_id} - {topic_id:06X}_{plugin}"
-            r.files[f"DialogBranches/{branch_eid} - {branch_id:06X}_{plugin}.yaml"] = (
-                f"FormKey: {fk(branch_id)}\nEditorID: {branch_eid}\nQuest: {quest_fk}\nCategory: Player\n"
-                f"Flags:\n- TopLevel\nStartingTopic: {fk(topic_id)}\n")
-            r.files[f"{topic_dir}/RecordData.yaml"] = (
-                f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nName:\n  TargetLanguage: English\n"
-                f"  Value: {q(t.prompt)}\nBranch: {fk(branch_id)}\nQuest: {quest_fk}\nSubtypeName: CUST\n")
+            if t.greeting:
+                # a Hello topic, as in HearthFires.esm (6 Dec): Misc, no branch, no name
+                r.files[f"{topic_dir}/RecordData.yaml"] = (
+                    f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nQuest: {quest_fk}\nCategory: Misc\n"
+                    "Subtype: Hello\nSubtypeName: HELO\n")
+            else:
+                r.files[f"DialogBranches/{branch_eid} - {branch_id:06X}_{plugin}.yaml"] = (
+                    f"FormKey: {fk(branch_id)}\nEditorID: {branch_eid}\nQuest: {quest_fk}\nCategory: Player\n"
+                    f"Flags:\n- TopLevel\nStartingTopic: {fk(topic_id)}\n")
+                r.files[f"{topic_dir}/RecordData.yaml"] = (
+                    f"FormKey: {fk(topic_id)}\nEditorID: {t.editor_id}\nName:\n  TargetLanguage: English\n"
+                    f"  Value: {q(t.prompt)}\nBranch: {fk(branch_id)}\nQuest: {quest_fk}\nSubtypeName: CUST\n")
             previous = "Null"
             ours = set()
             for line, key in line_keys(t):

@@ -80,6 +80,16 @@ class ToText(unittest.TestCase):
         spriggit.to_text(exe, "a.esp", os.path.join(tempfile.mkdtemp(), "t"))
         self.assertNotEqual(os.path.realpath(calls(log)[0][0]), os.path.realpath(here))
 
+    def test_a_relative_path_is_made_whole(self):
+        # Spriggit runs in a scratch folder, so "builds\...\x.esp" was looked for there (6 Dec)
+        exe, log = fake_spriggit()
+        out = os.path.join(tempfile.mkdtemp(), "t")
+        spriggit.to_text(exe, os.path.join("builds", "a.esp"), out)
+        self.assertEqual(calls(log)[-1][1][2], os.path.join(os.getcwd(), "builds", "a.esp"))
+        target = os.path.join(tempfile.mkdtemp(), "b.esp")
+        spriggit.to_plugin(exe, "text", target)
+        self.assertEqual(calls(log)[-1][1][2], os.path.join(os.getcwd(), "text"))
+
     def test_a_failure_shows_spriggits_own_reason(self):
         exe, _ = fake_spriggit(fail=True)
         with self.assertRaises(RuntimeError) as caught:

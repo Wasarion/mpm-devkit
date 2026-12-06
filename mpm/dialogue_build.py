@@ -342,6 +342,8 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict) -> str:
         _put(blocks, "VirtualMachineAdapter", None)
     if st.name:
         _put(blocks, "Name", f"Name:\n  TargetLanguage: English\n  Value: {q(st.name)}\n")
+    if st.priority is not None:
+        _put(blocks, "Priority", f"Priority: {st.priority}\n")
     out = ["Stages:"]
     for stage in st.stages:
         first = [f"- Index: {stage.index}", "  LogEntries:"] if stage.index else ["- LogEntries:"]

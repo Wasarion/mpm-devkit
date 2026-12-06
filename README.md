@@ -250,7 +250,7 @@ when: stage 40
 
 - `# Quest:` names the quest. The table names each speaker: the name used in the lines, the NPC's editor ID and its voice type.
 - `##` starts a topic, and `> Player:` is what the player picks.
-- `## <editor ID> (greeting)` is the quest's greeting: what the NPC says when the player starts talking to them. It has no `> Player:` line, and a quest has one greeting topic, holding the greetings of all its speakers. It is a Hello topic, like the ones the CK's Misc tab makes.
+- `## <editor ID> (greeting)` is the quest's greeting: what the NPC says when the player starts talking to them. It has no `> Player:` line, and a quest has one greeting topic, holding the greetings of all its speakers. It is a Hello topic, like the ones the CK's Misc tab makes. Give the quest a priority (`Priority: 60` in its `stages.md`): the game takes the greeting from the quest with the highest priority, and at 0 Jonna's own innkeeper greeting won (seen in the game on 6 Dec). `check` notes a greeting whose quest has none.
 - A paragraph of `Luna: ...` lines is one line of dialogue, and each of its lines is one response, said one after the other. `(...)` at the end is a note for the actor. A blank line starts the next one: the game says the first one whose conditions are true.
 - Under it:
   - `when:` lists conditions that must all be true: `stage 20`, `stage 20-30`, `stage >= 20` (also `=`, `!=`, `<`, `<=`, `>`), `stage done 10`, `stage not done 10`, or `global <editor ID> = 1`.
@@ -306,6 +306,7 @@ They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Reco
 ```
 # Quest: MPM_MQ_Quest
 Name: The Last Dusk
+Priority: 60
 
 | Stage | What happens | Journal | Objective | Ends |
 |---|---|---|---|---|
@@ -316,6 +317,7 @@ Name: The Last Dusk
 ```
 
 - `Name:` is the quest's name in the journal.
+- `Priority:` (optional, 0 to 255) is the quest's priority. When several quests have a line for the same moment, a greeting above all, the game takes the one from the highest. Without it the quest keeps its own (a new quest gets 0).
 - *What happens* is a note for you; the game never shows it.
 - *Journal* is the stage's journal entry.
 - *Objective* is shown when the quest reaches that stage. It takes the stage's number (objective 10 for stage 10), and the objectives shown before it are marked done then.
@@ -534,7 +536,9 @@ A mod with dialogue written as text (see `dialogue` above) gets **a test per lin
 {"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
 ```
 
-(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done", and a greeting, get no test yet; `--list` says which lines got none and why. Tried on the PC on 5 Dec with a test plugin and Jonna in Morthal's inn: the made test passed 8 times in a row.
+(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done", a greeting, and a line after a `once` line get no test yet (resetting the quest makes a `once` line sayable again, so it would always come first: write that test by hand, picking the topic twice); `--list` says which lines got none and why. Tried on the PC on 5 Dec with a test plugin and Jonna in Morthal's inn: the made test passed 8 times in a row.
+
+Tried on 6 Dec with the same test plugin, in tests written by hand in its `mod.json`: a `once` line was said once, and picking the topic again gave the next line; a `goodbye` line closed the dialogue by itself; Jonna's greeting was said with the quest at priority 60. The topic list shows while a greeting is still being said, so a test of one waits a few seconds (`{"tool": "wait", "args": {"ms": 4000}}`) before `bye`: a goodbye cuts the greeting short, and its `then:` stage is never set. Opened in the CK and saved without changes, the plugin's Spriggit text didn't change at all.
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 

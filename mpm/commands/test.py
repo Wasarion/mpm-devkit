@@ -48,7 +48,7 @@ def run(args, cfg) -> int:
         try:
             for t in chosen:
                 print(f"Test '{t['name']}'")
-                passed += ingame.run_test(db, t, os.path.join(out, t["name"]), shots, record)
+                passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record)
             errors = ingame.new_log_errors(log, since, papyrus_log.script_names(repo), cfg.own_plugins)
             record.finish(passed, len(chosen) - passed, errors)
             finished = True

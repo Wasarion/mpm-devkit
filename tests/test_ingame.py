@@ -298,6 +298,15 @@ class Tests(unittest.TestCase):
                 self.assertIn("mod.json", text)
 
 
+class FolderNames(unittest.TestCase):
+    def test_a_test_name_windows_cant_use_as_a_folder(self):
+        # "10c greeting: Jonna greets" stopped mpm test at its first screenshot (6 Dec, WinError 267)
+        self.assertEqual(ingame.folder_name("10c greeting: Jonna greets"), "10c greeting - Jonna greets")
+        self.assertEqual(ingame.folder_name('a/b\\c*d?e"f<g>h|i'), "a-b-c-d-e-f-g-h-i")
+        self.assertEqual(ingame.folder_name("ends with a dot."), "ends with a dot")
+        self.assertEqual(ingame.folder_name("opens"), "opens")
+
+
 class Expect(unittest.TestCase):
     def test_comparisons(self):
         value = {"count": 3, "refs": [{"name": "Duskwing Moth"}], "ok": True}

@@ -54,7 +54,14 @@ def package_version(exe: str) -> str:
     return found.group(0)
 
 
+def _whole(path: str) -> str:
+    """A relative path made whole: Spriggit runs in a scratch folder, so it would look for it there.
+    A Windows path (C:/...) counts as whole on any system."""
+    return path if os.path.isabs(path) or re.match(r"^[A-Za-z]:[\\/]", path) else os.path.abspath(path)
+
+
 def to_text(exe: str, plugin: str, out_dir: str, version: str = "") -> None:
+    plugin, out_dir = _whole(plugin), _whole(out_dir)
     _run(exe, ["convert-from-plugin", "--InputPath", plugin, "--OutputPath", out_dir,
                "--GameRelease", "SkyrimSE", "--PackageName", "Spriggit.Yaml",
                "--PackageVersion", version or package_version(exe)])
@@ -63,6 +70,7 @@ def to_text(exe: str, plugin: str, out_dir: str, version: str = "") -> None:
 def to_plugin(exe: str, text_dir: str, target: str, force: bool = False) -> None:
     if os.path.exists(target) and not force:
         raise FileExistsError(f"{target} is already there (use --force to replace)")
+    text_dir, target = _whole(text_dir), _whole(target)
     _run(exe, ["convert-to-plugin", "--InputPath", text_dir, "--OutputPath", target])
 
 

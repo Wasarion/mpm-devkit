@@ -89,6 +89,17 @@ class Reader(unittest.TestCase):
         _, problems = parse(STAGES.replace("Name: The Last Dusk\n", ""))
         self.assertTrue(any("Name:" in t for t in errors(problems)))
 
+    def test_priority(self):
+        s, problems = parse(STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nPriority: 60\n"))
+        self.assertEqual(errors(problems), [])
+        self.assertEqual(s.priority, 60)
+        self.assertIsNone(parse()[0].priority)          # not given: the quest keeps its own
+
+    def test_priority_is_a_number_up_to_255(self):
+        for bad in ("high", "256", "-1"):
+            _, problems = parse(STAGES.replace("Name: The Last Dusk\n", f"Name: The Last Dusk\nPriority: {bad}\n"))
+            self.assertTrue(any("Priority" in t and "255" in t for t in errors(problems)), (bad, errors(problems)))
+
     def test_a_cell_too_many(self):
         _, problems = parse(STAGES.replace("| 40 | Luna gets the book | | | |", "| 40 | Luna | | | | x |"))
         self.assertTrue(any("cells" in t for t in errors(problems)))
@@ -126,6 +137,22 @@ class Folder(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("45", problems[0].text)
         self.assertEqual((problems[0].file, problems[0].line), ("luna.md", 16))
+
+    def test_a_greeting_without_a_priority_gets_a_note(self):
+        from test_dialogue import GREETING
+        found, _ = dialogue.check_folder(self.folder(dialogue_text=GOOD + GREETING))
+        quests, _ = stages.check_folder(self.folder())
+        problems = stages.cross_check(found, quests)
+        self.assertEqual(errors(problems), [])
+        notes = [p for p in problems if p.level == "info"]
+        self.assertEqual(len(notes), 1, problems)
+        self.assertIn("Priority", notes[0].text)
+        self.assertEqual(notes[0].file, "luna.md")
+        with_priority = STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nPriority: 60\n")
+        quests, _ = stages.check_folder(self.folder(stages_text=with_priority))
+        self.assertEqual(stages.cross_check(found, quests), [])
+        other = [dialogue.parse((GOOD + GREETING).replace("MPM_MQ_Quest", "MPM_MQ_Other"), "o.md")[0]]
+        self.assertTrue(any("Priority" in p.text for p in stages.cross_check(other, quests)))   # no table at all
 
     def test_dialogue_of_a_quest_without_stages_text_is_fine(self):
         found, _ = dialogue.check_folder(self.folder(dialogue_text=GOOD.replace("MPM_MQ_Quest", "MPM_MQ_Other")))
@@ -217,6 +244,23 @@ class Build(unittest.TestCase):
         self.assertEqual(keys, ["FormKey", "VersionControl", "EditorID", "VirtualMachineAdapter", "Name", "Flags",
                                 "Priority", "Stages", "Objectives", "NextAliasID", "Aliases"])
         self.assertTrue(any("MPM_MQ_Quest" in n and "stages" in n for n in r.notes), r.notes)
+
+    def test_the_priority_from_the_table(self):
+        # a greeting is said only when its quest outranks the other quests with greetings (seen in the game,
+        # 6 Dec: at priority 0 Jonna's vanilla greeting won); HearthFires' quests with greetings have 50-60
+        quest = (f"FormKey: 000900:{PLUGIN}\nEditorID: MPM_MQ_Quest\nFlags:\n- RunOnce\nPriority: 10\n"
+                 "Stages:\n- Index: 5\n")
+        t = a_text(extra={f"Quests/MPM_MQ_Quest - 000900_{PLUGIN}.yaml": quest})
+        r = self.build(t, stages_text=STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nPriority: 60\n"))
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertIn("Flags:\n- RunOnce\nPriority: 60\nStages:", q)
+        t = a_text()                                        # a new quest gets it too, in its place
+        self.build(t, stages_text=STAGES.replace("Name: The Last Dusk\n", "Name: The Last Dusk\nPriority: 60\n"))
+        _, q = self.quest(t)
+        keys = [line.split(":")[0] for line in q.splitlines() if line and not line.startswith((" ", "-"))]
+        self.assertEqual(keys, ["FormKey", "EditorID", "VirtualMachineAdapter", "Name", "Priority", "Stages",
+                                "Objectives", "NextAliasID"])
 
     def test_a_quest_with_other_scripts_is_refused(self):
         quest = (f"FormKey: 000900:{PLUGIN}\nEditorID: MPM_MQ_Quest\nVirtualMachineAdapter:\n  Scripts:\n"

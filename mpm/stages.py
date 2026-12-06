@@ -5,6 +5,7 @@ One Markdown file per quest, in the mod's dialogue/ folder next to the dialogue:
 
     # Quest: MPM_MQ_Quest
     Name: The Last Dusk
+    Priority: 60
 
     | Stage | What happens | Journal | Objective | Ends |
     |---|---|---|---|---|
@@ -14,7 +15,10 @@ One Markdown file per quest, in the mod's dialogue/ folder next to the dialogue:
 
 - "# Quest: <editor ID>" names the quest (once, at the top); "Name:" is the quest's name in the
   journal (needed when a stage has a journal entry or an objective; without it the quest keeps the
-  name the Creation Kit gave it).
+  name the Creation Kit gave it). "Priority: 60" (optional, 0-255) sets the quest's priority: when
+  several quests have a line for the same moment, a greeting above all, the game takes the one from
+  the quest with the highest priority (at 0 a vanilla greeting won, seen 6 Dec). Without it the
+  quest keeps its own (a new quest gets 0).
 - One row per stage, in any order. "What happens" is a note for the reader; the game never shows it.
 - "Journal": the stage's journal entry (empty: none).
 - "Objective": the objective shown when the quest reaches this stage. It gets the stage's number as
@@ -54,6 +58,7 @@ class Stages:
     file: str
     quest: str = ""
     name: str = ""
+    priority: int | None = None     # None: the quest keeps the priority it has
     stages: list = field(default_factory=list)
 
     def objectives(self) -> list:
@@ -94,6 +99,13 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
             why = _text_problem(s.name)
             if why:
                 error(n, f"the quest's name {why}")
+            continue
+        if not columns and re.match(r"priority\s*:", line, re.I):
+            value = line.split(":", 1)[1].strip()
+            if re.fullmatch(r"\d+", value) and int(value) <= 255:
+                s.priority = int(value)
+            else:
+                error(n, f"'Priority: {value}': the quest's priority is a number from 0 to 255")
             continue
         if not line.startswith("|"):
             if columns:
@@ -163,10 +175,17 @@ def check_folder(folder: str) -> tuple[list, list]:
 
 
 def cross_check(dialogues: list, quests: list) -> list:
-    """A dialogue line that uses a stage its quest's stage table doesn't have (quests without one are fine)."""
+    """A dialogue line that uses a stage its quest's stage table doesn't have (quests without one are fine),
+    and a note for a greeting whose quest has no priority above 0: in the game a vanilla greeting won then
+    (6 Dec, Jonna at priority 0; ours at 60)."""
     tables = {q.quest: {s.index for s in q.stages} for q in quests}
+    priority = {q.quest: q.priority for q in quests}
     problems = []
     for d in dialogues:
+        greeting = next((t for t in d.topics if t.greeting), None)
+        if greeting and not priority.get(d.quest):
+            problems.append(Problem("info", d.file, greeting.line, f"{greeting.editor_id}: give {d.quest} a "
+                                    "priority ('Priority: 60' in its stages.md), or other quests' greetings win"))
         have = tables.get(d.quest)
         if have is None:
             continue

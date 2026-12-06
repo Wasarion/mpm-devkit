@@ -12,6 +12,9 @@ The stages tried are the ones the text uses, and 0 (a quest that has just starte
 builder makes exactly those, so the console's setstage finds them. Lines that need "stage done" or
 "stage not done" get no test yet (a note says so): a stage being done depends on the way there.
 
+A line after a "once" line gets no test either (a note says so): resetting the quest makes a "once"
+line sayable again (seen in the game, 6 Dec), so the earlier line would always be said first.
+
 A greeting's lines get no test yet (a note says so): nothing is picked, so the test would have to
 read what the NPC says.
 
@@ -121,8 +124,12 @@ def make(dialogues: list, speakers: dict) -> tuple[list, list]:
     for d in dialogues:
         stages = _stages(d)
         for t in d.topics:
-            for line in t.lines:
+            for i, line in enumerate(t.lines):
                 where = f"{d.file}:{line.line}"
+                if any("once" in earlier.flags for earlier in t.lines[:i]):
+                    notes.append(f"{where}: no test: a line before it is said once, and resetting the quest for "
+                                 "the test makes it sayable again; write this test by hand (pick the topic twice)")
+                    continue
                 if t.greeting:
                     notes.append(f"{where}: no test: a greeting can't be tested yet (the game says it, "
                                  "nothing is picked)")

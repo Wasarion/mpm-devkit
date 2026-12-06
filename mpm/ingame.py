@@ -530,6 +530,13 @@ def _what(step: dict, forms: dict) -> str:
     return "bye"
 
 
+def folder_name(name: str) -> str:
+    """A test's name as the name of its results folder: Windows refuses : / \\ * ? " < > | in one,
+    and a dot or space at the end. "greeting: Jonna" becomes "greeting - Jonna"."""
+    name = re.sub(r"\s*:\s*", " - ", name)
+    return re.sub(r'[/\\*?"<>|]', "-", name).rstrip(". ")
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""

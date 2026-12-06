@@ -86,9 +86,10 @@ class Extract(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def run_cli(self, game, *argv):
+    def run_cli(self, game, *argv, builds=""):
         buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
+        cfg = config.Config(game_dir=game, builds=builds)
+        with mock.patch.object(config, "load", return_value=cfg), redirect_stdout(buf):
             code = cli.main(["vanilla", *argv])
         return code, buf.getvalue()
 
@@ -105,6 +106,16 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(os.path.isfile(os.path.join(out, "meshes", "weapons", "iron", "sword.nif")))
         self.assertIn("reference only", text)
+
+    def test_by_default_the_files_go_into_the_builds_folder(self):
+        # not the folder mpm runs in, which may be a repo: Bethesda's files must never be committed
+        builds = tempfile.mkdtemp()
+        here = os.getcwd()
+        code, text = self.run_cli(fake_game(), "*sword.nif", builds=builds)
+        self.assertEqual(code, 0, text)
+        self.assertTrue(os.path.isfile(os.path.join(builds, "vanilla-reference", "meshes", "weapons", "iron",
+                                                    "sword.nif")))
+        self.assertFalse(os.path.exists(os.path.join(here, "vanilla-reference", "meshes", "weapons", "iron")))
 
     def test_nothing_found(self):
         code, text = self.run_cli(fake_game(), "*nothing*", "--out", tempfile.mkdtemp())

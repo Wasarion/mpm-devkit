@@ -13,6 +13,8 @@ plugin into <builds>/<mod>/dialogue/, the fragment scripts' sources into its Sou
 the CK reads them) and, when the Papyrus compiler is set up, the compiled scripts into its Scripts/;
 and the form IDs it gave into <mod>/dialogue/ids.json (commit that file: it keeps every line's ID,
 and so its voice file name, the same in the next build). It never changes the repo's plugin or MO2.
+An earlier build in that folder is replaced only with --force, and then all of it, so no
+fragment script of a topic since removed is left behind.
 
 script: the recording list for the built lines: lines.csv (what mpm voice reads) and a page per
 speaker, with each response's voice file name the way the CK names it (mpm/dialogue_voice.py).
@@ -44,7 +46,7 @@ def add_arguments(p):
     b.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     b.add_argument("--apply", action="store_true",
                    help="build the plugin into <builds>/<mod>/dialogue/ and save the IDs in dialogue/ids.json")
-    b.add_argument("--force", action="store_true", help="replace a plugin built before")
+    b.add_argument("--force", action="store_true", help="replace the earlier build: its plugin and fragment scripts")
     s = sub.add_parser("script", help="the lines to record: lines.csv for mpm voice and a page per speaker")
     s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     s.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
@@ -143,8 +145,10 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
     plugin = os.path.join(repo, mod, "mod", plugins[0])
     out_dir = os.path.join(build.builds_dir(cfg), mod, "dialogue")
     target = os.path.join(out_dir, plugins[0])
-    if args.apply and os.path.exists(target) and not args.force:
-        print(f"{target} is there from an earlier build: add --force to replace it.")
+    earlier = os.path.isdir(out_dir) and os.listdir(out_dir)
+    if args.apply and earlier and not args.force:
+        print(f"Refused: {out_dir} holds an earlier build ({', '.join(sorted(earlier))}): "
+              "add --force to replace all of it.")
         return 2
     ids_path = os.path.join(folder, "ids.json")
     scratch = tempfile.mkdtemp(prefix="mpm-dialogue-")
@@ -168,6 +172,8 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
             print(f"Would build {plugins[0]} with {what}. Nothing written: add --apply.")
             return 0
         dialogue_build.write(text, result)
+        if earlier:   # --force: the whole earlier build goes, so no fragment of a topic since removed is left in it
+            shutil.rmtree(out_dir)
         os.makedirs(out_dir, exist_ok=True)
         spriggit.to_plugin(cfg.spriggit, text, target, force=args.force)
         sources = os.path.join(out_dir, "Source", "Scripts")

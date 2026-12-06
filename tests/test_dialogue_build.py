@@ -309,11 +309,15 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("luna.md:15", out)
 
-    def built(self, compile_scripts):
-        """dialogue build --apply with Spriggit and the compiler pretended: (code, output, out folder)."""
+    def built(self, compile_scripts, leftover=None, force=False):
+        """dialogue build --apply with Spriggit and the compiler pretended: (code, output, out folder).
+        leftover: a file (path inside the out folder) there from an earlier build."""
         folder = self.a_mod()
         builds = tempfile.mkdtemp(prefix="mpm-builds-")
         cfg = config.Config(builds=builds, spriggit=sys.executable)
+        made = os.path.join(builds, os.path.basename(folder), "dialogue")
+        if leftover:
+            write(os.path.join(made, leftover), b"keep me")
 
         def to_text(_exe, _plugin, out):
             src = a_text()
@@ -329,8 +333,8 @@ class Command(unittest.TestCase):
         with mock.patch.object(dialogue_command.spriggit, "to_text", to_text), \
                 mock.patch.object(dialogue_command.spriggit, "to_plugin", to_plugin), \
                 mock.patch.object(dialogue_command.papyrus, "compile_scripts", compile_scripts):
-            code, out = self.run_build(folder, cfg, apply=True)
-        return code, out, os.path.join(builds, os.path.basename(folder), "dialogue")
+            code, out = self.run_build(folder, cfg, apply=True, force=force)
+        return code, out, made
 
     def test_apply_compiles_the_fragments_next_to_the_plugin(self):
         # the folder is then a piece of the mod as it is: the plugin, Scripts\*.pex, Source\Scripts\*.psc
@@ -358,6 +362,20 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue(os.path.isfile(os.path.join(made, PLUGIN)))
         self.assertIn("not compiled: The Papyrus compiler isn't found", out)
+
+    def test_apply_never_overwrites_an_earlier_build_without_force(self):
+        # not only the plugin: a fragment's .psc or .pex from before is just as much someone's work
+        def compile_scripts(cfg, sources, out, force=False):
+            return []
+
+        leftover = os.path.join("Source", "Scripts", "MPM_MQ_Quest_TIF_000D6B.psc")
+        code, out, made = self.built(compile_scripts, leftover=leftover)
+        self.assertEqual(code, 2, out)
+        self.assertIn("--force", out)
+        self.assertEqual(read(os.path.join(made, leftover)), "keep me")
+        self.assertFalse(os.path.exists(os.path.join(made, PLUGIN)))
+        code, out, made = self.built(compile_scripts, leftover=leftover, force=True)
+        self.assertEqual(code, 0, out)
 
     def test_ids_file_is_written_only_with_apply(self):
         folder = self.a_mod()

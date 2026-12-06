@@ -7,7 +7,7 @@ Mod archives are never searched. Run it on the PC with the game (see `mpm doctor
 """
 import os
 
-from .. import vanilla
+from .. import build, vanilla
 
 NAME = "vanilla"
 HELP = "find vanilla files in the game's archives and copy them out for reference"
@@ -16,7 +16,8 @@ HELP = "find vanilla files in the game's archives and copy them out for referenc
 def add_arguments(p):
     p.add_argument("patterns", nargs="+", help='e.g. "meshes/clothes/mothpriest/*"')
     p.add_argument("--list", action="store_true", help="only list what matches, copy nothing")
-    p.add_argument("--out", default="vanilla-reference", help="where the files go (default: vanilla-reference)")
+    p.add_argument("--out", help="where the files go (default: vanilla-reference in the builds folder, "
+                                 "never the folder you are in, which may be a repo)")
     p.add_argument("--force", action="store_true", help="replace files that are already there")
 
 
@@ -34,11 +35,12 @@ def run(args, cfg) -> int:
     print(f"{len(found)} file(s).")
     if args.list:
         return 0
+    out = os.path.abspath(args.out) if args.out else os.path.join(build.builds_dir(cfg), "vanilla-reference")
     try:
-        made = vanilla.extract(found, os.path.abspath(args.out), force=args.force)
+        made = vanilla.extract(found, out, force=args.force)
     except FileExistsError as e:
-        print(e)
-        return 1
-    print(f"Copied {len(made)} file(s) to {os.path.abspath(args.out)}")
+        print(f"Refused: {e}")
+        return 2
+    print(f"Copied {len(made)} file(s) to {out}")
     print("These are Bethesda's files: for reference only. Never commit or release them.")
     return 0

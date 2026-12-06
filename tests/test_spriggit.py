@@ -90,6 +90,19 @@ class ToText(unittest.TestCase):
         spriggit.to_plugin(exe, "text", target)
         self.assertEqual(calls(log)[-1][1][2], os.path.join(os.getcwd(), "text"))
 
+    def test_never_overwrites_text_without_force(self):
+        exe, log = fake_spriggit()
+        out = os.path.join(tempfile.mkdtemp(), "text")
+        write(os.path.join(out, "RecordData.yaml"), b"keep me")
+        with self.assertRaises(FileExistsError):
+            spriggit.to_text(exe, "a.esp", out)
+        self.assertFalse(os.path.exists(log) and any(c[1][0] == "convert-from-plugin" for c in calls(log)))
+        spriggit.to_text(exe, "a.esp", out, force=True)
+
+    def test_an_empty_folder_is_not_overwriting(self):
+        exe, _ = fake_spriggit()
+        spriggit.to_text(exe, "a.esp", tempfile.mkdtemp())
+
     def test_a_failure_shows_spriggits_own_reason(self):
         exe, _ = fake_spriggit(fail=True)
         with self.assertRaises(RuntimeError) as caught:
@@ -146,6 +159,21 @@ class Save(unittest.TestCase):
         with open(os.path.join(target, "RecordData.yaml"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "from Test Book.esp")
 
+    def test_never_overwrites_saved_text_without_force(self):
+        exe, log = fake_spriggit()
+        root = fake_repo()
+        book = os.path.join(root, "book")
+        target = os.path.join(book, "source", "spriggit", "Test Book.esp", "RecordData.yaml")
+        write(target, b"keep me")
+        with self.assertRaises(FileExistsError) as caught:
+            spriggit.save(exe, book)
+        self.assertIn("--force", str(caught.exception))
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"keep me")
+        spriggit.save(exe, book, force=True)
+        with open(target, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "from Test Book.esp")
+
     def test_a_mod_without_plugins(self):
         exe, _ = fake_spriggit()
         root = fake_repo()
@@ -166,6 +194,25 @@ class Command(unittest.TestCase):
         code, text = self.run_cli(exe, "save", os.path.join(root, "book"))
         self.assertEqual(code, 0, text)
         self.assertIn("Test Book.esp", text)
+
+    def test_save_refuses_to_overwrite_and_says_so(self):
+        exe, _ = fake_spriggit()
+        root = fake_repo()
+        book = os.path.join(root, "book")
+        self.assertEqual(self.run_cli(exe, "save", book)[0], 0)
+        code, text = self.run_cli(exe, "save", book)
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text)
+        code, text = self.run_cli(exe, "save", book, "--force")
+        self.assertEqual(code, 0, text)
+
+    def test_to_text_refuses_to_overwrite(self):
+        exe, _ = fake_spriggit()
+        out = tempfile.mkdtemp()
+        write(os.path.join(out, "RecordData.yaml"), b"keep me")
+        code, text = self.run_cli(exe, "to-text", "a.esp", "--out", out)
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.run_cli(exe, "to-text", "a.esp", "--out", out, "--force")[0], 0)
 
     def test_without_spriggit(self):
         code, text = self.run_cli("", "save", tempfile.mkdtemp())

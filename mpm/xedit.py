@@ -247,6 +247,31 @@ def check_target(target: str, own_patterns: list, profile: Profile) -> str:
     return path
 
 
+def check_save(path: str, profile: Profile) -> None:
+    """A --save run changes the plugin at `path`. Refused unless it sits in a mod that is on in the
+    Mod Dev profile and in no other profile (as deploy and pull ask): a mod a played profile also
+    uses, a released one say, is never saved over. A copy in MO2's overwrite folder or in the
+    game's own Data folder isn't a working copy either."""
+    mods = os.path.normcase(os.path.join(profile.instance_dir, "mods"))
+    if os.path.dirname(os.path.dirname(os.path.normcase(path))) != mods:
+        raise Refused(f"the copy xEdit would save is {path}, not in one of MO2's mods: --save changes only "
+                      f"a [WIP] mod's plugin (move it out of overwrite into its mod first)")
+    mod = os.path.basename(os.path.dirname(path))
+    others = []
+    profiles = os.path.join(profile.instance_dir, "profiles")
+    for name in sorted(os.listdir(profiles)):
+        if name == PROFILE:
+            continue
+        listed = os.path.join(profiles, name, "modlist.txt")
+        if os.path.isfile(listed):
+            with open(listed, encoding="utf-8", errors="replace") as f:
+                if any(line.strip() == "+" + mod for line in f):
+                    others.append(name)
+    if others:
+        raise Refused(f"'{mod}' is also on in {', '.join(others)}: --save changes only a working copy that "
+                      f"is on in {PROFILE} alone (turn it off there, or use the [WIP] mod)")
+
+
 def missing_masters(masters: list, profile: Profile) -> list:
     return [m for m in masters if not profile.find(m)]
 

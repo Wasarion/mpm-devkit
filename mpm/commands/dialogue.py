@@ -109,6 +109,7 @@ def run(args, cfg) -> int:
     try:
         if args.action == "check":
             _voice_status(repo, mod, folder, found)
+            _vanilla_status(cfg, found)
             print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s), "
                   f"{len(quests)} stage table(s).")
             return 0
@@ -134,6 +135,15 @@ def _voice_status(repo, mod, folder, found):
         print(f"  note: {len(missing)} response(s) have no voice file yet (mpm dialogue script lists them)")
     for rel in unused:
         print(f"  note: no line uses the voice file {rel}")
+
+
+def _vanilla_status(cfg, found):
+    """'voice: vanilla' lines the speaker's voice type has no voice file for, in the game's archives.
+    Notes, not errors: the game here may have another language's voices. Needs game_dir."""
+    data = os.path.join(cfg.game_dir, "Data") if cfg.game_dir else ""
+    if data and os.path.isdir(data) and any(x.voice == "vanilla" for d in found for t in d.topics for x in t.lines):
+        for text in dialogue_voice.check_vanilla(found, data):
+            print(f"  note: {text}")
 
 
 def _script(args, cfg, mod, folder, found) -> int:
@@ -224,12 +234,7 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
         result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path), quests)
         for note in result.notes:
             print(f"  note: {note}")
-        for d in found:
-            for t in d.topics:
-                for x in t.lines:
-                    if x.voice == "vanilla":
-                        print(f"  note: {d.file}:{x.line}: 'voice: vanilla {x.vanilla}' isn't built yet: the line "
-                              "is built with its own text, and no voice")
+        _vanilla_status(cfg, found)
         if result.errors:
             for e in result.errors:
                 print(f"  ERROR {e}")

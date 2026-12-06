@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 from dataclasses import dataclass
 
+from . import bsa
 from .dialogue_build import line_keys
 
 NAME_BUDGET = 25    # letters for quest + topic in a voice file's name
@@ -115,6 +117,58 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
         with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(page))
     return targets
+
+
+_ID_IN_NAME = re.compile(r"_([0-9a-f]{8})_\d+\.fuz$", re.I)
+
+
+def vanilla_voices(data_dir: str, master: str) -> set:
+    """(voice type, object ID) of every voice file a master's lines have, from its archives (Skyrim.esm's
+    are in "Skyrim - Voices_en0.bsa", a DLC's in its own .bsa) and loose files in Data\\Sound\\Voice.
+    Read from the file names, which end in the line's object ID (see file_name), so the master
+    itself needn't be read. Lower-case voice types."""
+    stem = os.path.splitext(master)[0].lower()
+    prefix = f"sound\\voice\\{master.lower()}\\"
+    names = []
+    for n in (sorted(os.listdir(data_dir)) if os.path.isdir(data_dir) else []):
+        low = n.lower()
+        if low.endswith(".bsa") and (low == stem + ".bsa" or (low.startswith(stem) and "voices" in low)):
+            names += bsa.names(os.path.join(data_dir, n))
+    loose = _folder(data_dir, "Sound", "Voice", master)
+    if os.path.isdir(loose):
+        for top, _, files in os.walk(loose):
+            names += [prefix + os.path.relpath(os.path.join(top, f), loose) for f in files]
+    have = set()
+    for name in names:
+        low = name.replace("/", "\\").lower()
+        if not low.startswith(prefix):
+            continue
+        parts = low[len(prefix):].split("\\")
+        m = _ID_IN_NAME.search(parts[-1])
+        if len(parts) == 2 and m:
+            have.add((parts[0], int(m.group(1), 16) & 0xFFFFFF))
+    return have
+
+
+def check_vanilla(dialogues: list, data_dir: str) -> list:
+    """'voice: vanilla' lines whose speaker's voice type has no voice file for that vanilla line in the
+    game: the game would say it silently (with its subtitle). One text per such line."""
+    found, out = {}, []
+    for d in dialogues:
+        for t in d.topics:
+            for line in t.lines:
+                if line.voice != "vanilla" or line.speaker not in d.speakers:
+                    continue
+                hex_id, _, master = line.vanilla.partition(":")
+                if master.lower() not in found:
+                    found[master.lower()] = vanilla_voices(data_dir, master)
+                voice_type = d.speakers[line.speaker].voice_type
+                if (voice_type.lower(), int(hex_id, 16)) not in found[master.lower()]:
+                    out.append(f"{d.file}:{line.line}: {line.vanilla} has no voice file for {line.speaker}'s "
+                               f"voice type {voice_type} in the game: the line would be silent. Pick a line "
+                               f"that {voice_type} says (xEdit's Referenced By, or the names in the game's "
+                               "voice archive)")
+    return out
 
 
 def _folder(base: str, *names: str) -> str:

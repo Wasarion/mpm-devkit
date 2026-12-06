@@ -77,6 +77,9 @@ def _check(folder):
         lines = sum(len(t.lines) for t in d.topics)
         print(f"{d.file}: quest {d.quest or '?'}, {len(d.speakers)} speaker(s), "
               f"{len(d.topics)} topic(s), {lines} line(s)")
+        kinds = [x.voice for t in d.topics for x in t.lines]
+        if any(k != "actor" for k in kinds):
+            print("  voices: " + ", ".join(f"{kinds.count(k)} {k}" for k in dialogue.VOICES))
     for p in sorted(problems, key=lambda p: (p.level != "error", p.file, p.line)):
         mark = "ERROR" if p.level == "error" else "note"
         print(f"  {mark} {p.file}:{p.line}: {p.text}")
@@ -155,7 +158,13 @@ def _script(args, cfg, mod, folder, found) -> int:
     plugin = plugins[0] if len(plugins) == 1 else "<the plugin>"
     print(f"Record each line as <voice type>\\<file>.wav in {out_dir}, then: "
           f"mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
-    print(f"{len(lines)} response(s) to record, for {len({x.speaker for x in lines})} speaker(s).")
+    actor = [x for x in lines if x.voice == "actor"]
+    vanilla = sum(x.voice == "vanilla" for d in found for t in d.topics for x in t.lines)
+    if len(actor) == len(lines) and not vanilla:
+        print(f"{len(lines)} response(s) to record, for {len({x.speaker for x in lines})} speaker(s).")
+    else:
+        print(f"{len(actor)} response(s) for an actor to record, {len(lines) - len(actor)} for an AI voice "
+              f"(in lines.csv, not on the actors' pages); {vanilla} line(s) play the game's own voice.")
     return 0
 
 
@@ -215,6 +224,12 @@ def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
         result = dialogue_build.plan(text, found, dialogue_build.load_ids(ids_path), quests)
         for note in result.notes:
             print(f"  note: {note}")
+        for d in found:
+            for t in d.topics:
+                for x in t.lines:
+                    if x.voice == "vanilla":
+                        print(f"  note: {d.file}:{x.line}: 'voice: vanilla {x.vanilla}' isn't built yet: the line "
+                              "is built with its own text, and no voice")
         if result.errors:
             for e in result.errors:
                 print(f"  ERROR {e}")

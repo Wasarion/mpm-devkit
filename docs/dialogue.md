@@ -45,6 +45,7 @@ when: stage 40
   - `when:` lists conditions that must all be true: `stage 20`, `stage 20-30`, `stage >= 20` (also `=`, `!=`, `<`, `<=`, `>`), `stage done 10`, `stage not done 10`, or `global <editor ID> = 1`.
   - `then: stage 40` sets the stage when the line ends.
   - `flags: once, goodbye` means the line is said only once and ends the conversation.
+  - `voice:` says where the line's voice comes from (see [Whose voice](#whose-voice)): `actor` (the default, so it's usually left out), `ai`, or `vanilla 0E0D45:Skyrim.esm`.
 - Text before the first topic is a note for the reader. A comment on its own line (`<!-- ... -->`) is skipped.
 
 Anything else inside a topic is an error, so a typo never becomes a silently wrong condition. The check also finds:
@@ -93,6 +94,18 @@ They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Reco
 - A recording is never replaced. `stand-ins.json`, in the same folder, lists each stand-in with its text and a fingerprint (SHA-256) of its file, so a `.wav` that isn't in the list, or that you recorded over a stand-in, counts as a recording.
 - A stand-in whose line's text has changed is spoken again; `--force` speaks every stand-in again.
 - The studio's Dialogue panel marks a voice file made from a stand-in as "stand-in voice", so you can see what's still to record.
+
+### Whose voice
+
+A mod can mix voices, line by line, with `voice:` under the line:
+
+| `voice:` | What it is | What the kit does with it |
+|---|---|---|
+| `actor` (or left out) | A person records it | On the speaker's page for the actor (`script`); a stand-in until it's recorded |
+| `ai` | A speech program makes it | In `lines.csv` but not on the actor's page; a stand-in until you put the AI's `.wav` in its place |
+| `vanilla <form key>` | A line of the game's own (the CK's *shared line*): its voice plays, so no Bethesda file is in the mod | Nothing to record, and no voice file in the mod |
+
+`check` counts them (`voices: 6 actor, 1 ai, 1 vanilla`), and `script` says how many are for an actor and how many for an AI voice. Write a vanilla line's own text the way the game's line says it, so the reader knows what's heard. **Not built yet:** `build` still makes a vanilla line as an ordinary line with its own text and no voice (it says so); playing the game's line comes next.
 
 **The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule is the game's own: by it, 34,334 of Skyrim.esm's 34,818 lines have their voice file in `Skyrim - Voices_en0.bsa`, and the rest are lines Bethesda deleted or renamed after recording. The form ID part is the record's own number without the plugin's place in the load order, for a light plugin too (seen in the game with Main Quest, a light plugin: Luna's lines played).
 

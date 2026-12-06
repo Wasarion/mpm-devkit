@@ -47,6 +47,7 @@ class VoiceLine:
     topic: str       # the topic's editor ID
     prompt: str      # what the player said before it
     where: str       # file:line in the dialogue text
+    voice: str = "actor"   # "actor" or "ai" (dialogue.VOICES); a vanilla line has no file of its own
 
 
 def file_name(quest: str, topic: str, object_id: int, response: int) -> str:
@@ -55,11 +56,14 @@ def file_name(quest: str, topic: str, object_id: int, response: int) -> str:
 
 
 def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
-    """Every response to record, in the text's order, and the lines that have no form ID yet."""
+    """Every response that needs a voice file in the mod, in the text's order, and the lines that have
+    no form ID yet. A line with 'voice: vanilla' plays the game's own file, so it isn't listed."""
     out, errors = [], []
     for d in dialogues:
         for t in d.topics:
             for line, key in line_keys(t):
+                if line.voice == "vanilla":
+                    continue
                 where = f"{d.file}:{line.line}"
                 if key not in ids:
                     errors.append(f"{where}: this line has no form ID yet: run 'mpm dialogue build --apply' first")
@@ -68,7 +72,7 @@ def voice_lines(dialogues: list, ids: dict) -> tuple[list, list]:
                 for n, resp in enumerate(line.responses, 1):
                     out.append(VoiceLine(line.speaker, speaker.voice_type,
                                          file_name(d.quest, t.editor_id, int(ids[key], 16), n),
-                                         resp.text, resp.note, t.editor_id, t.prompt, where))
+                                         resp.text, resp.note, t.editor_id, t.prompt, where, line.voice))
     return out, errors
 
 
@@ -78,9 +82,10 @@ def game_path(plugin: str, line: VoiceLine) -> str:
 
 
 def write_script(out_dir: str, lines: list, force: bool = False) -> list:
-    """lines.csv (what mpm voice reads: voicetype, file, text, plus speaker and note) and a page per speaker
-    to record from. Refuses to replace them without force. Returns the files written."""
-    speakers = sorted({x.speaker for x in lines})
+    """lines.csv (what mpm voice reads: voicetype, file, text, plus speaker, note and voice) with every
+    line, and a page per speaker with the lines an actor records ('voice: ai' lines aren't on it).
+    Refuses to replace them without force. Returns the files written."""
+    speakers = sorted({x.speaker for x in lines if x.voice == "actor"})
     targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, s + ".md") for s in speakers]
     there = [t for t in targets if os.path.exists(t)]
     if there and not force:
@@ -88,11 +93,11 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
     os.makedirs(out_dir, exist_ok=True)
     with open(targets[0], "w", encoding="utf-8-sig", newline="") as f:   # utf-8-sig: Excel opens it right
         w = csv.writer(f)
-        w.writerow(["voicetype", "file", "text", "speaker", "note"])
+        w.writerow(["voicetype", "file", "text", "speaker", "note", "voice"])
         for x in lines:
-            w.writerow([x.voice_type, x.file, x.text, x.speaker, x.note])
+            w.writerow([x.voice_type, x.file, x.text, x.speaker, x.note, x.voice])
     for s in speakers:
-        mine = [x for x in lines if x.speaker == s]
+        mine = [x for x in lines if x.speaker == s and x.voice == "actor"]
         page = [f"# {s}: lines to record", "",
                 f"Voice type {mine[0].voice_type}. Save each recording as the .wav named under it, in the "
                 "recordings folder next to lines.csv; then `mpm voice` makes the game's files.", "",

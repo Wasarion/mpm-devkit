@@ -242,8 +242,9 @@ When read: MPM_BookWhatTheLampSaw sets stage 10
 ```
 
 - The book is named by editor ID (in the mod's own plugin, or in the plugin of another mod in your mods repo) or by form key (`000800:Moth Priest - What the Lamp Saw.esp`). The stage must be in the table.
-- Reading the book sets the stage when the quest hasn't reached it yet. A quest that isn't running starts; one that's further along stays where it is.
-- `build` writes a small script for it, `<quest>_SetStageOnRead` (the quest and the stage are its properties), compiles it with the fragments, and puts it on the book.
+- Reading the book sets the stage. A quest that isn't running starts. A stage already set isn't set again, so reading the book a second time does nothing. Give the book the quest's first stage: a stage set after a later one would become the quest's current stage.
+- `build` puts the game's own script on the book, `DefaultOnReadSetQuestStageNotAlias`, with the quest (`myQuest`) and the stage (`myStage`): the way Dragonborn.esm's book *Ahzidal's Descent* starts its quest. Nothing of ours to compile or ship. A book can have that script only once, so a book that already sets another quest's stage when read is an error.
+- Books built before (with the kit's own `<quest>_SetStageOnRead` script) get the game's script at the next build; the mod's `Scripts\` folder no longer needs that script's `.pex`.
 - A book from another plugin is copied into the mod's plugin with the script added (an *override*: the game uses the copy). That plugin, and any plugin the book's record names, become masters of the mod's plugin, so it needs them to load; `build` says which. The copy is made again at every build, so a change to the book in its own mod comes along when you build again.
 - A book of the game's own (in Skyrim.esm or a DLC) is too big to turn into text: copy it into your plugin in xEdit first (*Copy as override into*), then build; the build adds the script to that copy.
 - Take the line out, and the next build takes the script off the book (the copy itself stays: remove it in xEdit if it isn't needed).

@@ -701,7 +701,7 @@ class Build(unittest.TestCase):
         files.update(extra or {})
         t = a_text(extra=files)
         quests = [parse(stages_text or with_header(STAGES, READ))[0]]
-        r = dialogue_build.plan(t, [], {}, quests, find_book=find_book)
+        r = dialogue_build.plan(t, [], {"MPM_MQ_Quest": "000900"}, quests, find_book=find_book)
         dialogue_build.write(t, r)
         return t, r, asked
 
@@ -713,10 +713,11 @@ class Build(unittest.TestCase):
         qid = r.ids["MPM_MQ_Quest"]
         self.assertEqual(book, (
             f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\n"
-            "VirtualMachineAdapter:\n  Scripts:\n  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
-            "    - MutagenObjectType: ScriptObjectProperty\n      Name: QuestToSet\n"
+            # the game's own script, as Dragonborn.esm's book "Ahzidal's Descent" has it (seen 6 Dec)
+            "VirtualMachineAdapter:\n  Scripts:\n  - Name: DefaultOnReadSetQuestStageNotAlias\n    Properties:\n"
+            "    - MutagenObjectType: ScriptObjectProperty\n      Name: myQuest\n"
             f"      Object: {qid}:{PLUGIN}\n"
-            "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 10\n"
+            "    - MutagenObjectType: ScriptIntProperty\n      Name: myStage\n      Data: 10\n"
             "ObjectBounds:\n  First: -6, -9, 0\nName:\n  TargetLanguage: English\n  Value: What the Lamp Saw\n"
             "Keywords:\n- 0937A2:Skyrim.esm\nInventoryArt: 0B7E3D:Dawnguard.esm\nValue: 50\n"))
         # the book's plugin, and every plugin the copied record names, become masters
@@ -724,25 +725,24 @@ class Build(unittest.TestCase):
         self.assertIn("  MasterReferences:\n  - Master: Skyrim.esm\n    FileSize: 0\n  - Master: Dawnguard.esm\n"
                       f"    FileSize: 0\n  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n", head)
         self.assertTrue(any(LAMP in n and "master" in n for n in r.notes), r.notes)
-        script = r.scripts["MPM_MQ_Quest_SetStageOnRead"]
-        self.assertIn("Scriptname MPM_MQ_Quest_SetStageOnRead extends ObjectReference", script)
-        self.assertIn("Event OnRead()", script)
-        self.assertIn("QuestToSet.SetStage(StageToSet)", script)
+        # the game has the script: nothing of ours to compile or ship for the book
+        self.assertEqual([n for n in r.scripts if "Read" in n], [])
 
     def test_an_override_there_keeps_its_other_scripts_and_ours_is_replaced(self):
         there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
-                 "  - Name: defaultDisableHavokOnLoad\n  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
-                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 20\n"
+                 "  - Name: defaultDisableHavokOnLoad\n  - Name: DefaultOnReadSetQuestStageNotAlias\n    Properties:\n"
+                 f"    - MutagenObjectType: ScriptObjectProperty\n      Name: myQuest\n      Object: 000900:{PLUGIN}\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: myStage\n      Data: 20\n"
                  "ObjectBounds:\n  First: -6, -9, 0\n")
         head = self.HEAD.replace("  INTV: 1\n", f"  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n")
         t, r, asked = self.read_build({self.BOOK_REL: there, "RecordData.yaml": head})
         self.assertEqual(r.errors, [])
         self.assertEqual(asked, [])                       # the plugin's own copy is used
         book = read(os.path.join(t, *self.BOOK_REL.split("/")))
-        self.assertIn("  Scripts:\n  - Name: defaultDisableHavokOnLoad\n  - Name: MPM_MQ_Quest_SetStageOnRead\n", book)
+        self.assertIn("  Scripts:\n  - Name: defaultDisableHavokOnLoad\n  - Name: DefaultOnReadSetQuestStageNotAlias\n", book)
         self.assertIn("      Data: 10\n", book)
         self.assertNotIn("Data: 20", book)
-        self.assertEqual(book.count("MPM_MQ_Quest_SetStageOnRead"), 1)
+        self.assertEqual(book.count("DefaultOnReadSetQuestStageNotAlias"), 1)
         self.assertFalse(any("master" in n for n in r.notes), r.notes)
 
     def test_the_plugins_own_book(self):
@@ -759,13 +759,41 @@ class Build(unittest.TestCase):
 
     def test_the_line_taken_out_takes_our_script_off(self):
         there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
-                 "  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
-                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 10\nValue: 50\n")
+                 "  - Name: DefaultOnReadSetQuestStageNotAlias\n    Properties:\n"
+                 f"    - MutagenObjectType: ScriptObjectProperty\n      Name: myQuest\n      Object: 000900:{PLUGIN}\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: myStage\n      Data: 10\nValue: 50\n")
         t, r, _ = self.read_build({self.BOOK_REL: there}, STAGES)
         self.assertEqual(r.errors, [])
         self.assertEqual(read(os.path.join(t, *self.BOOK_REL.split("/"))),
                          f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nValue: 50\n")
         self.assertTrue(any("MPM_BookWhatTheLampSaw" in n and "xEdit" in n for n in r.notes), r.notes)
+
+    def test_the_first_read_script_is_replaced_by_the_games_own(self):
+        # PR #58 put a script of our own on the book; a build now swaps it for the game's
+        there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
+                 "  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 10\nValue: 50\n")
+        head = self.HEAD.replace("  INTV: 1\n", f"  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n")
+        t, r, _ = self.read_build({self.BOOK_REL: there, "RecordData.yaml": head})
+        self.assertEqual(r.errors, [])
+        book = read(os.path.join(t, *self.BOOK_REL.split("/")))
+        self.assertNotIn("MPM_MQ_Quest_SetStageOnRead", book)
+        self.assertIn("  - Name: DefaultOnReadSetQuestStageNotAlias\n", book)
+        self.assertTrue(any("MPM_MQ_Quest_SetStageOnRead" in n for n in r.notes), r.notes)
+
+    def test_the_games_read_script_for_another_quest_stays(self):
+        # the book already sets another quest's stage when read: a record holds that script only once
+        there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
+                 "  - Name: DefaultOnReadSetQuestStageNotAlias\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptObjectProperty\n      Name: myQuest\n      Object: 02667E:Dragonborn.esm\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: myStage\n      Data: 20\nValue: 50\n")
+        head = self.HEAD.replace("  INTV: 1\n", f"  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n")
+        _, r, _ = self.read_build({self.BOOK_REL: there, "RecordData.yaml": head})
+        self.assertTrue(any("MPM_BookWhatTheLampSaw" in e and "02667E:Dragonborn.esm" in e for e in r.errors), r.errors)
+        # with no 'When read:' line, the build leaves the other quest's script alone
+        t, r, _ = self.read_build({self.BOOK_REL: there, "RecordData.yaml": head}, STAGES)
+        self.assertEqual(r.errors, [])
+        self.assertEqual(read(os.path.join(t, *self.BOOK_REL.split("/"))), there)
 
     def test_the_quest_id_is_kept_in_ids_json(self):
         t = a_text()

@@ -63,10 +63,11 @@ A book that starts the quest (plan step 15b), one line per book, before the tabl
     When read: MPM_BookWhatTheLampSaw sets stage 10
 
 - The book by editor ID (the plugin's own book, or one in another plugin of the mods repo) or form key.
-  Reading it sets the stage, when the quest hasn't reached it yet; a quest that isn't running starts.
-- The builder writes a small script for it (<quest>_SetStageOnRead, with the quest and the stage as
-  properties) and puts it on the book. A book from another plugin is copied into ours with the
-  script added (an override), and that plugin becomes a master of ours.
+  Reading it sets the stage (a stage already set isn't set again); a quest that isn't running starts.
+- The builder puts the game's own script on the book (DefaultOnReadSetQuestStageNotAlias, with the
+  quest and the stage as properties), as Dragonborn.esm's "Ahzidal's Descent" has it. A book from
+  another plugin is copied into ours with the script added (an override), and that plugin becomes a
+  master of ours.
 
 A time of day, the player's sleep, or days passing (plan feature 17), one line each, before the table:
 

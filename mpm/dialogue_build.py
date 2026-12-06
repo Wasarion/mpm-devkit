@@ -92,6 +92,25 @@ def read_text(text_dir: str):
     return plugin, light, records
 
 
+def header_text(head: str) -> str:
+    """The plugin's RecordData.yaml with "INTV: 1" in its header, the way the CK saves our plugins
+    (seen 5 Dec), so a CK save shows no diff. Before INCC when there is one; a plugin's own INTV stays."""
+    lines = head.splitlines(keepends=True)
+    try:
+        start = next(i for i, x in enumerate(lines) if x.rstrip() == "ModHeader:")
+    except StopIteration:
+        return head
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith(" ") or not lines[end].strip()):
+        end += 1
+    if any(x.startswith("  INTV:") for x in lines[start + 1:end]):
+        return head
+    at = next((i for i in range(start + 1, end) if lines[i].startswith("  INCC:")), end)
+    if at == len(lines) and lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    return "".join(lines[:at] + ["  INTV: 1\n"] + lines[at:])
+
+
 def _owner(rel: str) -> str:
     """The folder a record lives in when it's a topic or one of its lines, else the record's file."""
     parts = rel.split("/")
@@ -117,6 +136,10 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
     r = Result(ids=dict(ids))   # every ID ids.json had stays in it, so none is ever given to another record
     plugin, light, records = read_text(text_dir)
     by_eid = {rec.editor_id: rec for rec in records.values() if rec.editor_id}
+    with open(os.path.join(text_dir, "RecordData.yaml"), encoding="utf-8") as f:
+        head = f.read()
+    if header_text(head) != head:
+        r.files["RecordData.yaml"] = header_text(head)
     last = LIGHT_LAST if light else FULL_LAST
     taken = set(records) | {int(v, 16) for v in ids.values()}
     next_id = [max(taken | {FIRST_ID - 1}) + 1]
@@ -341,6 +364,8 @@ def _info(form_key, previous, line, speaker_fk, quest_fk, globals_, quest, info_
                 "      ExtraBindDataVersion: 1", f"      ScriptName: {name}", "      FragmentName: Fragment_0"]
     if line.flags:
         out += ["Flags:", "  Flags:"] + [f"  - {FLAG_NAMES[f]}" for f in sorted(line.flags)]
+    else:
+        out.append("Flags: {}")      # as the CK saves a line with none (5 Dec), so its save shows no diff
     out += [f"PreviousDialog: {previous}", "FavorLevel: None", "Responses:"]
     for n, resp in enumerate(line.responses, 1):
         out += ["- EmotionValue: 50", f"  ResponseNumber: {n}", "  Text:", "    TargetLanguage: English",

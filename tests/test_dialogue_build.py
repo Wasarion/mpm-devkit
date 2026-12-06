@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, dialogue, dialogue_build  # noqa: E402
@@ -116,6 +117,30 @@ class Build(unittest.TestCase):
         self.assertIn(f"CompareOperator: GreaterThanOrEqualTo\n  Data:\n    MutagenObjectType: GetStageConditionData\n"
                       f"    Quest: {quest}:{PLUGIN}\n  ComparisonValue: 20", info)
         self.assertIn("CompareOperator: LessThanOrEqualTo", info)
+
+    def test_a_line_without_flags_says_so_as_the_ck_does(self):
+        # A CK save writes "Flags: {}" on a line with none (seen 5 Dec): written too, a CK save shows no diff.
+        t = a_text()
+        r = self.build(t)
+        second = r.ids["MPM_MQ_LunaAskScroll|Luna|I told you already."]
+        info = read(os.path.join(topic_dir(t, "MPM_MQ_LunaAskScroll"), "Responses", f"{second}_{PLUGIN}.yaml"))
+        self.assertIn(f"FormKey: {second}:{PLUGIN}\nFlags: {{}}\nPreviousDialog: ", info)
+
+    def test_the_header_gets_intv_as_the_ck_writes_it(self):
+        t = a_text()
+        self.build(t)
+        head = read(os.path.join(t, "RecordData.yaml"))
+        self.assertTrue(head.endswith("  Author: SilentSilo45\n  INTV: 1\n"), head)
+        self.build(t)                                       # a second build: still once
+        self.assertEqual(read(os.path.join(t, "RecordData.yaml")).count("INTV"), 1)
+
+    def test_intv_goes_before_incc_and_a_plugins_own_is_kept(self):
+        head = ("ModKey: X.esp\nModHeader:\n  Author: A\n  MasterReferences:\n  - Master: Skyrim.esm\n"
+                "    FileSize: 0\n  INCC: 3\n")
+        self.assertEqual(dialogue_build.header_text(head),
+                         head.replace("  INCC: 3\n", "  INTV: 1\n  INCC: 3\n"))
+        own = "ModKey: X.esp\nModHeader:\n  Author: A\n  INTV: 174\n"
+        self.assertEqual(dialogue_build.header_text(own), own)
 
     def test_the_second_line_follows_the_first(self):
         t = a_text()
@@ -242,6 +267,56 @@ class Command(unittest.TestCase):
         code, out = self.run_build(self.a_mod(GOOD.replace("stage 20-30", "stgae 20-30")), cfg)
         self.assertEqual(code, 1, out)
         self.assertIn("luna.md:15", out)
+
+    def built(self, compile_scripts):
+        """dialogue build --apply with Spriggit and the compiler pretended: (code, output, out folder)."""
+        folder = self.a_mod()
+        builds = tempfile.mkdtemp(prefix="mpm-builds-")
+        cfg = config.Config(builds=builds, spriggit=sys.executable)
+
+        def to_text(_exe, _plugin, out):
+            src = a_text()
+            os.makedirs(out, exist_ok=True)
+            for top, _dirs, files in os.walk(src):
+                for name in files:
+                    rel = os.path.relpath(os.path.join(top, name), src)
+                    write(os.path.join(out, rel), read(os.path.join(top, name)).encode())
+
+        def to_plugin(_exe, _text, target, force=False):
+            write(target, b"TES4")
+
+        with mock.patch.object(dialogue_command.spriggit, "to_text", to_text), \
+                mock.patch.object(dialogue_command.spriggit, "to_plugin", to_plugin), \
+                mock.patch.object(dialogue_command.papyrus, "compile_scripts", compile_scripts):
+            code, out = self.run_build(folder, cfg, apply=True)
+        return code, out, os.path.join(builds, os.path.basename(folder), "dialogue")
+
+    def test_apply_compiles_the_fragments_next_to_the_plugin(self):
+        # the folder is then a piece of the mod as it is: the plugin, Scripts\*.pex, Source\Scripts\*.psc
+        calls = []
+
+        def compile_scripts(cfg, sources, out, force=False):
+            calls.append((sources, out, force))
+            name = os.path.splitext(os.path.basename(os.listdir(sources[0])[0]))[0]
+            write(os.path.join(out, name + ".pex"), b"PEX")
+            return [os.path.join(out, name + ".pex")]
+
+        code, out, made = self.built(compile_scripts)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, [([os.path.join(made, "Source", "Scripts")], os.path.join(made, "Scripts"), True)])
+        self.assertTrue(os.path.isfile(os.path.join(made, PLUGIN)))
+        self.assertTrue(any(n.endswith(".psc") for n in os.listdir(os.path.join(made, "Source", "Scripts"))))
+        self.assertIn("compiled 1 fragment script(s)", out)
+        self.assertIn("copy everything in", out)
+
+    def test_without_the_compiler_the_build_still_works(self):
+        def compile_scripts(cfg, sources, out, force=False):
+            raise dialogue_command.papyrus.Refused("The Papyrus compiler isn't found")
+
+        code, out, made = self.built(compile_scripts)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.isfile(os.path.join(made, PLUGIN)))
+        self.assertIn("not compiled: The Papyrus compiler isn't found", out)
 
     def test_ids_file_is_written_only_with_apply(self):
         folder = self.a_mod()

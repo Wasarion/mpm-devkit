@@ -2,6 +2,7 @@
    mpm dialogue build <mod> [--apply] [--force]
    mpm dialogue script <mod> [--out FOLDER] [--force]
    mpm dialogue stand-in <mod> [--out FOLDER] [--force]
+   mpm dialogue vanilla "<words>" [--voice-type TYPE] [--master Skyrim.esm] [--limit N]
 
 check: reads the quest dialogue written as text in <mod>/dialogue/*.md and checks it: every line
 the kit doesn't know, a speaker missing from the table, a condition it can't read, a topic twice.
@@ -28,6 +29,10 @@ yet into the recordings folder (as script, it writes lines.csv there when it isn
 line is made lower when Windows has only a woman's voice. A recording is never replaced; a stand-in
 is spoken again when its line's text changed, or with --force.
 
+vanilla: finds a line of the game's own by its words (mpm/vanilla_lines.py), with the voice types
+that have a voice file for it, to use as 'voice: vanilla <form key>'. Reads the master and its
+strings from the game's Data folder (game_dir); needs no mod.
+
 A quest's stages, journal entries and objectives go in the same folder as a table, stages.md (or
 <name>.stages.md; see mpm/stages.py): check reads them too, and build makes them in the quest, with the
 quest's fragment script that shows the objectives.
@@ -39,7 +44,8 @@ import os
 import shutil
 import tempfile
 
-from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, papyrus, spriggit, stages, stand_in, voice
+from .. import (build, dialogue, dialogue_build, dialogue_voice, mo2sync, papyrus, spriggit, stages, stand_in,
+                vanilla_lines, voice)
 
 NAME = "dialogue"
 HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record, stand-in voices"
@@ -64,6 +70,12 @@ def add_arguments(p):
     v.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
     v.add_argument("--force", action="store_true",
                    help="speak every stand-in again (a recording is never replaced, with or without it)")
+    what = "find a line of the game's own by its words, for 'voice: vanilla <form key>'"
+    f = sub.add_parser("vanilla", help=what, description=what)
+    f.add_argument("words", help="words the line says, in any order (e.g. \"just this once\")")
+    f.add_argument("--voice-type", help="only lines this voice type has a voice file for (e.g. FemaleYoungEager)")
+    f.add_argument("--master", default="Skyrim.esm", help="the master to look in (default Skyrim.esm; e.g. Dawnguard.esm)")
+    f.add_argument("--limit", type=int, default=20, help="show at most this many lines (default 20)")
 
 
 def _check(folder):
@@ -87,6 +99,8 @@ def _check(folder):
 
 
 def run(args, cfg) -> int:
+    if args.action == "vanilla":
+        return _vanilla(args, cfg)
     try:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
     except mo2sync.Refused as e:
@@ -135,6 +149,53 @@ def _voice_status(repo, mod, folder, found):
         print(f"  note: {len(missing)} response(s) have no voice file yet (mpm dialogue script lists them)")
     for rel in unused:
         print(f"  note: no line uses the voice file {rel}")
+
+
+def _vanilla(args, cfg) -> int:
+    """mpm dialogue vanilla: the game's lines with these words, and who can say them."""
+    data = os.path.join(cfg.game_dir, "Data") if cfg.game_dir else ""
+    path = os.path.join(data, args.master) if data else ""
+    if not path or not os.path.isfile(path):
+        print(f"Refused: {args.master} isn't found: set \"game_dir\" in mpm.local.json to the game's folder.")
+        return 2
+    try:
+        with open(path, "rb") as f:
+            master = f.read()
+        lines = vanilla_lines.read_lines(master, args.master, vanilla_lines.strings_for(data, args.master))
+        names = vanilla_lines.voice_type_names(master)
+        if args.master.lower() != "skyrim.esm" and os.path.isfile(os.path.join(data, "Skyrim.esm")):
+            with open(os.path.join(data, "Skyrim.esm"), "rb") as f:     # a DLC's lines use Skyrim's voice types too
+                names = {**vanilla_lines.voice_type_names(f.read()), **names}
+        voices = dialogue_voice.vanilla_voices(data, args.master)
+    except (OSError, ValueError) as e:
+        print(e)
+        return 1
+    by_line = {}
+    for voice_type, object_id in voices:
+        by_line.setdefault(object_id, []).append(names.get(voice_type, voice_type))
+    found = []
+    for line in vanilla_lines.search(lines, args.words):
+        line.voice_types = sorted(by_line.get(int(line.form_key.split(":")[0], 16), []), key=str.lower)
+        if args.voice_type and args.voice_type.lower() not in (v.lower() for v in line.voice_types):
+            continue
+        found.append(line)
+    if not found:
+        who = f" that {args.voice_type} has a voice for" if args.voice_type else ""
+        print(f"No line in {args.master}{who} says all of: {args.words}")
+        return 1
+    for line in found[:args.limit]:
+        print(f"{line.form_key}  (topic {line.topic or '?'})")
+        for text in line.texts:
+            print(f"  \"{text}\"")
+        if line.voice_types:
+            print(f"  voices ({len(line.voice_types)}): {', '.join(line.voice_types)}")
+            print(f"  use it: voice: vanilla {line.form_key}")
+        else:
+            print("  no voice file in the game for any voice type: the game would say it silently")
+    if len(found) > args.limit:
+        print(f"... and {len(found) - args.limit} more: add words, or --voice-type.")
+    print(f"{len(found)} line(s) found in {args.master}.")
+    return 0
 
 
 def _vanilla_status(cfg, found):

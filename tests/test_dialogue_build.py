@@ -83,6 +83,23 @@ class Build(unittest.TestCase):
         self.assertEqual(used[0], 0x804)                      # after Luna, Shelur and the global
         self.assertEqual(used, list(range(0x804, 0x804 + len(used))))
 
+    # A placed reference lives inside a vanilla cell's file, under the cell's own (Skyrim.esm) FormKey,
+    # the way Spriggit wrote Luna's in MorthalExterior01 (6 Dec): the build gave the quest its ID.
+    PLACED = {"Worldspaces/Tamriel - 00003C_Skyrim.esm/-1, 0/-2, 1/MorthalExterior01 - 0093BE_Skyrim.esm/"
+              "RecordData.yaml":
+              "FormKey: 0093BE:Skyrim.esm\nEditorID: MorthalExterior01\nTemporary:\n"
+              f"- MutagenObjectType: PlacedNpc\n  FormKey: 000810:{PLUGIN}\n  EditorID: MPM_MQ_LunaRef\n"
+              f"  Base: 000801:{PLUGIN}\n"}
+
+    def test_new_ids_after_a_placed_reference_in_a_vanilla_cell(self):
+        r = self.build(a_text(extra=self.PLACED))
+        used = sorted(int(v, 16) for v in r.ids.values())
+        self.assertEqual(used[0], 0x811)
+
+    def test_an_id_in_ids_json_now_used_by_a_placed_reference(self):
+        r = dialogue_build.plan(a_text(extra=self.PLACED), dialogues(), {"MPM_MQ_LunaAskScroll": "000810"})
+        self.assertTrue(any("000810" in e and "MPM_MQ_LunaRef" in e for e in r.errors), r.errors)
+
     def test_ids_kept_between_builds(self):
         first = self.build(a_text()).ids
         again = self.build(a_text(), ids=dict(first)).ids

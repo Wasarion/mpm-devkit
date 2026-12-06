@@ -82,7 +82,10 @@ LIST_SHOWN = 1
 OWNER = "mpm-test"          # DevBench's owner for the keys we press
 TALK_WAIT = 15.0            # seconds for the dialogue to open and show its topics
 ACTIVATE_WAIT = 4.0         # seconds before asking someone again to talk
-LINE_WAIT = 20.0            # seconds for a picked line to end
+# Seconds for a picked line to end. A short line returns as soon as it ends; Luna's three-response
+# book line took about 20 s (6 Dec), and a goodbye before its end skips its "then:" stage (its fragment
+# then runs late, in the next test).
+LINE_WAIT = 60.0
 PICK_WAIT = 2.0             # seconds for the menu to take a pick (leave its topic list)
 PICK_TRIES = 3
 MENU_POLL = 0.1
@@ -402,8 +405,10 @@ def bye(db: DevBench) -> None:
             raise Failed("the dialogue didn't close")
 
 
-def talk(db: DevBench, ref: str) -> list:
-    """Goes to `ref` and opens the dialogue with them, as the player does. Returns the topics offered."""
+def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
+    """Goes to `ref` and opens the dialogue with them, as the player does. Returns the topics offered.
+    Someone with nothing to say opens no dialogue at all (Luna, who has no vanilla topics, at a stage
+    before her lines, 6 Dec): with may_say_nothing that returns None instead of failing."""
     bye(db)
     target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
     db.tool("console", {"command": f"player.moveto {target}", "capture": True})
@@ -417,6 +422,8 @@ def talk(db: DevBench, ref: str) -> list:
         if _until(lambda: _dialogue_open(db), min(ACTIVATE_WAIT, max(deadline - time.time(), 0))):
             break
         if time.time() >= deadline:
+            if may_say_nothing:
+                return None
             raise Failed(f"no dialogue opened with {ref} (is it someone who talks, and are they loaded?)")
     if not _until(lambda: _ui(db, "GetInt", STATE) == LIST_SHOWN, max(deadline - time.time(), ACTIVATE_WAIT)):
         raise Failed(f"the dialogue with {ref} opened, but never showed its topics")
@@ -455,11 +462,14 @@ def pick(db: DevBench, prompt: str) -> None:
         print(f"       the line hadn't ended after {LINE_WAIT:.0f} s (it ends when the dialogue closes)")
 
 
-def _dialogue_step(db: DevBench, step: dict, forms: dict) -> str:
-    """Runs a talk/topic/pick/bye step; returns what to show."""
+def _dialogue_step(db: DevBench, step: dict, forms: dict, after=None) -> str:
+    """Runs a talk/topic/pick/bye step; returns what to show. after: the next step. A talk followed by
+    a check that a topic is NOT offered passes when nobody talks at all: then nothing is offered."""
     if "talk" in step:
         ref = _fill(step["talk"], forms)
-        names = talk(db, ref)
+        names = talk(db, ref, may_say_nothing=bool(after and "topic" in after and after["offered"] is False))
+        if names is None:
+            return f"talk to {ref}: no dialogue opened, they have nothing to say"
         return f"talk to {ref}: {len(names)} topic(s)"
     if "topic" in step:
         names = topics(db)
@@ -565,7 +575,8 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 record.ok()
                 continue
             if "tool" not in step:
-                shown = _dialogue_step(db, step, forms)
+                after = test["steps"][number] if number < len(test["steps"]) else None
+                shown = _dialogue_step(db, step, forms, after)
                 print(f"  {number}. {shown}")
                 record.ok(shown)
                 continue

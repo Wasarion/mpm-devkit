@@ -27,10 +27,10 @@ def run(args, cfg) -> int:
         names = [t["name"] for t in tests]
         for wanted in args.test or []:
             if wanted not in names:
-                raise ingame.Refused(f"there's no test '{wanted}' in {ingame.RECIPE}; its tests: " + ", ".join(names))
+                raise ingame.Refused(f"there's no test '{wanted}'; its tests: " + ", ".join(names))
         chosen = [t for t in tests if not args.test or t["name"] in args.test]
         if args.list:
-            print(f"{mod}: {len(tests)} test(s) in {ingame.RECIPE}")
+            print(f"{mod}: {len(tests)} test(s)")
             for t in tests:
                 print(f"  {t['name']}  ({len(t['steps'])} step(s))")
             return 0

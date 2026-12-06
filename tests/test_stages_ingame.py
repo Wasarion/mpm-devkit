@@ -162,6 +162,7 @@ class Command(unittest.TestCase):
     def test_list_shows_the_stage_tests(self):
         code, text = self.run_cli("main-quest", "--list")
         self.assertEqual(code, 0, text)
+        self.assertIn("main-quest: 4 test(s)\n", text)          # not "in mod.json": these come from stages.md
         self.assertIn("stage MPM_MQ_Quest 20: objective 20 shows", text)
 
     def test_they_run_and_pass(self):

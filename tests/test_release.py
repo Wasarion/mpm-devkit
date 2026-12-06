@@ -1,7 +1,6 @@
 import io
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,7 +11,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from mpm import release  # noqa: E402
-from helpers import fake_repo, write, pex, plugin, dds  # noqa: E402
+from helpers import dds, fake_repo, git, pex, plugin, write  # noqa: E402
 
 # The mods repo (Wasarion/moth-priest-mods), for the checks against the real mods. GitHub's test run checks it out
 # next to the kit; on a PC without it those tests are skipped.
@@ -112,11 +111,6 @@ class Checks(unittest.TestCase):
     def test_masters_are_listed(self):
         infos = levels(release.check(fake_repo(), "book", "1.2.0", private_words=[]), "info")
         self.assertTrue(any("Skyrim.esm" in i for i in infos))
-
-
-def git(root, *args):
-    subprocess.run(["git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                    "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
 
 SPRIGGIT_HEADER = """SpriggitSource:

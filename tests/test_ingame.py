@@ -1,17 +1,15 @@
-import io
 import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
-from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, ingame, mo2sync, papyrus_log, testrun  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import config, ingame, mo2sync, papyrus_log, testrun  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 
 PLUGIN = "Moth Priest - Test Moth.esp"
 MOTHS = {"name": "moths at night",
@@ -107,13 +105,9 @@ class Tests(unittest.TestCase):
     def run_cli(self, *argv, url=None):
         cfg = config.Config(builds=self.builds, devbench=url or self.fake.url, screenshots=self.shots,
                             mods_repo=self.repo)
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2), \
-                mock.patch.object(papyrus_log, "log_path", return_value=self.log), \
-                redirect_stdout(buf):
-            code = cli.main(["test", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["test", *argv], cfg,
+                       mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
+                       mock.patch.object(papyrus_log, "log_path", return_value=self.log))
 
     # --- listing and readiness ---------------------------------------------------------------------
     def test_list_needs_no_game(self):

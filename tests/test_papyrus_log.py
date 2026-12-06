@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, papyrus_log  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 
 # Like the Mod Dev profile's files on the PC (4 Dec 2026): Windows line ends, no [Papyrus] in the custom ini.
 CUSTOM = "[General]\r\nsLocalSavePath=__MO_Saves\\\r\nbUseMyGamesDirectory=1\r\n"
@@ -107,14 +107,10 @@ class Switch(unittest.TestCase):
 class Command(unittest.TestCase):
     def run_cli(self, *argv, running=()):
         folder = profile()
-        cfg = config.Config()
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(papyrus_log, "profile_dir", return_value=folder), \
-                mock.patch.object(papyrus_log, "running", side_effect=lambda exe: exe in running), \
-                redirect_stdout(buf):
-            code = cli.main(["papyrus-log", *argv])
-        return code, buf.getvalue(), folder
+        code, text = run_mpm(["papyrus-log", *argv], config.Config(),
+                             mock.patch.object(papyrus_log, "profile_dir", return_value=folder),
+                             mock.patch.object(papyrus_log, "running", side_effect=lambda exe: exe in running))
+        return code, text, folder
 
     def test_on(self):
         code, text, folder = self.run_cli("on")

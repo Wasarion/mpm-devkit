@@ -1,18 +1,16 @@
 """mpm setup: finds what it can on this PC, asks for the rest, shows it all, and writes mpm.local.json
 only when told to (a yes, or --apply)."""
-import io
 import json
 import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, setup  # noqa: E402
+from mpm import config, setup  # noqa: E402
 from mpm.commands import setup as setup_command  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 
 ENV = {"USERNAME": "qxuser7", "COMPUTERNAME": "qxbox9", "USERPROFILE": "C:\\Users\\qxuser7"}
 
@@ -187,18 +185,15 @@ class Command(unittest.TestCase):
         """mpm setup on the fake PC; answers: what a person types (None: no keyboard, as when Claude runs it)."""
         if existing is not None:
             write(pc.file, existing)
-        buf = io.StringIO()
         typed = iter(answers or [])
-        with mock.patch.object(config, "load", return_value=config.Config(backups=pc.backups)), \
-                mock.patch.object(config, "LOCAL_FILE", pc.file), \
-                mock.patch.object(setup, "this_pc", return_value=pc.look()), \
-                mock.patch.object(setup_command, "interactive", return_value=answers is not None), \
-                mock.patch.object(setup_command, "make_shortcut", return_value="made") as shortcut, \
-                mock.patch.object(setup_command, "doctor_line", return_value="doctor: all found"), \
-                mock.patch("builtins.input", side_effect=lambda prompt="": next(typed)), redirect_stdout(buf):
-            code = cli.main(["setup", *argv])
-        self.shortcut = shortcut
-        return code, buf.getvalue()
+        self.shortcut = mock.Mock(return_value="made")
+        return run_mpm(["setup", *argv], config.Config(backups=pc.backups),
+                       mock.patch.object(config, "LOCAL_FILE", pc.file),
+                       mock.patch.object(setup, "this_pc", return_value=pc.look()),
+                       mock.patch.object(setup_command, "interactive", return_value=answers is not None),
+                       mock.patch.object(setup_command, "make_shortcut", self.shortcut),
+                       mock.patch.object(setup_command, "doctor_line", return_value="doctor: all found"),
+                       mock.patch("builtins.input", side_effect=lambda prompt="": next(typed)))
 
     def test_shows_and_writes_nothing_without_apply(self):
         pc = FakePC()

@@ -10,18 +10,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, mo2sync  # noqa: E402
-from mpm.commands import deploy as deploy_command, pull as pull_command  # noqa: E402
-from helpers import fake_repo, plugin, write  # noqa: E402
+from helpers import fake_repo, git, plugin, run_mpm, write  # noqa: E402
 
 WIP = "[WIP] Moth Priest - Test Book"
 RELEASED = "Moth Priest - Test Book"
 ESP = "Test Book.esp"
 SCRIPT_CRLF = b"Scriptname MPM_BookScript\r\nEvent OnRead()\r\nEndEvent\r\n"
-
-
-def git(root, *args):
-    subprocess.run(["git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                    "-c", "core.autocrlf=false", *args], check=True, capture_output=True)
 
 
 def read(path):
@@ -206,13 +200,9 @@ class Pull(unittest.TestCase):
 class Commands(unittest.TestCase):
     def run_cli(self, command, *argv, running=()):
         cfg = config.Config(backups=tempfile.mkdtemp(prefix="mpm-backups-"))
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2), \
-                mock.patch.object(mo2sync, "running", side_effect=lambda exe: exe in running), \
-                redirect_stdout(buf):
-            code = cli.main([command, *argv])
-        return code, buf.getvalue()
+        return run_mpm([command, *argv], cfg,
+                       mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
+                       mock.patch.object(mo2sync, "running", side_effect=lambda exe: exe in running))
 
     def setUp(self):
         self.repo = mods_repo()

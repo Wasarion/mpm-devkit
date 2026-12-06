@@ -10,8 +10,8 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, dialogue, dialogue_tests, ingame, mo2sync, papyrus_log  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import config, dialogue, dialogue_tests, ingame, mo2sync, papyrus_log  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 from test_ingame import FakeDevBench, mo2_instance  # noqa: E402
 
 PROMPT = "Have you seen any moths tonight?"
@@ -367,13 +367,9 @@ class Command(unittest.TestCase):
 
     def run_cli(self, *argv):
         cfg = config.Config(builds=self.builds, devbench=self.fake.url, screenshots=self.builds, mods_repo=self.repo)
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(mo2sync, "instance_mo2", return_value=mo2_instance()), \
-                mock.patch.object(papyrus_log, "log_path", return_value=self.log), \
-                redirect_stdout(buf):
-            code = cli.main(["test", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["test", *argv], cfg,
+                       mock.patch.object(mo2sync, "instance_mo2", return_value=mo2_instance()),
+                       mock.patch.object(papyrus_log, "log_path", return_value=self.log))
 
     def test_list_shows_the_tests_from_the_text(self):
         code, text = self.run_cli("dprobe", "--list")

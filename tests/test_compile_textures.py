@@ -1,18 +1,16 @@
 """mpm compile (Papyrus .psc -> .pex with the CK's compiler) and mpm textures (PNG -> DDS with texconv).
 The programs themselves are stood in for: these tests check what the kit asks them to do and what
 it does with what they make."""
-import io
 import os
 import struct
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, papyrus, pex, texconv  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import config, papyrus, pex, texconv  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 
 
 def wstr(text):
@@ -203,10 +201,7 @@ class Settings(unittest.TestCase):
 
 class Commands(unittest.TestCase):
     def run_cli(self, *argv, cfg):
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), redirect_stdout(buf):
-            code = cli.main(list(argv))
-        return code, buf.getvalue()
+        return run_mpm(argv, cfg)
 
     def test_compile_command(self):
         game, src, out = a_game(), tempfile.mkdtemp(), tempfile.mkdtemp()

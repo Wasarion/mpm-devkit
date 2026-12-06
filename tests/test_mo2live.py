@@ -1,7 +1,6 @@
 """mpm talking to the Moth Priest MO2 plugin while MO2 runs: hello (is it there, is it really MO2),
 get_status (the profile open now), refresh (after mpm deploy). A fake plugin stands in for MO2:
 it checks the token and makes the proof the same way the real one does."""
-import argparse
 import hashlib
 import hmac
 import io
@@ -13,7 +12,6 @@ import threading
 import unittest
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, ingame, mo2live, ready  # noqa: E402

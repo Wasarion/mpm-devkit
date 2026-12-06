@@ -314,28 +314,36 @@ class TriggerScript(unittest.TestCase):
         name, source = stages.trigger_script(s)
         self.assertEqual(name, "MPM_MQ_Quest_Triggers")
         self.assertTrue(source.startswith(f"Scriptname {name} extends Quest\n"))
-        self.assertIn("\tRegisterForSleep()\n\tRegisterForSingleUpdate(5.0)\nEndFunction", source)
-        # days: counted from when the script first sees the stage done
+        self.assertIn("\tRegisterForSleep()\n\tLook()\nEndFunction", source)
+        # the game wakes it in game hours, the way vanilla quests wait (MGCollegeLecturesQuestScript)
+        self.assertIn("Event OnUpdateGameTime()\n\tLook()\nEndEvent", source)
+        self.assertIn("\tIf wait > 0.0\n\t\tRegisterForSingleUpdateGameTime(wait)\n\tEndIf", source)
+        # days: counted from when the script first sees the stage done; it sleeps until then
         self.assertIn("Float Since10 = -1.0", source)
-        self.assertIn("\tIf GetStageDone(10) && GetStage() < 40\n\t\tIf Since10 < 0.0\n\t\t\tSince10 = now\n"
-                      "\t\tElseIf now - Since10 >= 3.0\n\t\t\tSetStage(40)\n", source)
-        # a time of day that runs past midnight, and only at a quiet moment
-        self.assertIn("If GetStageDone(10) && GetStage() < 20 && (hour >= 20.0 || hour < 5.0) && Quiet()\n"
-                      "\t\tSetStage(20)", source)
-        self.assertIn("\t; When time: 20:00 to 05:00, after stage 10, sets stage 20\n", source)
-        # a conversation isn't a quiet moment: SKSE's UI.IsMenuOpen sees it (IsInMenuMode() doesn't)
-        self.assertIn('UI.IsMenuOpen("Dialogue Menu")', source)
+        self.assertIn("\t\tIf GetStageDone(10) && GetStage() < 40\n\t\t\tIf Since10 < 0.0\n\t\t\t\tSince10 = now\n"
+                      "\t\t\tEndIf\n\t\t\tleft = (Since10 + 3.0 - now) * 24.0\n\t\t\tIf left <= 0.0\n"
+                      "\t\t\t\tSetStage(40)\n\t\t\t\tagain = True\n\t\t\tElse\n\t\t\t\twait = Sooner(wait, left)\n",
+                      source)
+        # a time of day that runs past midnight; outside it, the script sleeps until it starts
+        self.assertIn("\t\tIf GetStageDone(10) && GetStage() < 20\n\t\t\tIf hour >= 20.0 || hour < 5.0\n"
+                      "\t\t\t\tSetStage(20)\n\t\t\t\tagain = True\n\t\t\tElse\n"
+                      "\t\t\t\twait = Sooner(wait, HoursUntil(hour, 20.0))\n", source)
+        self.assertIn("\t\t; When time: 20:00 to 05:00, after stage 10, sets stage 20\n", source)
         # sleep
         self.assertIn("Event OnSleepStop(Bool abInterrupted)\n\t; When sleep: after stage 20, sets stage 30\n"
                       "\tIf GetStageDone(20) && GetStage() < 30\n\t\tSetStage(30)\n", source)
-        # it keeps watching only while a line can still set its stage
-        self.assertIn("If (GetStageDone(10) && GetStage() < 20) || (GetStageDone(10) && GetStage() < 40)\n"
-                      "\t\tRegisterForSingleUpdate(5.0)", source)
+
+    def test_the_watch_needs_no_skse_and_no_real_time_clock(self):
+        s, _ = parse(with_header(STAGES, TRIGGERS))
+        _, source = stages.trigger_script(s)
+        for word in ("UI.", "Quiet", "RegisterForSingleUpdate(", "Event OnUpdate()", "IsInMenuMode"):
+            self.assertNotIn(word, source)
 
     def test_a_time_within_one_day(self):
         s, _ = parse(with_header(STAGES, "When time: 09:30 to 14:00 after stage 10 sets stage 20\n"))
         _, source = stages.trigger_script(s)
-        self.assertIn("(hour >= 9.5 && hour < 14.0)", source)
+        self.assertIn("If hour >= 9.5 && hour < 14.0\n", source)
+        self.assertIn("HoursUntil(hour, 9.5)", source)
         self.assertNotIn("RegisterForSleep", source)
         self.assertNotIn("OnSleepStop", source)
 
@@ -344,6 +352,7 @@ class TriggerScript(unittest.TestCase):
         _, source = stages.trigger_script(s)
         self.assertNotIn("RegisterForSingleUpdate", source)
         self.assertNotIn("OnUpdate", source)
+        self.assertNotIn("Look()", source)
 
     def test_the_stages_waited_for_start_the_watch(self):
         s, _ = parse(with_header(STAGES, TRIGGERS))

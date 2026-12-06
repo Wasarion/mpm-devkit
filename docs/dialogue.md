@@ -261,16 +261,15 @@ When days: 3 after stage 10, sets stage 27
 ```
 
 - Each line waits until the quest has done its *after* stage. Then it sets its stage, if the quest hasn't reached it yet: once the player is at stage 30, the courier of stage 27 never comes.
-- `When time:` sets the stage at the first quiet moment between those hours: no fight, no menu open and no conversation. The hours may run past midnight (20:00 to 05:00) or not (09:30 to 14:00).
-- A conversation is seen through SKSE (`UI.IsMenuOpen("Dialogue Menu")`): the game's own way to ask (`Utility.IsInMenuMode()`) says False while the dialogue menu is open. So the mod needs SKSE.
+- `When time:` sets the stage between those hours. The hours may run past midnight (20:00 to 05:00) or not (09:30 to 14:00). Setting a stage needs no quiet moment, the way vanilla quests set theirs; a whisper or dream said at that stage still waits for one.
 - `When sleep:` sets the stage when the player wakes up.
 - `When days:` sets it that many game days (`1.5` works too) after the stage was done.
 - Both stages must be in the table, and the stage set has the higher number.
 - `build` writes one script for these lines, `<quest>_Triggers`, and puts it on the quest. The fragment of each *after* stage starts its watch.
-- While a line can still set its stage, the script looks at the clock every 5 seconds. Sleep needs no looking: the game tells the script when the player wakes.
+- The script doesn't keep looking at the clock. It asks the game to wake it when the next line's time comes, in game hours (`RegisterForSingleUpdateGameTime`, the way vanilla quests such as the College lectures wait), so waiting, sleeping and fast travel count. Sleep is the game's own event (`RegisterForSleep`, as the vanilla sleep quest). The script uses only the game's own Papyrus, no SKSE.
 - Take the lines out, and the next build takes the script off the quest.
 
-Tried in the game (6 Dec, Main Quest, Save 8, nothing saved): with the three lines above (setting 20, 25 and 27), stage 10 set at 18:00 stayed at 10. At 20:35 the quest went to 20. Sleeping 8 hours set 25. A day after stage 10 it went to 27.
+Tried in the game (6 Dec, Main Quest, nothing saved), with the script on game time and the lines setting 20, 25 and 27 (`When days: 1`): stage 10 set at 19:02; after waiting 2 hours the quest was at 20. Sleeping 8 hours set 25. At 18:02 the next day it was still 25; at 20:02 it was 27.
 
 `check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
 

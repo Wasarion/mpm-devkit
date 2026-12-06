@@ -18,7 +18,11 @@ starts. Miraak's vision plays its scene inside the FadeToBlack fades; a dream do
 Tried in the game on 6 Dec: a hand-written scene of two of Luna's lines showed both as the game's own
 subtitles, one after the other, each for its spoken length.
 
-SKSE is needed only to wait until no conversation is open (UI.IsMenuOpen).
+SKSE is used for one thing only, by choice (6 Dec): to wait until no conversation is open
+(UI.IsMenuOpen). Vanilla can't see one: the player's GetDialogueTarget() is None while they talk,
+IsInDialogueWithPlayer() needs to know who to ask, no condition function asks it, and a scene
+started during a conversation plays over it (all tried in the game). Waiting out a fight or a menu
+is plain Papyrus.
 """
 from __future__ import annotations
 

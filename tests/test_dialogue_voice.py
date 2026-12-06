@@ -79,6 +79,16 @@ class Lines(unittest.TestCase):
         self.assertIn("dialogue build", errors[0])
         self.assertIn("luna.md:", errors[0])
 
+    def test_each_line_says_where_its_voice_comes_from(self):
+        text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
+            "when: stage done 10", "voice: vanilla 0E0D45:Skyrim.esm\nwhen: stage done 10")
+        lines, errors = dialogue_voice.voice_lines(parsed(text), IDS)
+        self.assertEqual(errors, [])
+        # the vanilla line plays Bethesda's own file: nothing to record, nothing in the mod
+        self.assertEqual([(x.text, x.voice) for x in lines],
+                         [("It was my grandmother's.", "ai"), ("She kept it under the lamp.", "ai"),
+                          ("I told you already.", "actor")])
+
     def test_where_the_game_looks(self):
         lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
         self.assertEqual(dialogue_voice.game_path(PLUGIN, lines[0]),
@@ -147,6 +157,23 @@ class Script(unittest.TestCase):
         self.assertIn("## MPM_MQ_Hellos\n\n(greeting: said when the player starts talking to Luna)", page)
         self.assertNotIn("> Player: \n", page)
 
+    def test_only_actor_lines_on_the_actors_page(self):
+        text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
+            "when: stage done 10", "voice: ai\nwhen: stage done 10")
+        lines, _ = dialogue_voice.voice_lines(parsed(text), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        made = dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("**1.** I told you already.", page)
+        self.assertNotIn("grandmother", page)
+        self.assertIn("1 line,", page)
+        self.assertFalse(os.path.exists(os.path.join(out, "Shelur.md")))     # all her lines are AI: no page
+        self.assertNotIn(os.path.join(out, "Shelur.md"), made)
+        with open(os.path.join(out, "lines.csv"), encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r["voice"] for r in rows], ["ai", "ai", "actor", "ai"])   # mpm voice makes them all
+
     def test_refuses_to_overwrite(self):
         lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
         out = tempfile.mkdtemp(prefix="mpm-script-")
@@ -176,10 +203,10 @@ class Compare(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def a_mod(self, ids=True):
+    def a_mod(self, ids=True, text=GOOD):
         folder = tempfile.mkdtemp(prefix="mpm-dlgmod-")
         write(os.path.join(folder, "mod", PLUGIN), b"TES4")
-        write(os.path.join(folder, "dialogue", "luna.md"), GOOD.encode())
+        write(os.path.join(folder, "dialogue", "luna.md"), text.encode())
         if ids:
             import json
             write(os.path.join(folder, "dialogue", "ids.json"), json.dumps(IDS).encode())
@@ -200,6 +227,22 @@ class Command(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(made, "lines.csv")), out)
         self.assertIn("4 response(s) to record", out)
         self.assertIn("mpm voice", out)
+
+    def test_script_says_whose_voice(self):
+        text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
+            "when: stage done 10", "voice: vanilla 0E0D45:Skyrim.esm\nwhen: stage done 10")
+        code, out, _ = self.run_cmd("script", self.a_mod(text=text))
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 response(s) for an actor to record, 2 for an AI voice", out)
+        self.assertIn("1 line(s) play the game's own voice", out)
+
+    def test_check_counts_the_voices(self):
+        text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
+            "when: stage done 10", "voice: vanilla 0E0D45:Skyrim.esm\nwhen: stage done 10")
+        code, out, _ = self.run_cmd("check", self.a_mod(text=text))
+        self.assertEqual(code, 0, out)
+        self.assertIn("voices: 1 actor, 1 ai, 1 vanilla", out)
+        self.assertIn("3 response(s) have no voice file yet", out)    # the vanilla line needs none
 
     def test_script_needs_the_ids(self):
         code, out, _ = self.run_cmd("script", self.a_mod(ids=False))

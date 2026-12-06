@@ -41,6 +41,8 @@ It reads like a script:
            | stage not done 10 | global <editor ID> = 1 (any of the comparisons)
     then:  stage 40          (sets the quest's stage when the line ends)
     flags: once, goodbye     (said only once; ends the conversation)
+    voice: actor | ai | vanilla 0E0D45:Skyrim.esm
+                             (where its voice comes from; actor when it's left out: see VOICES)
 - Before the first topic, any text is a note for the reader. Inside topics, a line the reader
   doesn't know is an error: a typo must never become a silently wrong condition.
   An HTML comment on its own line (<!-- ... -->) is skipped anywhere.
@@ -58,6 +60,10 @@ EDITOR_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 FORM_KEY = re.compile(r"^[0-9A-Fa-f]{6}:[^:|]+\.(esm|esp|esl)$", re.I)   # a record in a master: 01A6B1:Skyrim.esm
 OPS = ("!=", "<=", ">=", "=", "<", ">")
 FLAGS = ("once", "goodbye")
+# Where a line's voice comes from. actor: recorded by a person (a stand-in until then); ai: made by a
+# speech program (so the mod's page can say it has AI voices); vanilla: a line of the game's own, whose
+# voice the line plays (the CK's shared line), so nothing of Bethesda's is in the mod.
+VOICES = ("actor", "ai", "vanilla")
 MAX_STAGE = 65535   # a quest stage's index is 16 bits
 PREFIX = "MPM_"     # every record we make starts with it
 
@@ -100,6 +106,9 @@ class Line:
     then_stage: int | None = None
     then_line: int = 0          # the file line of its 'then:'
     flags: set = field(default_factory=set)
+    voice: str = "actor"        # see VOICES
+    vanilla: str = ""           # for voice "vanilla": the game's line, as a form key (0E0D45:Skyrim.esm)
+    voice_line: int = 0         # the file line of its 'voice:'
 
 
 @dataclass
@@ -156,6 +165,24 @@ def _text_problem(text: str) -> str:
         text.encode("cp1252")
     except UnicodeEncodeError:
         return "has letters a plugin can't hold (only Western European ones)"
+    return ""
+
+
+def _voice(line: Line, value: str, n: int) -> str:
+    """Reads 'voice:' into the line; an error text, or "" when it's fine."""
+    if line.voice_line:
+        return "a line has one voice ('voice:' twice)"
+    words = value.split()
+    kind = words[0].lower() if words else ""
+    if kind not in VOICES:
+        return f"'{value}' isn't a voice the kit knows: {', '.join(VOICES[:2])} or 'vanilla <form key>'"
+    if kind == "vanilla":
+        if len(words) != 2 or not FORM_KEY.match(words[1]):
+            return "'voice: vanilla' needs the game's line as a form key, like 'voice: vanilla 0E0D45:Skyrim.esm'"
+        line.vanilla = words[1]
+    elif len(words) != 1:
+        return f"'voice: {kind}' takes nothing after it (only a vanilla line has a form key)"
+    line.voice, line.voice_line = kind, n
     return ""
 
 
@@ -243,7 +270,7 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
         key, colon, value = s.partition(":")
         key_low = key.strip().lower()
         value = value.strip()
-        if key_low in ("when", "then", "flags"):
+        if key_low in ("when", "then", "flags", "voice"):
             if current is None:
                 error(n, f"'{key_low}:' comes before any line it could belong to")
                 continue
@@ -268,6 +295,10 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
                 else:
                     current.then_stage = int(m.group(1))
                     current.then_line = n
+            elif key_low == "voice":
+                why = _voice(current, value, n)
+                if why:
+                    error(n, why)
             else:
                 for word in (w.strip().lower() for w in value.split(",")):
                     if word not in FLAGS:
@@ -277,7 +308,7 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             continue
         speaker = key.strip()
         if not colon or (" " in speaker and speaker not in d.speakers):
-            error(n, f"'{s[:40]}' isn't a line the kit knows: '<Speaker>: ...', 'when:', 'then:' or 'flags:'")
+            error(n, f"'{s[:40]}' isn't a line the kit knows: '<Speaker>: ...', 'when:', 'then:', 'flags:' or 'voice:'")
             continue
         if speaker not in d.speakers:
             error(n, f"'{speaker}' isn't in the speaker table")
@@ -296,7 +327,7 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
         if current is None:
             current = Line(speaker, n)
             topic.lines.append(current)
-        elif current.conditions or current.then_stage is not None or current.flags:
+        elif current.conditions or current.then_stage is not None or current.flags or current.voice_line:
             error(n, "a new line starts after a blank line (this one follows the last one's 'when:')")
             continue
         elif current.speaker != speaker:

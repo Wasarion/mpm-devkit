@@ -89,6 +89,40 @@ class Reader(unittest.TestCase):
         self.assertTrue(GOOD.splitlines()[d.topics[0].lines[1].line - 1].startswith("Luna: I told you"))
 
 
+class Voices(unittest.TestCase):
+    """'voice:' says where a line's voice comes from: an actor (the default), an AI voice, or a vanilla line."""
+
+    def test_an_actor_by_default(self):
+        for line in (x for t in read(GOOD)[0].topics for x in t.lines):
+            self.assertEqual((line.voice, line.vanilla), ("actor", ""))
+
+    def test_ai_and_actor(self):
+        text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
+            "global MPM_MQ_ActiveCompanion = 1\n", "global MPM_MQ_ActiveCompanion = 1\nvoice: Actor\n")
+        d, problems = read(text)
+        self.assertEqual(messages(problems), [])
+        self.assertEqual([x.voice for x in d.topics[0].lines], ["ai", "actor"])
+
+    def test_a_vanilla_line(self):
+        d, problems = read(GOOD.replace("when: stage done 10", "voice: vanilla 0E0D45:Skyrim.esm\nwhen: stage done 10"))
+        self.assertEqual(messages(problems), [])
+        line = d.topics[1].lines[0]
+        self.assertEqual((line.voice, line.vanilla), ("vanilla", "0E0D45:Skyrim.esm"))
+
+    def test_refusals(self):
+        def errs(new):
+            return messages(read(GOOD.replace("when: stage done 10", new + "\nwhen: stage done 10"))[1])
+        self.assertTrue(any("robot" in e and "actor, ai" in e for e in errs("voice: robot")), errs("voice: robot"))
+        self.assertTrue(any("form key" in e for e in errs("voice: vanilla")))
+        self.assertTrue(any("form key" in e for e in errs("voice: vanilla Skyrim.esm")))
+        self.assertTrue(any("twice" in e for e in errs("voice: ai\nvoice: actor")))
+        self.assertTrue(any("form key" in e for e in errs("voice: ai 0E0D45:Skyrim.esm")))
+
+    def test_a_new_line_after_voice_needs_a_blank_line(self):
+        bad = GOOD.replace("Luna: She kept it under the lamp.", "voice: ai\nLuna: She kept it under the lamp.")
+        self.assertTrue(any("blank line" in e for e in messages(read(bad)[1])))
+
+
 class Refusals(unittest.TestCase):
     def errors_for(self, text):
         return messages(read(text)[1])

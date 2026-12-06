@@ -159,9 +159,10 @@ def line_keys(topic):
         yield line, key + (f"|{seen[key]}" if seen[key] > 1 else "")
 
 
-def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
+def plan(text_dir: str, dialogues: list, ids: dict, quests=(), find_book=None) -> Result:
     """What to write into the text for these dialogues and stage tables (mpm/stages.py).
-    ids: what ids.json had (key -> hex)."""
+    ids: what ids.json had (key -> hex). find_book: for a 'When read:' book the plugin hasn't got,
+    editor ID or form key -> (path in the text, its YAML, its plugin) from another plugin, or None."""
     r = Result(ids=dict(ids))   # every ID ids.json had stays in it, so none is ever given to another record
     plugin, light, records = read_text(text_dir)
     by_eid = {rec.editor_id: rec for rec in records.values() if rec.editor_id}
@@ -250,6 +251,7 @@ def plan(text_dir: str, dialogues: list, ids: dict, quests=()) -> Result:
             r.files[rel] = quest_text(old, st, quest_id, plugin, r.scripts, resolve(st), r.notes)
         except ValueError as e:
             r.errors.append(f"{st.file}: {e}")
+        _books_read(r, text_dir, st, fk(quest_id), plugin, find_book, masters)
 
     for d in dialogues:
         # the speakers and globals the lines name must be in the plugin (or be a master's form key)
@@ -382,6 +384,158 @@ def _put(blocks: list, key: str, text, order=None) -> None:
             blocks.insert(i, [key, text])
             return
     blocks.append([key, text])
+
+
+RECORD_HEAD = ("FormKey", "VersionControl", "EditorID", "Version2")   # what comes before a VMAD in a record
+_FORM_KEY_IN = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{6}:(.+?\.(?:esm|esp|esl))(?=\s*$|,)", re.M | re.I)
+
+
+def read_script_name(quest: str) -> str:
+    return f"{quest}_SetStageOnRead"
+
+
+def read_script(quest: str) -> str:
+    """The Papyrus source of the script a 'When read:' book gets: it sets a stage of the quest when read,
+    if the quest hasn't reached it yet (and so starts a quest that isn't running)."""
+    name = read_script_name(quest)
+    return (f"Scriptname {name} extends ObjectReference\n"
+            "{Sets a stage of the quest when the player reads this book. Made by mpm dialogue build from the\n"
+            " quest's stages.md ('When read:'); a change here is lost at the next build.}\n\n"
+            "Quest Property QuestToSet Auto\n"
+            "Int Property StageToSet Auto\n\n"
+            "Event OnRead()\n"
+            "\tIf QuestToSet.GetStage() < StageToSet\n"
+            "\t\tQuestToSet.SetStage(StageToSet)\n"
+            "\tEndIf\n"
+            "EndEvent\n")
+
+
+def set_record_script(text: str, name: str, entry) -> str:
+    """A record's YAML with the script 'name' in its VirtualMachineAdapter set to entry (its lines, from
+    '  - Name: ...'), or taken off when entry is None. The record's other scripts stay."""
+    blocks = _blocks(text)
+    vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), None)
+    rest, items, in_scripts = [], [], False
+    for line in (vmad.splitlines(keepends=True)[1:] if vmad else []):
+        if line.rstrip() == "  Scripts:":
+            in_scripts = True
+        elif in_scripts and line.startswith("  - "):
+            items.append(line)
+        elif in_scripts and line.startswith("    ") and items:
+            items[-1] += line
+        else:
+            in_scripts = False
+            rest.append(line)
+    items = [x for x in items if x.split("\n", 1)[0].strip() != f"- Name: {name}"]
+    if entry:
+        items.append(entry)
+    new = ("VirtualMachineAdapter:\n" + "".join(rest) + ("  Scripts:\n" + "".join(items) if items else "")
+           if items or rest else None)
+    if vmad is not None:
+        _put(blocks, "VirtualMachineAdapter", new)
+    elif new:
+        at = next((i for i, (k, _) in enumerate(blocks) if k not in RECORD_HEAD), len(blocks))
+        blocks.insert(at, ["VirtualMachineAdapter", new])
+    return "".join(t if t.endswith("\n") else t + "\n" for _, t in blocks)
+
+
+def add_masters(head: str, plugins: list) -> tuple:
+    """(the plugin's RecordData.yaml with these plugins added to its masters, the ones added)."""
+    have = {m.lower() for m in re.findall(r"^  - Master:\s*(.+?)\s*$", head, re.M)}
+    added = [p for p in dict.fromkeys(plugins) if p.lower() not in have]
+    if not added:
+        return head, []
+    entries = "".join(f"  - Master: {p}\n    FileSize: 0\n" for p in added)
+    lines = head.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    start = next((i for i, x in enumerate(lines) if x.rstrip() == "ModHeader:"), None)
+    if start is None:
+        raise ValueError("the plugin's RecordData.yaml has no ModHeader")
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith(" ") or not lines[end].strip()):
+        end += 1
+    refs = next((i for i in range(start + 1, end) if lines[i].rstrip() == "  MasterReferences:"), None)
+    if refs is not None:
+        at = refs + 1
+        while at < end and lines[at].startswith(("  - ", "    ")):
+            at += 1
+        lines.insert(at, entries)
+    else:
+        at = next((i for i in range(start + 1, end) if lines[i].startswith(("  OverriddenForms:", "  INTV:",
+                                                                             "  INCC:"))), end)
+        lines.insert(at, "  MasterReferences:\n" + entries)
+    return "".join(lines), added
+
+
+def _book_files(text_dir: str) -> list:
+    """(path in the text, YAML) of every book record in the plugin's text: its own and its overrides."""
+    out = []
+    folder = os.path.join(text_dir, "Books")
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if name.endswith(".yaml"):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                out.append((f"Books/{name}", f.read()))
+    return out
+
+
+def is_book(text: str, book: str) -> bool:
+    if dialogue.FORM_KEY.match(book):
+        m = _FORMKEY.search(text)
+        number, master = book.split(":", 1)
+        return bool(m) and m.group(1).upper() == number.upper() and m.group(2).lower() == master.lower()
+    m = _EDITORID.search(text)
+    return bool(m) and m.group(1) == book
+
+
+def _books_read(r, text_dir: str, st, quest_fk: str, plugin: str, find_book, masters: set) -> None:
+    """The 'When read:' books of a stage table: each gets the quest's read script (a book from another
+    plugin is copied in as an override, and its plugin becomes a master); books in the plugin that have
+    the script but no line any more lose it."""
+    name = read_script_name(st.quest)
+    ours = _book_files(text_dir)
+    done = set()
+    for start in st.read_starts:
+        found = next(((rel, text) for rel, text in ours if is_book(text, start.book)), None)
+        source = None
+        if found is None and find_book:
+            got = find_book(start.book)
+            if got:
+                found, source = got[:2], got[2]
+        if found is None:
+            r.errors.append(f"{st.file}:{start.line}: the book {start.book} isn't in {plugin} or the mods repo's "
+                            "other plugins. Give its form key; for a book of the game's own (Skyrim.esm...), copy it "
+                            f"into {plugin} in xEdit first (Copy as override), then build again")
+            continue
+        rel, text = found
+        entry = (f"  - Name: {name}\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptObjectProperty\n      Name: QuestToSet\n"
+                 f"      Object: {quest_fk}\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n"
+                 f"      Data: {start.stage}\n")
+        r.files[rel] = set_record_script(text, name, entry)
+        r.scripts[name] = read_script(st.quest)
+        done.add(rel)
+        # the masters the copy needs: every plugin it names, the book's own plugin last
+        needed = [p for p in _FORM_KEY_IN.findall(text) if p.lower() != plugin.lower()]
+        needed = [p for p in needed if p.lower() != (source or "").lower()] + ([source] if source else [])
+        if needed:
+            head_now = r.files.get("RecordData.yaml")
+            if head_now is None:
+                with open(os.path.join(text_dir, "RecordData.yaml"), encoding="utf-8") as f:
+                    head_now = f.read()
+            head_new, added = add_masters(head_now, needed)
+            if added:
+                r.files["RecordData.yaml"] = head_new
+                masters.update(p.lower() for p in added)
+                r.notes.append(f"{plugin} gets {', '.join(added)} as master(s), for the book {start.book}: "
+                               "the plugin now needs them to load")
+    for rel, text in ours:
+        if rel not in done and re.search(rf"^  - Name: {re.escape(name)}\s*$", text, re.M):
+            r.files[rel] = set_record_script(text, name, None)
+            eid = _EDITORID.search(text)
+            r.notes.append(f"{eid.group(1) if eid else rel}: no 'When read:' line names it now, so {name} is taken "
+                           f"off it; the book's copy stays in {plugin} (remove it in xEdit if it isn't needed)")
 
 
 def _list(block: str) -> list:

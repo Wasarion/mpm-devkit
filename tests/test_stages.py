@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, dialogue, dialogue_build, stages  # noqa: E402
@@ -173,6 +174,33 @@ class StartAndAliases(unittest.TestCase):
         s, problems = parse(STAGES + "\n## Aliases\n\nNone yet.\n")
         self.assertEqual(errors(problems), [])
         self.assertEqual(s.aliases, [])
+
+
+LAMP = "Moth Priest - What the Lamp Saw.esp"
+READ = "When read: MPM_BookWhatTheLampSaw sets stage 10\n"
+
+
+def with_header(text, line):
+    return text.replace("Name: The Last Dusk\n", "Name: The Last Dusk\n" + line)
+
+
+class WhenRead(unittest.TestCase):
+    """Plan step 15b: reading a book sets a stage (and so starts the quest)."""
+
+    def test_a_book_sets_a_stage(self):
+        s, problems = parse(with_header(STAGES, READ + f"When read: 000801:{LAMP} sets stage 20\n"))
+        self.assertEqual(errors(problems), [])
+        self.assertEqual([(r.book, r.stage) for r in s.read_starts],
+                         [("MPM_BookWhatTheLampSaw", 10), (f"000801:{LAMP}", 20)])
+        self.assertEqual(stages.about(s), f"stage 10 when MPM_BookWhatTheLampSaw is read; stage 20 when 000801:{LAMP} is read")
+
+    def test_mistakes(self):
+        for line, word in (("When read: MPM_BookWhatTheLampSaw\n", "When read"),
+                           ("When read: a book sets stage 10\n", "When read"),
+                           ("When read: MPM_BookWhatTheLampSaw sets stage 15\n", "15"),
+                           (READ + READ, "twice")):
+            _, problems = parse(with_header(STAGES, line))
+            self.assertTrue(any(word in e for e in errors(problems)), (line, errors(problems)))
 
 
 class Folder(unittest.TestCase):
@@ -415,6 +443,91 @@ class Build(unittest.TestCase):
         r = self.build(t, stages_text=text, dialogue_text=None)
         self.assertTrue(any("What the Lamp Saw" in e and "master" in e for e in r.errors), r.errors)
 
+    # The Lamp Book's book, the way Spriggit writes it in its own plugin's text (shortened).
+    BOOK_REL = f"Books/MPM_BookWhatTheLampSaw - 000800_{LAMP}.yaml"
+    BOOK = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nObjectBounds:\n  First: -6, -9, 0\n"
+            "Name:\n  TargetLanguage: English\n  Value: What the Lamp Saw\nKeywords:\n- 0937A2:Skyrim.esm\n"
+            "InventoryArt: 0B7E3D:Dawnguard.esm\nValue: 50\n")
+    HEAD = ("SpriggitSource:\n  PackageName: Spriggit.Yaml.Skyrim\n  Version: 0.41\n"
+            f"ModKey: {PLUGIN}\nGameRelease: SkyrimSE\nModHeader:\n  Flags:\n  - Small\n  Author: SilentSilo45\n"
+            "  MasterReferences:\n  - Master: Skyrim.esm\n    FileSize: 0\n  INTV: 1\n")
+
+    def read_build(self, extra=None, stages_text=None, found=True):
+        asked = []
+
+        def find_book(book):
+            asked.append(book)
+            return (self.BOOK_REL, self.BOOK, LAMP) if found else None
+        files = {"RecordData.yaml": self.HEAD}
+        files.update(extra or {})
+        t = a_text(extra=files)
+        quests = [parse(stages_text or with_header(STAGES, READ))[0]]
+        r = dialogue_build.plan(t, [], {}, quests, find_book=find_book)
+        dialogue_build.write(t, r)
+        return t, r, asked
+
+    def test_a_book_in_another_plugin_gets_the_script_in_an_override(self):
+        t, r, asked = self.read_build()
+        self.assertEqual(r.errors, [])
+        self.assertEqual(asked, ["MPM_BookWhatTheLampSaw"])
+        book = read(os.path.join(t, *self.BOOK_REL.split("/")))
+        qid = r.ids["MPM_MQ_Quest"]
+        self.assertEqual(book, (
+            f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\n"
+            "VirtualMachineAdapter:\n  Scripts:\n  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
+            "    - MutagenObjectType: ScriptObjectProperty\n      Name: QuestToSet\n"
+            f"      Object: {qid}:{PLUGIN}\n"
+            "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 10\n"
+            "ObjectBounds:\n  First: -6, -9, 0\nName:\n  TargetLanguage: English\n  Value: What the Lamp Saw\n"
+            "Keywords:\n- 0937A2:Skyrim.esm\nInventoryArt: 0B7E3D:Dawnguard.esm\nValue: 50\n"))
+        # the book's plugin, and every plugin the copied record names, become masters
+        head = read(os.path.join(t, "RecordData.yaml"))
+        self.assertIn("  MasterReferences:\n  - Master: Skyrim.esm\n    FileSize: 0\n  - Master: Dawnguard.esm\n"
+                      f"    FileSize: 0\n  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n", head)
+        self.assertTrue(any(LAMP in n and "master" in n for n in r.notes), r.notes)
+        script = r.scripts["MPM_MQ_Quest_SetStageOnRead"]
+        self.assertIn("Scriptname MPM_MQ_Quest_SetStageOnRead extends ObjectReference", script)
+        self.assertIn("Event OnRead()", script)
+        self.assertIn("QuestToSet.SetStage(StageToSet)", script)
+
+    def test_an_override_there_keeps_its_other_scripts_and_ours_is_replaced(self):
+        there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
+                 "  - Name: defaultDisableHavokOnLoad\n  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 20\n"
+                 "ObjectBounds:\n  First: -6, -9, 0\n")
+        head = self.HEAD.replace("  INTV: 1\n", f"  - Master: {LAMP}\n    FileSize: 0\n  INTV: 1\n")
+        t, r, asked = self.read_build({self.BOOK_REL: there, "RecordData.yaml": head})
+        self.assertEqual(r.errors, [])
+        self.assertEqual(asked, [])                       # the plugin's own copy is used
+        book = read(os.path.join(t, *self.BOOK_REL.split("/")))
+        self.assertIn("  Scripts:\n  - Name: defaultDisableHavokOnLoad\n  - Name: MPM_MQ_Quest_SetStageOnRead\n", book)
+        self.assertIn("      Data: 10\n", book)
+        self.assertNotIn("Data: 20", book)
+        self.assertEqual(book.count("MPM_MQ_Quest_SetStageOnRead"), 1)
+        self.assertFalse(any("master" in n for n in r.notes), r.notes)
+
+    def test_the_plugins_own_book(self):
+        own = f"Books/MPM_MQ_Diary - 000D80_{PLUGIN}.yaml"
+        t, r, asked = self.read_build({own: f"FormKey: 000D80:{PLUGIN}\nEditorID: MPM_MQ_Diary\nValue: 5\n"},
+                                      with_header(STAGES, "When read: MPM_MQ_Diary sets stage 20\n"))
+        self.assertEqual(r.errors, [])
+        self.assertEqual(asked, [])
+        self.assertIn("      Data: 20\nValue: 5\n", read(os.path.join(t, *own.split("/"))))
+
+    def test_a_book_that_cant_be_found(self):
+        _, r, _ = self.read_build(found=False)
+        self.assertTrue(any("MPM_BookWhatTheLampSaw" in e and "Copy as override" in e for e in r.errors), r.errors)
+
+    def test_the_line_taken_out_takes_our_script_off(self):
+        there = (f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nVirtualMachineAdapter:\n  Scripts:\n"
+                 "  - Name: MPM_MQ_Quest_SetStageOnRead\n    Properties:\n"
+                 "    - MutagenObjectType: ScriptIntProperty\n      Name: StageToSet\n      Data: 10\nValue: 50\n")
+        t, r, _ = self.read_build({self.BOOK_REL: there}, STAGES)
+        self.assertEqual(r.errors, [])
+        self.assertEqual(read(os.path.join(t, *self.BOOK_REL.split("/"))),
+                         f"FormKey: 000800:{LAMP}\nEditorID: MPM_BookWhatTheLampSaw\nValue: 50\n")
+        self.assertTrue(any("MPM_BookWhatTheLampSaw" in n and "xEdit" in n for n in r.notes), r.notes)
+
     def test_the_quest_id_is_kept_in_ids_json(self):
         t = a_text()
         r = self.build(t, ids={"MPM_MQ_Quest": "000950"})
@@ -447,6 +560,27 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("stages.md: quest MPM_MQ_Quest, 7 stage(s), 3 objective(s), 3 alias(es); "
                       "starts when a stage is set; main quest", out)
+
+    def test_the_book_is_found_in_the_mods_repos_other_plugins(self):
+        repo = tempfile.mkdtemp(prefix="mpm-repo-")
+        write(os.path.join(repo, "lamp-book", "mod", LAMP), b"TES4")
+        write(os.path.join(repo, "main-quest", "mod", PLUGIN), b"TES4")
+        write(os.path.join(repo, "main-menu", "README.md"), b"no plugin here")
+        turned = []
+
+        def to_text(_exe, plugin, out):
+            turned.append(os.path.basename(plugin))
+            write(os.path.join(out, "RecordData.yaml"), f"ModKey: {os.path.basename(plugin)}\n".encode())
+            if os.path.basename(plugin) == LAMP:
+                write(os.path.join(out, *Build.BOOK_REL.split("/")), Build.BOOK.encode())
+        cfg = config.Config(builds=tempfile.mkdtemp(), spriggit=sys.executable)
+        with mock.patch.object(dialogue_command.spriggit, "to_text", to_text):
+            find = dialogue_command._book_finder(cfg, repo, "main-quest", tempfile.mkdtemp())
+            self.assertEqual(find("MPM_BookWhatTheLampSaw"), (Build.BOOK_REL, Build.BOOK, LAMP))
+            self.assertEqual(find(f"000800:{LAMP}"), (Build.BOOK_REL, Build.BOOK, LAMP))
+            self.assertIsNone(find("MPM_Nothing"))
+            self.assertIsNone(find("0A1B2C:Skyrim.esm"))       # a game master is too big to turn into text
+        self.assertEqual(turned, [LAMP])                         # once each, never the mod's own plugin
 
     def test_check_finds_a_stage_the_quest_hasnt(self):
         code, out = self.run_cmd("check", self.a_mod(dialogue_text=GOOD.replace("then: stage 40", "then: stage 45")))

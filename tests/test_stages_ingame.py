@@ -1,18 +1,16 @@
 """mpm test's tests made from a quest's stage table (mpm/stages.py): each stage's objective shows in
 the game, the ones before it are marked done, and an "Ends" stage ends them all. Plan step 9b.
 Against a pretend DevBench whose quest runs the fragments the way the builder writes them."""
-import io
 import json
 import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, dialogue_tests, mo2sync, papyrus_log, stages  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import config, dialogue_tests, mo2sync, papyrus_log, stages  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 from test_ingame import FakeDevBench, mo2_instance  # noqa: E402
 from test_stages import STAGES  # noqa: E402
 
@@ -151,13 +149,9 @@ class Command(unittest.TestCase):
 
     def run_cli(self, *argv):
         cfg = config.Config(builds=self.builds, devbench=self.fake.url, screenshots=self.builds, mods_repo=self.repo)
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(mo2sync, "instance_mo2", return_value=mo2_instance()), \
-                mock.patch.object(papyrus_log, "log_path", return_value=self.log), \
-                redirect_stdout(buf):
-            code = cli.main(["test", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["test", *argv], cfg,
+                       mock.patch.object(mo2sync, "instance_mo2", return_value=mo2_instance()),
+                       mock.patch.object(papyrus_log, "log_path", return_value=self.log))
 
     def test_list_shows_the_stage_tests(self):
         code, text = self.run_cli("main-quest", "--list")

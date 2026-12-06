@@ -1,16 +1,14 @@
-import io
 import os
 import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, mo2sync, ready  # noqa: E402
+from mpm import config, mo2sync, ready  # noqa: E402
 from mpm.commands import doctor  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 from test_mo2sync import ESP, WIP, git, mo2, mods_repo, same_as_repo  # noqa: E402
 
 
@@ -141,13 +139,9 @@ class Checks(unittest.TestCase):
 @unittest.skipUnless(shutil.which("git"), "git isn't installed")
 class Command(unittest.TestCase):
     def run_cli(self, s):
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=s.cfg), \
-                mock.patch.object(mo2sync, "instance_mo2", return_value=s.mo2), \
-                mock.patch.object(ready, "running", side_effect=lambda exe: False), \
-                redirect_stdout(buf):
-            code = cli.main(["ready"])
-        return code, buf.getvalue()
+        return run_mpm(["ready"], s.cfg,
+                       mock.patch.object(mo2sync, "instance_mo2", return_value=s.mo2),
+                       mock.patch.object(ready, "running", return_value=False))
 
     def test_ready(self):
         code, text = self.run_cli(Setup())

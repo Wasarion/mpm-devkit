@@ -1,14 +1,11 @@
-import io
 import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
-from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, vanilla  # noqa: E402
-from helpers import bsa, write  # noqa: E402
+from mpm import config, vanilla  # noqa: E402
+from helpers import bsa, run_mpm, write  # noqa: E402
 
 
 def fake_game():
@@ -87,11 +84,7 @@ class Extract(unittest.TestCase):
 
 class Command(unittest.TestCase):
     def run_cli(self, game, *argv, builds=""):
-        buf = io.StringIO()
-        cfg = config.Config(game_dir=game, builds=builds)
-        with mock.patch.object(config, "load", return_value=cfg), redirect_stdout(buf):
-            code = cli.main(["vanilla", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["vanilla", *argv], config.Config(game_dir=game, builds=builds))
 
     def test_list_extracts_nothing(self):
         out = os.path.join(tempfile.mkdtemp(), "ref")

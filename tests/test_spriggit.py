@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, spriggit  # noqa: E402
-from helpers import fake_repo, write, fake_tools_run_on_windows  # noqa: E402
+from helpers import fake_repo, fake_tools_run_on_windows, run_mpm, write  # noqa: E402
 
 
 def setUpModule():
@@ -183,10 +183,7 @@ class Save(unittest.TestCase):
 
 class Command(unittest.TestCase):
     def run_cli(self, exe, *argv):
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=config.Config(spriggit=exe)), redirect_stdout(buf):
-            code = cli.main(["spriggit", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["spriggit", *argv], config.Config(spriggit=exe))
 
     def test_save(self):
         exe, _ = fake_spriggit()

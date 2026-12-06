@@ -208,7 +208,9 @@ The kit's own tests, from the kit's folder (the same command GitHub runs for eve
 py -W error::ResourceWarning -m unittest discover -s tests
 ```
 
-`-W error::ResourceWarning` turns a file left open into a failure. To include the checks against the real mods, set `MPM_MODS_REPO` to your clone of moth-priest-mods first (in PowerShell: `$env:MPM_MODS_REPO = "X:\Modding\Repos\moth-priest-mods"`). On GitHub they always run that way, followed by `release --check` on each mod.
+`-W error::ResourceWarning` turns a file left open into a failure. To include the checks against the real mods, set `MPM_MODS_REPO` to your clone of moth-priest-mods first (in PowerShell: `$env:MPM_MODS_REPO = "X:\Modding\Repos\moth-priest-mods"`). On GitHub they always run that way, followed by `release --check` on each mod, four times over: on Linux and on Windows, each with Python 3.12 (the oldest the kit supports) and 3.14. A few tests need Windows itself (how `mpm xedit` finds SSEEdit, for example): they run on the PC and in GitHub's Windows runs, and are skipped on Linux.
+
+Shared pieces for the tests are in `tests/helpers.py`: fake plugins, scripts, textures, archives and repos, `git` for a test repo, and `run_mpm`, which runs a command as you would and gives back its exit code and what it printed.
 
 ## Adding a command
 

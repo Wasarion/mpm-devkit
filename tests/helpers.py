@@ -1,4 +1,5 @@
-"""Small builders for the tests: fake plugins, scripts, textures and repos.
+"""Small builders for the tests: fake plugins, scripts, textures, archives and repos, and run_mpm to
+run a command as a person would and see what it printed.
 
 Everything here is made from scratch in the test. No Bethesda files.
 
@@ -8,6 +9,8 @@ start) make goes inside it, and it is removed when the run ends. Every test file
 temp folders imports this module. If a run is killed, only that one folder is left behind.
 """
 import atexit
+import contextlib
+import io
 import os
 import shutil
 import stat
@@ -182,9 +185,85 @@ def fake_repo(changelog="# Changelog\n\n## 1.2.0\n- Something.\n\n## 1.0.0\nFirs
     return root
 
 
+def run_mpm(argv, cfg, *patches) -> tuple:
+    """Runs `mpm <argv>` as `py mpm.py` would, with cfg as its settings (mpm.local.json isn't read), and
+    returns (exit code, what it printed). patches: more mock.patch(...) to have in place while it runs."""
+    from mpm import cli, config
+    printed = io.StringIO()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(config, "load", return_value=cfg))
+        for patch in patches:
+            stack.enter_context(patch)
+        stack.enter_context(contextlib.redirect_stdout(printed))
+        code = cli.main(list(argv))
+    return code, printed.getvalue()
+
+
+def git(root: str, *args) -> None:
+    """git in the repo at root, as a test user (never the PC's own name), with no signing and no line-ending changes."""
+    subprocess.run(["git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], check=True, capture_output=True)
+
+
+def _lz4_more(out: bytearray, n: int) -> None:
+    """A length of 15 or more: the 15 is in the token, the rest follows as bytes of 255 and one smaller byte."""
+    n -= 15
+    while n >= 255:
+        out.append(255)
+        n -= 255
+    out.append(n)
+
+
+def _lz4_sequence(out: bytearray, literals: bytes, offset: int = 0, length: int = 0) -> None:
+    """One sequence: token, literal length, literals, then (unless it's the last) offset and match length."""
+    match = length - 4 if offset else 0
+    out.append(min(len(literals), 15) << 4 | min(match, 15))
+    if len(literals) >= 15:
+        _lz4_more(out, len(literals))
+    out += literals
+    if offset:
+        out += struct.pack("<H", offset)
+        if match >= 15:
+            _lz4_more(out, match)
+
+
+def lz4_block(data: bytes) -> bytes:
+    """LZ4-compress one block. A small, slow compressor, written for the tests from the format description
+    (github.com/lz4/lz4, doc/lz4_Block_format.md): it looks for the last place the next 4 bytes were seen
+    and makes the match as long as it goes. As the format asks, the last 5 bytes are always literals and
+    the last match starts at least 12 bytes before the end."""
+    out, seen = bytearray(), {}
+    pos = anchor = 0
+    while pos + 12 <= len(data):
+        key = data[pos:pos + 4]
+        before = seen.get(key)
+        seen[key] = pos
+        if before is None or pos - before > 0xFFFF:
+            pos += 1
+            continue
+        length = 4
+        while pos + length < len(data) - 5 and data[before + length] == data[pos + length]:
+            length += 1
+        _lz4_sequence(out, data[anchor:pos], pos - before, length)
+        pos = anchor = pos + length
+    _lz4_sequence(out, data[anchor:])
+    return bytes(out)
+
+
+def lz4_frame(data: bytes, block_size: int = 0x10000, stored=False) -> bytes:
+    """An LZ4 frame (doc/lz4_Frame_format.md) of blocks of block_size bytes, each compressed on its own
+    (or kept as it is, with stored=True). No checksums; the header checksum byte is left 0 (the kit skips it)."""
+    frame = bytearray(struct.pack("<I", 0x184D2204) + bytes([0x60, 0x40, 0]))   # version 1, independent blocks; 64 KB
+    for at in range(0, len(data), block_size):
+        piece = data[at:at + block_size]
+        body = piece if stored else lz4_block(piece)
+        frame += struct.pack("<I", len(body) | (0x80000000 if stored else 0)) + body
+    return bytes(frame + struct.pack("<I", 0))
+
+
 def bsa(files: dict, compress=()) -> bytes:
     """A small SSE (v105) archive. files: {"folder\\\\name.ext": bytes}. Paths in compress
-    are stored as LZ4 frames (with one stored block, which the reader supports)."""
+    are stored LZ4-compressed (lz4_frame)."""
     folders = {}
     for path, data in files.items():
         folder, name = path.replace("/", "\\").rsplit("\\", 1)
@@ -201,9 +280,7 @@ def bsa(files: dict, compress=()) -> bytes:
         recs = []
         for name, data, packed in folders[f]:
             if packed:
-                frame = struct.pack("<I", 0x184D2204) + bytes([0x40, 0x40, 0]) + \
-                    struct.pack("<I", 0x80000000 | len(data)) + data + struct.pack("<I", 0)
-                stored = struct.pack("<I", len(data)) + frame
+                stored = struct.pack("<I", len(data)) + lz4_frame(data)
                 size = len(stored) | 0x40000000   # opposite of the archive default (uncompressed)
             else:
                 stored, size = data, len(data)

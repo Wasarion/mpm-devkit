@@ -13,9 +13,9 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, doctor, journal, studio, testrun  # noqa: E402
+from mpm import config, doctor, journal, studio, testrun  # noqa: E402
 from mpm.commands import studio as studio_command  # noqa: E402
-from helpers import fake_repo, plugin, write  # noqa: E402
+from helpers import fake_repo, run_mpm, write  # noqa: E402
 
 OURS = ("[12/05/2026 - 10:24:01AM] error: Cannot call Cast() on a None object, aborting function call\r\n"
         "stack:\r\n\t[Active effect 1].MPM_DuskDreamsEffect.OnEffectStart() - \"MPM_DuskDreamsEffect.psc\" Line 12\r\n")
@@ -238,13 +238,11 @@ class Server(unittest.TestCase):
 class Command(unittest.TestCase):
     def run_cli(self, *argv):
         cfg = config.Config(journal=tempfile.mkdtemp(prefix="mpm-journal-"))
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), \
-                mock.patch.object(studio_command.webbrowser, "open") as browser, \
-                mock.patch.object(studio_command, "serve", side_effect=KeyboardInterrupt), \
-                redirect_stdout(buf):
-            code = cli.main(["studio", *argv])
-        return code, buf.getvalue(), browser
+        browser = mock.Mock()
+        code, text = run_mpm(["studio", *argv], cfg,
+                             mock.patch.object(studio_command.webbrowser, "open", browser),
+                             mock.patch.object(studio_command, "serve", side_effect=KeyboardInterrupt))
+        return code, text, browser
 
     def test_starts_opens_the_browser_and_stops_with_ctrl_c(self):
         code, text, browser = self.run_cli("--port", "0")

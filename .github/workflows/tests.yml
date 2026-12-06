@@ -1,6 +1,7 @@
 name: Tests
 
 # The kit's tests, then `release --check` on the real mods (moth-priest-mods, checked out next to the kit).
+# They run four times: on Linux and on Windows (the PC), each with Python 3.12 and 3.14 (the PC's).
 on:
   pull_request:
   push:
@@ -11,7 +12,13 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # one failing run doesn't stop the others: we see every one that fails
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12", "3.14"]
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -21,12 +28,13 @@ jobs:
           fetch-depth: 0   # with the release tags, so `release --check` can compare masters with the last release
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Unit tests
         env:
           MPM_MODS_REPO: mods
         run: python -W error::ResourceWarning -m unittest discover -s tests -v
       - name: Check the real mods
+        shell: bash   # the same loop on Windows (Git's bash)
         run: |
           for mod in main-menu lamp-book duskwing-moth; do
             python mpm.py release "mods/$mod" --check

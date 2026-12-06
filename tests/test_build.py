@@ -1,16 +1,14 @@
-import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import build, cli, config  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import build, config  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 from test_mo2sync import git, mods_repo, read  # noqa: E402
 
 # A source script like the mods' own: writes its file into the out folder it's given.
@@ -52,10 +50,7 @@ class Build(unittest.TestCase):
 
     def run_cli(self, *argv, mods_repo=""):
         cfg = config.Config(builds=self.builds, mods_repo=mods_repo, game_dir=os.path.join(self.repo, "game"))
-        buf = io.StringIO()
-        with mock.patch.object(config, "load", return_value=cfg), redirect_stdout(buf):
-            code = cli.main(["build", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["build", *argv], cfg)
 
     def out(self, *rel):
         return os.path.join(self.book, "mod", *rel)

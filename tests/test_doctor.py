@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, doctor, mo2sync, papyrus  # noqa: E402
-from helpers import write  # noqa: E402
+from helpers import run_mpm, write  # noqa: E402
 
 ENV = {"USERNAME": "qxuser7", "COMPUTERNAME": "qxbox9", "LOCALAPPDATA": ""}
 SDKS = "8.0.404 [X:\\dotnet\\sdk]\n10.0.100 [X:\\dotnet\\sdk]\n"
@@ -315,17 +315,13 @@ class Deep(unittest.TestCase):
 
 class Command(unittest.TestCase):
     def run_cli(self, pc, *argv):
-        buf = io.StringIO()
         real = doctor.findings
 
         def findings(cfg, deep=True, **kw):
             return real(cfg, deep=deep, env=ENV, which=pc.which.get, run=pc.run, places=lambda: [pc.desktop],
                         instance_dir=pc.instance, roots=[pc.tools], python=pc.version, pythonw=pc.mo2_exe,
                         spriggit_version=lambda exe: "0.41.0")
-        with mock.patch.object(config, "load", return_value=pc.cfg), \
-                mock.patch.object(doctor, "findings", side_effect=findings), redirect_stdout(buf):
-            code = cli.main(["doctor", *argv])
-        return code, buf.getvalue()
+        return run_mpm(["doctor", *argv], pc.cfg, mock.patch.object(doctor, "findings", side_effect=findings))
 
     def test_all_found(self):
         code, text = self.run_cli(FakePC())

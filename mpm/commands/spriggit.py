@@ -33,8 +33,8 @@ def add_arguments(p):
 def run(args, cfg) -> int:
     exe = cfg.spriggit
     if not exe or not os.path.isfile(exe):
-        print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
-        return 1
+        print("Refused: Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
+        return 2
     try:
         if args.action == "save":
             made = spriggit.save(exe, os.path.abspath(args.mod), force=args.force)

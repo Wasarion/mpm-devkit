@@ -459,11 +459,22 @@ def write(text_dir: str, result: Result) -> None:
             f.write(text)
 
 
+class IdsError(ValueError):
+    """ids.json can't be read: the message says which file and how to fix it."""
+
+
 def load_ids(path: str) -> dict:
     if not os.path.isfile(path):
         return {}
+    how = f"fix it, or take it back as it was with: git checkout -- \"{path}\""
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        try:
+            ids = json.load(f)
+        except json.JSONDecodeError as e:
+            raise IdsError(f"{path} isn't valid JSON ({e.msg} at line {e.lineno}): {how}") from None
+    if not isinstance(ids, dict):
+        raise IdsError(f"{path} should be editor IDs and form IDs between {{ }}: {how}")
+    return ids
 
 
 def save_ids(path: str, ids: dict, apply: bool) -> bool:

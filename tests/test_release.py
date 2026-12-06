@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stdout
@@ -224,6 +225,18 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertFalse(os.path.exists(os.path.join(root, "out")))
         self.assertIn("1.2.0", text)
+
+    def test_not_a_mod_folder_is_a_refusal(self):
+        code, text = self.run_cli("release", tempfile.mkdtemp())
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused:", text)
+
+    def test_zips_already_there_are_a_refusal(self):
+        root = fake_repo()
+        self.assertEqual(self.run_cli("release", os.path.join(root, "book"))[0], 0)
+        code, text = self.run_cli("release", os.path.join(root, "book"))
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused:", text)
 
     def test_errors_stop_the_build(self):
         root = fake_repo()

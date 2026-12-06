@@ -8,6 +8,7 @@ folder per voice type with the recorded .wav files:
 Out come the game's voice files, where the game looks for them:
     <mod folder>\\Sound\\Voice\\<Plugin.esp>\\FemaleNord\\MPFollower_Greet_00000801_1.fuz
 Runs on the PC with the game (it uses the Creation Kit's LipGen tools).
+Exit codes: 0 done, 1 a line failed, 2 refused (no game folder, files already there without --force).
 """
 import os
 
@@ -29,13 +30,16 @@ def add_arguments(p):
 
 def run(args, cfg) -> int:
     if not cfg.game_dir:
-        print("The game folder isn't known: set game_dir in mpm.local.json (see `mpm doctor`).")
-        return 1
+        print("Refused: the game folder isn't known: set game_dir in mpm.local.json (see `mpm doctor`).")
+        return 2
     try:
         lines = voice.read_lines(os.path.join(args.recordings, "lines.csv"))
         made = voice.make(lines, args.recordings, os.path.abspath(args.out), args.plugin, cfg.game_dir,
                           force=args.force, bitrate=args.bitrate, language=args.language,
                           keep_wav_lip=args.with_wav_lip)
+    except FileExistsError as e:
+        print(f"Refused: {e}")
+        return 2
     except (OSError, ValueError, RuntimeError) as e:
         print(e)
         return 1

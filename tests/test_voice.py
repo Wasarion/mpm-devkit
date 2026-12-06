@@ -198,7 +198,8 @@ class Command(unittest.TestCase):
         buf = io.StringIO()
         with mock.patch.object(config, "load", return_value=config.Config()), redirect_stdout(buf):
             code = cli.main(["voice", recordings(), "--plugin", "A.esp", "--out", tempfile.mkdtemp()])
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 2)      # a missing setting is a refusal: nothing was done
+        self.assertIn("Refused:", buf.getvalue())
 
 
 if __name__ == "__main__":

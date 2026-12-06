@@ -4,13 +4,19 @@ A command is a module there with:
     NAME = "release"            the word you type
     HELP = "one line of help"
     def add_arguments(parser)   its own options
-    def run(args, cfg) -> int   0 = fine, 1 = problems found
+    def run(args, cfg) -> int   0 = done, 1 = problems found (or a step failed),
+                                2 = refused, nothing done (it prints a line "Refused: <why>")
 New commands only add a file; this one never needs to change.
 Every run is written in the journal (mpm/journal.py), unless the command says RECORDED = False.
+An error the command doesn't expect never shows a traceback: see _guarded.
 """
 import argparse
 import importlib
+import os
 import pkgutil
+import sys
+import time
+import traceback
 
 from . import VERSION, config, journal
 from . import commands as commands_pkg
@@ -38,7 +44,48 @@ def main(argv: list) -> int:
         parser.print_help()
         return 0
     module = commands[args.command]
-    cfg = config.load()
+    try:
+        cfg = config.load()
+    except config.ConfigError as e:
+        print(f"Refused: {e}")
+        return 2
+    for key, meant in cfg.unknown:
+        print(f'mpm.local.json: "{key}" isn\'t a setting the kit knows, so it is left alone'
+              + (f' (did you mean "{meant}"?)' if meant else "") + ".", file=sys.stderr)
+
+    def run():
+        return _guarded(args.command, cfg, lambda: module.run(args, cfg))
     if not getattr(module, "RECORDED", True):
-        return module.run(args, cfg)
-    return journal.recorded(cfg.journal, args.command, args, lambda: module.run(args, cfg))
+        return run()
+    return journal.recorded(cfg.journal, args.command, args, run)
+
+
+def _guarded(name: str, cfg, run) -> int:
+    """run(), but what the kit doesn't expect ends in one clear line, never a traceback.
+    A file that can't be read or written is named; anything else keeps its details (the traceback)
+    in a file in <builds>/crashes/, for a bug report or a Claude session. Exit code 1."""
+    try:
+        return run()
+    except OSError as e:
+        where = f": {e.filename}" if e.filename else ""
+        print(f"mpm {name} stopped: {e.strerror or e}{where}")
+        return 1
+    except Exception as e:
+        print(f"mpm {name} stopped on an error the kit doesn't expect: {type(e).__name__}: {e}")
+        kept = _keep_details(cfg, name)
+        if kept:
+            print(f"  the details (send them with a bug report): {kept}")
+        return 1
+
+
+def _keep_details(cfg, name: str) -> str:
+    from . import build
+    folder = os.path.join(build.builds_dir(cfg), "crashes")
+    path = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.txt")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(traceback.format_exc())
+    except OSError:
+        return ""
+    return path

@@ -47,6 +47,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 - **From another folder**, give the full path: `py X:\Modding\Tools\mpm\mpm.py ready`.
 - `py` shows what a command prints. `pyw` runs it without a console window (that's how the Moth window starts).
 - **`<mod>`** in a command is the mod's folder name in moth-priest-mods, such as `duskwing-moth` (this works once `mods_repo` is set; without it, give the folder's full path).
+- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`.
 
 ### 4. Where everything is
 
@@ -55,7 +56,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | The kit | the kit's folder: `mpm.py`, and the code in `mpm\` |
 | Your settings | `mpm.local.json`, in the kit's folder |
 | What every run did | `journal\` in the kit's folder: `journal.jsonl` (one line a run) and `runs\` (all each run printed). Or `py mpm.py journal`, or the studio's Journal |
-| What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record) |
+| What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record); also `vanilla-reference\` (`mpm vanilla`) and `crashes\` (the details of an error the kit didn't expect) |
 | Release zips | `out\` in your moth-priest-mods clone (`release` without `--check`; `--out` puts them elsewhere) |
 | Files `deploy` replaced in MO2 | `backups\` in the kit's folder |
 | The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
@@ -96,6 +97,9 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 - **Nothing happens when I start the Moth window:** use the shortcut, or give `pyw` the full path to `mpm.py`. From the wrong folder, `pyw mpm.py corner` can't find `mpm.py` and, without a console, can't tell you.
 - **A command says "Refused: …":** the line says why. Refusing is the kit being careful: a program open that holds the files, the wrong MO2 profile, a file that would be replaced.
 - **The kit can't find a tool or folder:** `py mpm.py doctor`, then set it in `mpm.local.json` (see [Settings](#settings)).
+- **"mpm.local.json isn't valid JSON …":** the line says where. The usual cause is a path with single backslashes: in JSON a `\` is written twice (`"X:\\Modding\\Tools"`), or use `/` (`"X:/Modding/Tools"`).
+- **"… isn't a setting the kit knows":** a typo in `mpm.local.json`; the line says which setting it may have meant.
+- **"stopped on an error the kit doesn't expect":** a bug in the kit. The line says where the details went (`builds\crashes\`): send that file with a bug report.
 - **Something went wrong earlier:** `py mpm.py journal` shows each run and all it printed.
 
 ## Commands
@@ -646,6 +650,8 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 | `journal`, `builds`, `backups` | other folders for these (default: in the kit's folder; `""` turns the journal off) | all |
 | `corner` | the corner the Moth window opens in: `top-left` (default), `top-right`, `bottom-left`, `bottom-right` | `corner` |
 | `kit_repo` | your clone of mpm-devkit, when the kit runs from a copy: `ready` then says whether the copy matches GitHub | `ready` |
+
+Lists are written as lists (`"private_words": ["word"]`, not `"word"`) and paths as text. A file the kit can't read stops every command with a line saying where and why; a setting it doesn't know is named on every run, with a guess at the one meant.
 
 Environment variables win over the file: `MPM_MODS_REPO`, `MPM_GAME_DIR`, `MPM_SPRIGGIT`, `MPM_JOURNAL`, `MPM_BUILDS`, `MPM_BACKUPS`, `MPM_DEVBENCH`. More on each in `mpm/config.py`.
 

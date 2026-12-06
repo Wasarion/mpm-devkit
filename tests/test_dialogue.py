@@ -240,6 +240,7 @@ class Command(unittest.TestCase):
         os.makedirs(os.path.join(folder, "mod"))
         code, out = self.run_check(folder)
         self.assertEqual(code, 2, out)
+        self.assertIn("Refused:", out)
         self.assertIn("dialogue", out)
 
 

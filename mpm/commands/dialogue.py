@@ -74,30 +74,34 @@ def run(args, cfg) -> int:
     try:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
     except mo2sync.Refused as e:
-        print(e)
+        print(f"Refused: {e}")
         return 2
     folder = os.path.join(repo, mod, "dialogue")
     if not os.path.isdir(folder):
-        print(f"{mod} has no dialogue folder ({folder}): the dialogue text goes in <mod>/dialogue/<quest>.md")
+        print(f"Refused: {mod} has no dialogue folder ({folder}): the dialogue text goes in <mod>/dialogue/<quest>.md")
         return 2
     if args.action == "build" and not (cfg.spriggit and os.path.isfile(cfg.spriggit)):
-        print("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
+        print("Refused: Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
         return 2
     found, quests, errors = _check(folder)
     if not found and not quests:
-        print(f"No dialogue files (*.md) or stage tables (stages.md) in {folder}.")
+        print(f"Refused: no dialogue files (*.md) or stage tables (stages.md) in {folder}.")
         return 2
     if errors:
         print(f"Dialogue has {errors} problem(s) to fix.")
         return 1
-    if args.action == "check":
-        _voice_status(repo, mod, folder, found)
-        print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s), "
-              f"{len(quests)} stage table(s).")
-        return 0
-    if args.action == "script":
-        return _script(args, cfg, mod, folder, found)
-    return _build(args, cfg, repo, mod, folder, found, quests)
+    try:
+        if args.action == "check":
+            _voice_status(repo, mod, folder, found)
+            print(f"Dialogue ok: {len(found)} file(s), {sum(len(d.topics) for d in found)} topic(s), "
+                  f"{len(quests)} stage table(s).")
+            return 0
+        if args.action == "script":
+            return _script(args, cfg, mod, folder, found)
+        return _build(args, cfg, repo, mod, folder, found, quests)
+    except dialogue_build.IdsError as e:
+        print(e)
+        return 1
 
 
 def _voice_status(repo, mod, folder, found):
@@ -124,9 +128,12 @@ def _script(args, cfg, mod, folder, found) -> int:
     out_dir = args.out or os.path.join(build.builds_dir(cfg), mod, "voice")
     try:
         made = dialogue_voice.write_script(out_dir, lines, force=args.force)
-    except (OSError, FileExistsError) as e:
-        print(e)
+    except FileExistsError as e:
+        print(f"Refused: {e}")
         return 2
+    except OSError as e:
+        print(e)
+        return 1
     for path in made:
         print(f"  wrote {path}")
     plugins = mo2sync.plugins_of(os.path.join(os.path.dirname(folder), "mod"))
@@ -140,7 +147,7 @@ def _script(args, cfg, mod, folder, found) -> int:
 def _build(args, cfg, repo, mod, folder, found, quests=()) -> int:
     plugins = mo2sync.plugins_of(os.path.join(repo, mod, "mod"))
     if len(plugins) != 1:
-        print(f"{mod}/mod has {len(plugins)} plugins: dialogue build needs exactly one to put the records in.")
+        print(f"Refused: {mod}/mod has {len(plugins)} plugins: dialogue build needs exactly one to put the records in.")
         return 2
     plugin = os.path.join(repo, mod, "mod", plugins[0])
     out_dir = os.path.join(build.builds_dir(cfg), mod, "dialogue")

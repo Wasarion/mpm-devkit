@@ -73,3 +73,6 @@ def run(args, cfg) -> int:
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
+    except ingame.Failed as e:      # DevBench answered with an error, or stopped answering
+        print(f"Stopped: {e}")
+        return 1

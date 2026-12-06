@@ -134,6 +134,13 @@ class Tests(unittest.TestCase):
         self.assertIn("load a save", text)
         self.assertNotIn("wait", self.fake.tools_called())
 
+    def test_devbench_failing_in_the_readiness_check(self):
+        self.fake.answers["inspect"] = lambda body: (500, {"code": 500, "error": "the game is loading"})
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("the game is loading", text)
+        self.assertNotIn("Traceback", text)
+
     def test_only_with_mo2_on_mod_dev(self):
         self.mo2 = mo2_instance(profile="Step Guide 3.0")
         code, text = self.run_cli("moth")

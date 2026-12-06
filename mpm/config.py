@@ -47,10 +47,15 @@ For `mpm compile`: "papyrus_compiler" (PapyrusCompiler.exe; default: the game fo
 "Papyrus Compiler", where the Creation Kit puts it) and "papyrus_imports" (more folders of script
 sources the scripts use, SKSE's for example; the game's own Data\\Source\\Scripts is always used).
 For `mpm textures`: "texconv" (texconv.exe; default: the one in xEdit's "Edit Scripts" folder).
+
+A file that isn't valid JSON, or a setting of the wrong kind (text where a list belongs), stops
+every command with a ConfigError that says where and how to fix it. A setting the kit doesn't know
+(a typo, say) is shown on every run, with the setting it may have meant, and otherwise left alone.
 """
+import difflib
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 KIT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL_FILE = os.path.join(KIT_DIR, "mpm.local.json")
@@ -82,6 +87,49 @@ class Config:
     papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     source: str = ""        # where the settings came from, for `mpm doctor`
+    unknown: list = field(default_factory=list)  # (setting, the known one it may mean) in mpm.local.json
+
+
+class ConfigError(ValueError):
+    """mpm.local.json can't be used as it is: the message says where and how to fix it."""
+
+
+NOT_SETTINGS = {"source", "unknown"}
+LISTS = {"private_words", "own_plugins", "papyrus_imports"}
+DICTS = {"mo2_mods"}
+
+
+def _known() -> list:
+    return [f.name for f in fields(Config) if f.name not in NOT_SETTINGS]
+
+
+def _read(path: str) -> dict:
+    """The file's settings, checked: valid JSON, an object, every setting of the right kind."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as e:
+        why = f"{path} isn't valid JSON: {e.msg} at line {e.lineno}, column {e.colno}."
+        if "escape" in e.msg:
+            why += (r' In JSON a \ is written twice: "X:\\Modding\\Tools"'
+                    ' (or use / instead: "X:/Modding/Tools").')
+        raise ConfigError(why) from None
+    if not isinstance(data, dict):
+        raise ConfigError(f'{path} must hold settings between {{ }}, like {{"game_dir": "X:/Steam/Skyrim"}}.')
+    for key, value in data.items():
+        if key in LISTS and not isinstance(value, list):
+            raise ConfigError(f'"{key}" in {path} must be a list, like {json.dumps([value])}.')
+        if key in DICTS and not isinstance(value, dict):
+            raise ConfigError(f'"{key}" in {path} must be a set of names, like {{"main-menu": "[WIP] ..."}}.')
+        if key in _known() and key not in LISTS | DICTS and not isinstance(value, str):
+            raise ConfigError(f'"{key}" in {path} must be text between quotes, not {json.dumps(value)}.')
+    return data
+
+
+def _unknown(data: dict) -> list:
+    known = _known()
+    return [(key, (difflib.get_close_matches(key, known, n=1) or [""])[0]) for key in data if key not in known]
 
 
 def _registry_game_dir() -> str:
@@ -103,10 +151,7 @@ def _registry_game_dir() -> str:
 
 def load(path: str = LOCAL_FILE, env=None) -> Config:
     env = os.environ if env is None else env
-    data = {}
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+    data = _read(path) if os.path.isfile(path) else {}
     cfg = Config(
         game_dir=env.get("MPM_GAME_DIR") or data.get("game_dir", ""),
         spriggit=env.get("MPM_SPRIGGIT") or data.get("spriggit", ""),
@@ -125,6 +170,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         papyrus_imports=[p for p in data.get("papyrus_imports", []) if p],
         texconv=data.get("texconv", ""),
         source=path if data else "",
+        unknown=_unknown(data),
     )
     if "MPM_JOURNAL" in env:
         cfg.journal = env["MPM_JOURNAL"]

@@ -112,6 +112,29 @@ class Script(unittest.TestCase):
         self.assertNotIn("Leave me be", page)                               # Shelur's line is on her page
         self.assertTrue(os.path.isfile(os.path.join(out, "Shelur.md")))
 
+    def test_the_page_says_how_to_record(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("## How to record", page)
+        self.assertIn("mono, 44.1 kHz, 16-bit", page)
+        self.assertIn("no reverb", page)
+        self.assertIn("3 lines", page)                   # Luna's responses, so the actor knows how many
+        self.assertLess(page.index("## How to record"), page.index("## MPM_MQ_LunaAskScroll"))
+
+    def test_lines_are_numbered_for_the_actor(self):
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("**1.** It was my grandmother's. (whispered)", page)
+        self.assertIn("**3.** I told you already.", page)
+        with open(os.path.join(out, "Shelur.md"), encoding="utf-8") as f:
+            self.assertIn("**1.** An old priest. Leave me be.", f.read())   # each speaker counts from 1
+
     def test_a_greeting_on_the_page(self):
         text = GOOD + "\n## MPM_MQ_Hellos (greeting)\n\nLuna: You came back.\n"
         lines, errors = dialogue_voice.voice_lines(parsed(text), dict(IDS, **{

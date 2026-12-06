@@ -1,7 +1,8 @@
 """mpm ready: is everything ready to mod? The check at the start of a modding session.
 
 It looks, and changes nothing:
-    Tools      the game folder, the Creation Kit, the voice tools, Spriggit, xEdit, MO2
+    Setup      what `mpm doctor` checks (programs, folders, settings), quick ones only: a line for
+               each thing missing, and `py mpm.py doctor` for how to fix it
     MO2        the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging; while
                MO2 runs, through its Moth Priest plugin: the profile open now, look-only or not
     Mods repo  the moth-priest-mods clone: branch, uncommitted changes, commits not pushed or pulled
@@ -23,9 +24,8 @@ import os
 import sys
 from dataclasses import dataclass
 
-from . import build, config, mo2live, mo2sync, papyrus_log, release, xedit
+from . import build, config, doctor, mo2live, mo2sync, papyrus_log, release, xedit
 from . import ingame as ingame_mod
-from .commands.doctor import WANTED
 
 ORDER = {"bad": 0, "warn": 1, "info": 2, "ok": 3}
 PROGRAMS = [("Game", xedit.GAME_EXES), ("Creation Kit", xedit.CK_EXES), ("MO2", ("ModOrganizer.exe",)),
@@ -43,29 +43,22 @@ def running(exe: str) -> bool:
     return papyrus_log.running(exe)
 
 
-def _tools(cfg) -> list:
+BLOCKERS = {"Game folder"}       # doctor findings that stop modding altogether
+
+
+def setup(cfg, m) -> list:
+    """doctor's quick checks (no program is run): one line for each thing missing, or one ok line."""
+    found = [f for f in doctor.findings(cfg, deep=False, instance_dir=m.instance_dir) if f.in_ready]
+    missing = doctor.problems(found)
+    if not missing:
+        return [Check("Setup", "ok", f"Everything the kit needs is found ({len(found)} things; "
+                                     "py mpm.py doctor lists them)")]
     out = []
-    game = cfg.game_dir
-    if not game or not os.path.isdir(game):
-        out.append(Check("Tools", "bad", "Game folder not found: set \"game_dir\" in mpm.local.json"))
-    else:
-        out.append(Check("Tools", "ok", f"Game folder: {game}"))
-        if os.path.isfile(os.path.join(game, "CreationKit.exe")):
-            out.append(Check("Tools", "ok", "Creation Kit found"))
-        else:
-            out.append(Check("Tools", "warn", "Creation Kit (CreationKit.exe) isn't in the game folder"))
-        missing = [what for what, rel in WANTED if not os.path.exists(os.path.join(game, rel))]
-        if missing:
-            out.append(Check("Tools", "warn", "Not in the game folder: " + "; ".join(missing)))
-        else:
-            out.append(Check("Tools", "ok", "Voice tools, Archive.exe and the vanilla archives found"))
-    for what, key, path, use in (("Spriggit", "spriggit", cfg.spriggit, "plugins as text"),
-                                 ("xEdit", "xedit", cfg.xedit, "mpm xedit"),
-                                 ("MO2", "mo2", cfg.mo2, "mpm xedit")):
-        if path and os.path.isfile(path):
-            out.append(Check("Tools", "ok", f"{what} found"))
-        else:
-            out.append(Check("Tools", "warn", f"{what} not found (for {use}): set \"{key}\" in mpm.local.json"))
+    for f in missing:
+        level = "bad" if f.state == "bad" or f.name in BLOCKERS else "warn"
+        users = ", ".join("every command" if n == doctor.EVERY else n for n in f.needed_by)
+        out.append(Check("Setup", level, f"{f.name}: {f.detail}" + (f" (for {users})" if users else "")
+                         + ": py mpm.py doctor says how to fix it"))
     return out
 
 
@@ -237,7 +230,7 @@ def kit_copy(kit_dir: str, kit_repo: str, ref: str = "origin/main") -> list:
 
 
 # --- in-game testing -------------------------------------------------------------------------------
-DEVBENCH_DLL = os.path.join("SKSE", "Plugins", "devbench.dll")
+DEVBENCH_DLL = doctor.DEVBENCH_DLL
 
 
 def ingame(cfg, m, game_open: bool, health) -> list:
@@ -345,7 +338,7 @@ def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:
         game_open = any(is_open(e) for e in xedit.GAME_EXES)
     except Exception:
         game_open = False
-    return (_tools(cfg) + _mo2(m) + mo2_live(cfg.mo2, full) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
+    return (setup(cfg, m) + _mo2(m) + mo2_live(cfg.mo2, full) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
             + kit_copy(config.KIT_DIR, cfg.kit_repo) + ingame(cfg, m, game_open, health)
             + addons(cfg.mods_repo or ""))
 

@@ -27,7 +27,7 @@ The paths below use `X:\Modding\…` as an example: use your own.
    - `private_words`: words that must never end up in a released mod, such as your Windows user name and your PC's name. `release` refuses a mod that contains one. It may be an empty list (`[]`), but then nothing guards against them.
 
    The file stays on your PC: git ignores it, so it's never uploaded.
-5. **Check:** open PowerShell in the kit's folder (see 3 below) and run `py mpm.py doctor`. It lists the tools and folders the kit found and the ones it didn't; each missing one has a setting in [Settings](#settings).
+5. **Check:** open PowerShell in the kit's folder (see 3 below) and run `py mpm.py doctor`. It looks at everything the kit uses and, for each thing missing, says what it's for and exactly how to fix it; then which commands can run on this PC. Fix from the top and run it again until it says "Every command can run on this PC." (see [doctor](#doctor)).
 6. **MO2's Mod Dev profile:** the kit only does mod work in an MO2 profile named **Mod Dev**, never in the profile you play with. In MO2, *Profiles…* → copy your profile and name the copy `Mod Dev`. Each mod you work on gets a working copy there: an MO2 mod named `[WIP] Moth Priest - <name>`, turned on in Mod Dev only (MO2: right-click the mod list → *Create empty mod*). `deploy` fills it from the repo; `pull` brings it back.
 7. **The Moth window shortcut:** `py mpm.py corner --shortcut` puts a **Moth window** shortcut on your Desktop and in the Start menu.
 
@@ -87,7 +87,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
 | look at a vanilla file for reference | `py mpm.py vanilla "<pattern>" --list` |
-| see which tools the kit finds | `py mpm.py doctor` |
+| see what's missing on this PC, and how to fix it | `py mpm.py doctor` (`--for xedit`: only what one command needs) |
 
 Each command's details are below, under [Commands](#commands). Commands that change files show what they'd do first: they change things only with `--apply` (or as their help says), and never replace a file without `--force`.
 
@@ -96,7 +96,7 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 - **"py is not recognized":** Python isn't installed with the py launcher. Run the Python installer again, choose *Modify*, and tick "py launcher".
 - **Nothing happens when I start the Moth window:** use the shortcut, or give `pyw` the full path to `mpm.py`. From the wrong folder, `pyw mpm.py corner` can't find `mpm.py` and, without a console, can't tell you.
 - **A command says "Refused: …":** the line says why. Refusing is the kit being careful: a program open that holds the files, the wrong MO2 profile, a file that would be replaced.
-- **The kit can't find a tool or folder:** `py mpm.py doctor`, then set it in `mpm.local.json` (see [Settings](#settings)).
+- **The kit can't find a tool or folder, or a command refuses:** `py mpm.py doctor` (or `py mpm.py doctor --for <command>`) says what's missing and the fix.
 - **"mpm.local.json isn't valid JSON …":** the line says where. The usual cause is a path with single backslashes: in JSON a `\` is written twice (`"X:\\Modding\\Tools"`), or use `/` (`"X:/Modding/Tools"`).
 - **"… isn't a setting the kit knows":** a typo in `mpm.local.json`; the line says which setting it may have meant.
 - **"stopped on an error the kit doesn't expect":** a bug in the kit. The line says where the details went (`builds\crashes\`): send that file with a bug report.
@@ -107,7 +107,7 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 | Command | What it does | Runs where |
 |---|---|---|
 | `release` | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
-| `doctor` | Shows which tools and folders the kit can find | anywhere |
+| `doctor` | Is this PC set up for the kit? What's missing, what it's for, and how to fix it | anywhere |
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | `voice` | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the game |
@@ -406,6 +406,7 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
 - the Papyrus log's entries about our mods, as `papyrus-log show` finds them;
 - **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on;
 - **Dialogue**: for each mod with dialogue written as text (`dialogue/*.md`), its topics (a greeting shows as "Greeting") and lines: who says what, the note for the actor, when, then and the flags. Each response shows whether its voice file is in the mod ("♪ voice", "♪ no voice yet", or "not built yet" before `dialogue build --apply` gives it a name). Each line shows its test's last result (passed, failed with why, not run yet) or why it has no test. Topics with a failed test open by themselves; the ones you open stay open.
+- **Setup**: what `mpm doctor` finds on this PC (every 5 minutes): the things missing first, each with what it's for and the fix, which commands can run, and everything doctor looked at.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
 
@@ -550,6 +551,25 @@ Tried on 6 Dec with Luna, the first NPC of our own (plan step 11), standing in M
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
+### `doctor`
+
+```
+py mpm.py doctor
+py mpm.py doctor --for xedit      # only what one command needs
+```
+
+Is this PC set up for the kit? It looks at everything the kit uses, and changes nothing:
+- **The kit**: the settings file (a broken one too: doctor is the one command that still runs, and says where it's broken), unknown settings, Python 3.12 or newer, `pythonw` (for the Moth window), the `py` launcher, git, the folders the kit writes, and whether `private_words` has your Windows user name, your PC's name and your user folder's name (without printing them).
+- **Game**: the game folder, the Creation Kit, its voice tools, `Archive.exe`, the vanilla archives, the Papyrus compiler and the game's script sources, SKSE.
+- **MO2**: `ModOrganizer.exe`, the Moth Priest MO2 plugin (Claude's MO2 tools), the instance, the Mod Dev profile, whether Mod Dev keeps its own INI files, DevBench on in Mod Dev.
+- **Tools**: Spriggit and the .NET SDK it needs, xEdit, texconv.
+- **Repos**: your moth-priest-mods and mpm-devkit clones.
+- **Moth window**: its shortcut.
+
+Each line is `ok`, `MISSING`, `BROKEN` or a `note`. A missing or broken one also says what it's **for** (the commands that need it) and the **fix**: what to install and where to get it, or the line to add to `mpm.local.json`. When a program isn't set but doctor can see it (in the folders next to the kit, or in MO2's list of programs), the fix is the line with its path, ready to paste. Then **What runs on this PC**: the commands that can run, and the ones that can't yet, with what each is missing. It ends with **Start with:** the first thing to fix. Exit code 0 when everything is found, 1 when something is missing or broken.
+
+`mpm ready` and the Moth window show doctor's quick checks too; `mpm studio` shows all of them in its Setup part.
+
 ### `ready`
 
 ```
@@ -558,7 +578,7 @@ py mpm.py ready --fetch     # ask GitHub what's new first
 ```
 
 The check at the start of a modding session. It looks, and changes nothing:
-- **Tools**: the game folder, the Creation Kit, the voice tools, Spriggit, xEdit, MO2.
+- **Setup**: what `mpm doctor` checks, the quick ones (it runs no program): one line for each thing missing, and `py mpm.py doctor` for the fix.
 - **MO2**: the instance, the Mod Dev profile, which profile MO2 opens, Papyrus logging. While MO2 runs, it also asks MO2 itself (see "MO2 while it runs" below): is the Moth Priest plugin there, so Claude's MO2 tools work; which profile is open right now; is the plugin set to look only.
 - **Mods repo**: the branch, files changed and not committed, commits not pushed or pulled.
 - **Mods**: each mod against its `[WIP]` mod in MO2: in sync, to deploy, edited in MO2 (to pull), files only in MO2, and our files left in MO2's overwrite folder.

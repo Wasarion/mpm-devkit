@@ -88,13 +88,14 @@ class Config:
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     source: str = ""        # where the settings came from, for `mpm doctor`
     unknown: list = field(default_factory=list)  # (setting, the known one it may mean) in mpm.local.json
+    problem: str = ""       # why mpm.local.json can't be used (only for `mpm doctor`, which runs anyway)
 
 
 class ConfigError(ValueError):
     """mpm.local.json can't be used as it is: the message says where and how to fix it."""
 
 
-NOT_SETTINGS = {"source", "unknown"}
+NOT_SETTINGS = {"source", "unknown", "problem"}
 LISTS = {"private_words", "own_plugins", "papyrus_imports"}
 DICTS = {"mo2_mods"}
 

@@ -17,7 +17,8 @@ from test_mo2sync import ESP, WIP, git, mo2, mods_repo, same_as_repo  # noqa: E4
 def game_dir():
     """A game folder with the game, the CK and the tools doctor looks for."""
     game = tempfile.mkdtemp(prefix="mpm-game-")
-    for rel in ["SkyrimSE.exe", "CreationKit.exe", "skse64_loader.exe"] + [rel for _, rel in doctor.WANTED]:
+    for rel in ["SkyrimSE.exe", "CreationKit.exe", "skse64_loader.exe"] + [rel for _, rel in doctor.WANTED]             + [os.path.join("Papyrus Compiler", "PapyrusCompiler.exe"),
+               os.path.join("Data", "Source", "Scripts", "TESV_Papyrus_Flags.flg")]:
         write(os.path.join(game, rel), b"x")
     return game
 
@@ -28,6 +29,8 @@ def tools():
     for name in ("Spriggit.CLI.exe", "SSEEdit.exe", "ModOrganizer.exe"):
         paths[name] = os.path.join(folder, name)
         write(paths[name], b"x")
+    write(os.path.join(folder, "Edit Scripts", "Texconvx64.exe"), b"x")       # texconv, next to xEdit
+    write(os.path.join(folder, "plugins", "mo2_mcp", "__init__.py"), b"x")    # the Moth Priest MO2 plugin
     return paths
 
 
@@ -42,9 +45,12 @@ class Setup:
         with open(os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "modlist.txt"), "a", encoding="utf-8") as f:
             f.write("+DevBench\n")      # for mpm test, on in Mod Dev
         write(os.path.join(self.mo2.mod_dir("DevBench"), ready.DEVBENCH_DLL), b"x")
+        write(os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "settings.ini"),
+              "[General]\nLocalSettings=true\n")
         paths = tools()
         self.cfg = config.Config(game_dir=game_dir(), spriggit=paths["Spriggit.CLI.exe"], xedit=paths["SSEEdit.exe"],
                                  mo2=paths["ModOrganizer.exe"], mods_repo=self.repo,
+                                 private_words=[w for w in (os.environ.get("USERNAME"), os.environ.get("COMPUTERNAME")) if w],
                                  journal=tempfile.mkdtemp(prefix="mpm-journal-"))
 
     def checks(self, running=()):
@@ -66,7 +72,7 @@ class Checks(unittest.TestCase):
         self.assertFalse(levels(checks) & {"warn", "bad"}, texts(checks))
         self.assertIn("book", texts(checks))                 # the mod, in sync
         self.assertIn("in sync", texts(checks))
-        self.assertEqual({c.group for c in checks} >= {"Tools", "MO2", "Mods repo", "Mods"}, True)
+        self.assertEqual({c.group for c in checks} >= {"Setup", "MO2", "Mods repo", "Mods"}, True)
 
     def test_no_game(self):
         s = Setup()
@@ -80,6 +86,7 @@ class Checks(unittest.TestCase):
         warn = texts(s.checks(), "warn")
         self.assertIn("xEdit", warn)
         self.assertIn("Creation Kit", warn)
+        self.assertIn("py mpm.py doctor says how", warn)     # the fix itself is doctor's to show
 
     def test_mo2_opens_another_profile(self):
         s = Setup()

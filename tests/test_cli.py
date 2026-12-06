@@ -123,7 +123,7 @@ class Config(unittest.TestCase):
 
     def test_a_broken_local_file_is_a_refusal_not_a_crash(self):
         with mock.patch.object(config, "load", side_effect=config.ConfigError("mpm.local.json isn't valid JSON")):
-            code, text = run("doctor")
+            code, text = run("journal")
         self.assertEqual(code, 2)
         self.assertIn("Refused: mpm.local.json isn't valid JSON", text)
 
@@ -131,7 +131,7 @@ class Config(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(config, "load", return_value=config.Config(unknown=[("gamedir", "game_dir")])), \
                 mock.patch("sys.stderr", err):
-            code, _ = run("doctor")
+            code, _ = run("journal")
         self.assertEqual(code, 0)
         self.assertIn('"gamedir"', err.getvalue())
         self.assertIn('"game_dir"', err.getvalue())
@@ -139,15 +139,15 @@ class Config(unittest.TestCase):
     def test_doctor_runs_without_a_game(self):
         with mock.patch.object(config, "load", return_value=config.Config()):
             code, text = run("doctor")
-        self.assertEqual(code, 0)
-        self.assertIn("not found", text)
-        self.assertIn("Journal: off", text)
+        self.assertEqual(code, 1)
+        self.assertIn("Game folder: not found", text)
+        self.assertIn("Start with:", text)
 
-    def test_doctor_shows_the_journal(self):
+    def test_doctor_shows_where_the_kit_writes(self):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
         with mock.patch.object(config, "load", return_value=config.Config(journal=folder)):
             code, text = run("doctor")
-        self.assertIn(f"Journal: {folder}", text)
+        self.assertIn(f"journal {folder}", text)
 
 
 if __name__ == "__main__":

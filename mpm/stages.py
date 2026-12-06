@@ -77,9 +77,10 @@ A time of day, the player's sleep, or days passing (plan feature 17), one line e
 
 - Each waits until the quest has done the "after" stage, and sets its stage when the quest hasn't
   reached it yet (so the courier of stage 27 never comes once the player is at stage 30).
-- "When time:" sets it at the first quiet moment between those hours (no fight, no menu open); the
-  hours may run past midnight. "When sleep:" when the player wakes up. "When days:" that many game
-  days after the script first saw the "after" stage done (it looks every 5 seconds).
+- "When time:" sets it between those hours; the hours may run past midnight. "When sleep:" when the
+  player wakes up. "When days:" that many game days after the script first saw the "after" stage
+  done. The script sleeps in between: the game wakes it in game hours (RegisterForSingleUpdateGameTime,
+  as vanilla quests wait), so waiting, sleeping and travel count. Only the game's own Papyrus.
 - The builder writes one script for them (<quest>_Triggers) and puts it on the quest; the fragment
   of each "after" stage starts its watch.
 
@@ -565,14 +566,13 @@ def trigger_script_name(quest: str) -> str:
     return f"{quest}_Triggers"
 
 
-WATCH_EVERY = 5.0   # seconds (real time) between looks at the clock, for 'When time:' and 'When days:'
-
-
 def trigger_script(s: Stages):
     """(name, Papyrus source) of the script that sets the stages of the 'When time:', 'When sleep:' and
     'When days:' lines, or None when the file has none. It goes on the quest itself; the fragment of
-    each stage a line waits for calls its Watch(). It looks every few seconds (while a line can still
-    set its stage) or, for sleep, waits for the game to say the player woke up."""
+    each stage a line waits for calls its Watch(). For a time or days it asks the game to wake it when
+    the next line's time comes (RegisterForSingleUpdateGameTime, in game hours, the way vanilla quests
+    wait: MGCollegeLecturesQuestScript); for sleep the game tells it when the player wakes up
+    (RegisterForSleep, as PlayerSleepQuest). Only the game's own Papyrus, no SKSE."""
     if not s.triggers:
         return None
     name = trigger_script_name(s.quest)
@@ -589,29 +589,42 @@ def trigger_script(s: Stages):
     for after in dict.fromkeys(t.after for t in timed if t.kind == "days"):
         out.append(f"Float Since{after} = -1.0   ; the game day this script first saw stage {after} done")
     out += ["", "Function Watch()", "\t{The quest's fragment calls this when a stage these lines wait for is set.}"]
-    out += ["\tRegisterForSleep()"] * bool(slept) + [f"\tRegisterForSingleUpdate({WATCH_EVERY})"] * bool(timed)
+    out += ["\tRegisterForSleep()"] * bool(slept) + ["\tLook()"] * bool(timed)
     out += ["EndFunction", ""]
     if timed:
-        out += ["Event OnUpdate()", "\tIf !IsRunning()", "\t\tReturn", "\tEndIf",
-                "\tFloat now = Utility.GetCurrentGameTime()     ; in days",
-                "\tFloat hour = (now - Math.Floor(now)) * 24.0"]
+        out += ["Event OnUpdateGameTime()", "\tLook()", "EndEvent", "",
+                "Function Look()",
+                "\t{Sets the stage of each line whose time has come, then asks the game to wake this script",
+                "\t when the next one's time comes (in game hours: waiting, sleeping and travel count).}",
+                "\tFloat wait = -1.0     ; game hours to the next look; below 0: no line left to wait for",
+                "\tFloat now", "\tFloat hour", "\tFloat left",
+                "\tBool again = True     ; a stage just set may start another line",
+                "\tWhile again && IsRunning()",
+                "\t\tagain = False", "\t\twait = -1.0",
+                "\t\tnow = Utility.GetCurrentGameTime()     ; in days",
+                "\t\thour = (now - Math.Floor(now)) * 24.0"]
         for t in timed:
-            out.append(f"\t; {as_written(t)}")
+            out += [f"\t\t; {as_written(t)}", f"\t\tIf {armed(t)}"]
             if t.kind == "days":
-                out += [f"\tIf {armed(t)}", f"\t\tIf Since{t.after} < 0.0", f"\t\t\tSince{t.after} = now",
-                        f"\t\tElseIf now - Since{t.after} >= {t.days!r}", f"\t\t\tSetStage({t.stage})",
-                        "\t\tEndIf", "\tEndIf"]
+                out += [f"\t\t\tIf Since{t.after} < 0.0", f"\t\t\t\tSince{t.after} = now", "\t\t\tEndIf",
+                        f"\t\t\tleft = (Since{t.after} + {t.days!r} - now) * 24.0", "\t\t\tIf left <= 0.0"]
+                later = "left"
             else:
                 joint = "||" if t.start > t.end else "&&"
-                out += [f"\tIf {armed(t)} && (hour >= {t.start!r} {joint} hour < {t.end!r}) && Quiet()",
-                        f"\t\tSetStage({t.stage})", "\tEndIf"]
-        out += ["\tIf " + " || ".join(f"({armed(t)})" for t in timed) if len(timed) > 1 else f"\tIf {armed(timed[0])}",
-                f"\t\tRegisterForSingleUpdate({WATCH_EVERY})", "\tEndIf", "EndEvent", "",
-                "Bool Function Quiet()",
-                "\t{No fight, no menu and no conversation (SKSE's UI.IsMenuOpen: IsInMenuMode() is False while",
-                "\t the dialogue menu is open, seen in the game 6 Dec).}",
-                '\tReturn !Game.GetPlayer().IsInCombat() && !Utility.IsInMenuMode() && !UI.IsMenuOpen("Dialogue Menu")',
-                "EndFunction", ""]
+                out.append(f"\t\t\tIf hour >= {t.start!r} {joint} hour < {t.end!r}")
+                later = f"HoursUntil(hour, {t.start!r})"
+            out += [f"\t\t\t\tSetStage({t.stage})", "\t\t\t\tagain = True", "\t\t\tElse",
+                    f"\t\t\t\twait = Sooner(wait, {later})", "\t\t\tEndIf", "\t\tEndIf"]
+        out += ["\tEndWhile", "\tIf wait > 0.0", "\t\tRegisterForSingleUpdateGameTime(wait)", "\tEndIf",
+                "EndFunction", "",
+                "Float Function Sooner(Float a, Float b)",
+                "\t{The sooner of two waits; a is below 0 when there is none yet.}",
+                "\tIf a < 0.0 || b < a", "\t\tReturn b", "\tEndIf", "\tReturn a", "EndFunction", ""]
+        if any(t.kind == "time" for t in timed):
+            out += ["Float Function HoursUntil(Float hour, Float start)",
+                    "\t{Game hours from hour to the next start (today's or tomorrow's).}",
+                    "\tIf start > hour", "\t\tReturn start - hour", "\tEndIf", "\tReturn start + 24.0 - hour",
+                    "EndFunction", ""]
     if slept:
         out.append("Event OnSleepStop(Bool abInterrupted)")
         for t in slept:

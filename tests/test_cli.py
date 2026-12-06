@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config  # noqa: E402
+import helpers  # noqa: E402,F401  (one scratch folder for the test run, removed at the end)
 
 
 def run(*argv):

@@ -1,8 +1,16 @@
 """Small builders for the tests: fake plugins, scripts, textures and repos.
 
 Everything here is made from scratch in the test. No Bethesda files.
+
+Importing this module also gives the test run one scratch folder in the temp folder
+(mpm-tests-...): every temp folder the tests (and the kit under test, and the programs they
+start) make goes inside it, and it is removed when the run ends. Every test file that makes
+temp folders imports this module. If a run is killed, only that one folder is left behind.
 """
+import atexit
 import os
+import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -12,6 +20,32 @@ import zlib
 from unittest import mock
 
 _REAL_RUN = subprocess.run
+
+
+def _remove_read_only(func, path, _error):
+    """Windows won't delete a read-only file (git makes its object files read-only): make it
+    writable and try once more. Anything still in use is left; the rest goes."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
+def _remove_run_folder(run):
+    shutil.rmtree(run, onexc=_remove_read_only)
+
+
+def _one_scratch_folder_per_run():
+    run = tempfile.mkdtemp(prefix="mpm-tests-")
+    tempfile.tempdir = run                      # tempfile.mkdtemp() and gettempdir() use it from now on
+    for name in ("TMP", "TEMP", "TMPDIR"):      # and the programs the tests start
+        os.environ[name] = run
+    atexit.register(_remove_run_folder, run)
+
+
+if not os.path.basename(tempfile.gettempdir()).startswith("mpm-tests-"):    # once per run
+    _one_scratch_folder_per_run()
 
 
 def _run_fakes_with_python(cmd, *args, **kwargs):

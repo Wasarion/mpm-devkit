@@ -323,9 +323,13 @@ function drawDialogue(mods) {
       const det = el("details", "topic");
       det.open = openTopics.has(key) || t.lines.some(l => l.test.state === "failed");
       det.addEventListener("toggle", () => det.open ? openTopics.add(key) : openTopics.delete(key));
-      const sum = el("summary", null, t.greeting ? "Greeting" : t.prompt || "(no prompt)");
+      const kind = t.outside === "whisper" ? "Whisper" : t.outside === "dream" ? "Dream" : t.greeting ? "Greeting" : null;
+      const sum = el("summary", null, kind || t.prompt || "(no prompt)");
       sum.append(el("span", "id", t.editor_id + " · " + t.lines.length + " line(s)"));
-      det.append(sum, el("div", "prompt", t.greeting ? "(said when the player starts talking)" : "> Player: " + t.prompt));
+      const said = t.outside === "whisper" ? "(said in the player's head at stage " + t.stage + ")"
+        : t.outside === "dream" ? "(a dream, on a black screen, at stage " + t.stage + ")"
+        : t.greeting ? "(said when the player starts talking)" : "> Player: " + t.prompt;
+      det.append(sum, el("div", "prompt", said));
       for (const l of t.lines) {
         const row = el("div", "dline " + (l.test.state === "passed" || l.test.state === "failed" ? l.test.state : ""));
         l.responses.forEach((r, i) => {

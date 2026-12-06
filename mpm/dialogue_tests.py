@@ -16,7 +16,7 @@ A line after a "once" line gets no test either (a note says so): resetting the q
 line sayable again (seen in the game, 6 Dec), so the earlier line would always be said first.
 
 A greeting's lines get no test yet (a note says so): nothing is picked, so the test would have to
-read what the NPC says.
+read what the NPC says. Nor do a whisper's or dream's (mpm/whispers.py), for the same reason.
 
 When a topic has several lines, the game says the first whose conditions are true; a test for a
 later line then fails if an earlier line is also true at the stage chosen. That's worth knowing.
@@ -133,6 +133,10 @@ def make(dialogues: list, speakers: dict) -> tuple[list, list]:
                 if t.greeting:
                     notes.append(f"{where}: no test: a greeting can't be tested yet (the game says it, "
                                  "nothing is picked)")
+                    continue
+                if t.outside:
+                    notes.append(f"{where}: no test: a {t.outside} can't be tested yet (the quest's script says "
+                                 f"it at stage {t.stage}, nothing is picked)")
                     continue
                 ref = speakers.get(line.speaker)
                 if not ref:

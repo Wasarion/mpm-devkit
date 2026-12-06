@@ -171,7 +171,7 @@ def mod_dialogue(repo: str, mod: str, builds: str):
                               "voice": line.voice, "vanilla": line.vanilla})
             counts["lines"] += len(lines)
             topics.append({"editor_id": t.editor_id, "quest": d.quest, "prompt": t.prompt, "greeting": t.greeting,
-                           "where": f"{d.file}:{t.line}", "lines": lines})
+                           "outside": t.outside, "stage": t.stage, "where": f"{d.file}:{t.line}", "lines": lines})
     counts["topics"] = len(topics)
     quest_rows = _quests(quests, last_run, errors)
     counts["stages"] = 0

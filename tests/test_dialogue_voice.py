@@ -157,6 +157,20 @@ class Script(unittest.TestCase):
         self.assertIn("## MPM_MQ_Hellos\n\n(greeting: said when the player starts talking to Luna)", page)
         self.assertNotIn("> Player: \n", page)
 
+    def test_a_whisper_and_a_dream_on_the_page(self):
+        text = GOOD + ("\n## MPM_MQ_NightWhisper (whisper)\n\nLuna: Who reads the Lamp?\nwhen: stage 20\n"
+                       "\n## MPM_MQ_MarshDream (dream)\n\nLuna: The water is still.\nwhen: stage 30\n")
+        lines, errors = dialogue_voice.voice_lines(parsed(text), dict(IDS, **{
+            "MPM_MQ_NightWhisper|Luna|Who reads the Lamp?": "000821",
+            "MPM_MQ_MarshDream|Luna|The water is still.": "000822"}))
+        self.assertEqual(errors, [])
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        dialogue_voice.write_script(out, lines)
+        with open(os.path.join(out, "Luna.md"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("## MPM_MQ_NightWhisper\n\n(a whisper: said in the player's head at stage 20)", page)
+        self.assertIn("## MPM_MQ_MarshDream\n\n(a dream: said on a black screen at stage 30)", page)
+
     def test_only_actor_lines_on_the_actors_page(self):
         text = GOOD.replace("then: stage 40\n", "then: stage 40\nvoice: ai\n").replace(
             "when: stage done 10", "voice: ai\nwhen: stage done 10")

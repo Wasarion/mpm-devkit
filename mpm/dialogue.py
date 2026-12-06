@@ -33,6 +33,11 @@ It reads like a script:
 - "## <editor ID> (greeting)" is the quest's greeting topic (a Hello topic, as the CK's Misc tab
   makes them): what the NPC says when the player starts talking to them. It has no prompt, and a
   quest has one; the lines in it are for all its speakers, picked like any other topic's.
+- "## <editor ID> (whisper)" and "## <editor ID> (dream)" are said outside a conversation, when the
+  quest reaches a stage: "when: stage 20" under the first line says which (it isn't a condition
+  then), "then:" under the last line sets a stage when all of it has been said. A whisper is one
+  line, said in the player's head with a subtitle; a dream is several, one after the other, on a
+  black screen. Neither has a prompt or flags. Built by mpm/whispers.py's script.
 - A paragraph of "<Speaker>: ..." lines is one line of dialogue (an INFO record); each of its
   lines is one response, said one after the other. "(...)" at the end is a note for the actor.
   A blank line starts the next one: the game picks the first whose conditions are true.
@@ -64,6 +69,9 @@ FLAGS = ("once", "goodbye")
 # speech program (so the mod's page can say it has AI voices); vanilla: a line of the game's own, whose
 # voice the line plays (the CK's shared line), so nothing of Bethesda's is in the mod.
 VOICES = ("actor", "ai", "vanilla")
+# Lines said outside a conversation, when the quest reaches a stage: a whisper is one line, said in the
+# player's head with a subtitle; a dream is several, one after the other, on a black screen.
+OUTSIDE = ("whisper", "dream")
 MAX_STAGE = 65535   # a quest stage's index is 16 bits
 PREFIX = "MPM_"     # every record we make starts with it
 
@@ -118,6 +126,8 @@ class Topic:
     prompt: str = ""
     lines: list = field(default_factory=list)
     greeting: bool = False      # a Hello topic: said when the player starts talking; it has no prompt
+    outside: str = ""           # "whisper" or "dream": said outside a conversation (see OUTSIDE)
+    stage: int | None = None    # for those: the stage the quest reaches when it is said
 
 
 @dataclass
@@ -216,13 +226,14 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             continue
         if s.startswith("## "):
             name = s[3:].strip()
-            greeting = re.fullmatch(r"(\S+)\s+\(greeting\)", name, re.I)
-            if greeting:
-                name = greeting.group(1)
+            kind = re.fullmatch(r"(\S+)\s+\((greeting|whisper|dream)\)", name, re.I)
+            if kind:
+                name = kind.group(1)
+            kind = kind.group(2).lower() if kind else ""
             if not EDITOR_ID.match(name):
                 error(n, f"'{name}' isn't an editor ID (letters, digits and _ only)"
-                         + (", or an editor ID and (greeting)" if " " in name else ""))
-            topic = Topic(name, n, greeting=bool(greeting))
+                         + (", or an editor ID and (greeting), (whisper) or (dream)" if " " in name else ""))
+            topic = Topic(name, n, greeting=kind == "greeting", outside=kind if kind in OUTSIDE else "")
             if topic.greeting:
                 first = next((t for t in d.topics if t.greeting), None)
                 if first:
@@ -257,6 +268,8 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             m = re.fullmatch(r">\s*Player:\s*(.+)", s)
             if topic.greeting:
                 error(n, f"{topic.editor_id} is a greeting: the NPC speaks first, so it has no prompt")
+            elif topic.outside:
+                error(n, f"{topic.editor_id} is a {topic.outside}: the player picks nothing, so it has no prompt")
             elif not m:
                 error(n, "a prompt line is '> Player: <what the player says>'")
             elif topic.prompt:
@@ -274,7 +287,20 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
             if current is None:
                 error(n, f"'{key_low}:' comes before any line it could belong to")
                 continue
-            if key_low == "when":
+            if key_low == "when" and topic.outside:
+                # a whisper's or a dream's 'when:' is the stage it is said at, not a condition of its line
+                m = re.fullmatch(r"stage\s+(\d+)", value, re.I)
+                if current is not topic.lines[0]:
+                    error(n, f"a {topic.outside}'s 'when: stage <number>' belongs to its first line")
+                elif not m:
+                    error(n, f"a {topic.outside} is said when the quest reaches one stage: 'when: stage 20'")
+                elif topic.stage is not None:
+                    error(n, f"a {topic.outside} is said at one stage ('when:' twice)")
+                elif int(m.group(1)) > MAX_STAGE:
+                    error(n, f"stage {m.group(1)} is past the last one a quest can have ({MAX_STAGE})")
+                else:
+                    topic.stage = int(m.group(1))
+            elif key_low == "when":
                 for part in (p.strip() for p in value.split(",")):
                     got = _condition(part) if part else "an empty condition"
                     if isinstance(got, str):
@@ -299,6 +325,11 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
                 why = _voice(current, value, n)
                 if why:
                     error(n, why)
+                elif topic.outside and current.voice == "vanilla":
+                    error(n, f"a {topic.outside} can't play a vanilla line: the game says nothing for it "
+                             "outside a conversation (seen 6 Dec); give it 'voice: actor' or 'voice: ai'")
+            elif topic.outside:
+                error(n, f"a {topic.outside} takes no flags: it is said once, when its stage is reached")
             else:
                 for word in (w.strip().lower() for w in value.split(",")):
                     if word not in FLAGS:
@@ -338,10 +369,21 @@ def parse(text: str, file: str = "") -> tuple[Dialogue, list]:
     if not d.quest:
         error(1, "the file has no '# Quest: <editor ID>' heading")
     for t in d.topics:
-        if not t.prompt and not t.greeting:
+        if not t.prompt and not t.greeting and not t.outside:
             error(t.line, f"{t.editor_id} has no prompt ('> Player: ...'; a greeting is '## {t.editor_id} (greeting)')")
         if not t.lines:
             error(t.line, f"{t.editor_id} has no lines")
+        if not t.outside or not t.lines:
+            continue
+        if t.stage is None:
+            error(t.line, f"{t.editor_id}: a {t.outside} needs the stage it is said at: 'when: stage <number>' "
+                          "under its first line")
+        if t.outside == "whisper" and len(t.lines) > 1:
+            error(t.lines[1].line, f"{t.editor_id}: a whisper is one line (a dream has several)")
+        for line in t.lines[:-1]:
+            if line.then_stage is not None:
+                error(line.then_line, f"{t.editor_id}: 'then:' belongs to the {t.outside}'s last line "
+                                      "(the stage is set when all of it has been said)")
     return d, problems
 
 

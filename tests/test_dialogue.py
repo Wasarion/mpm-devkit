@@ -227,6 +227,75 @@ class Greetings(unittest.TestCase):
         self.assertTrue(any("greting" in e for e in errs), errs)
 
 
+WHISPERS = """
+## MPM_MQ_NightWhisper (whisper)
+
+Luna: Who reads the Lamp? (whispered)
+when: stage 20
+
+## MPM_MQ_MarshDream (dream)
+
+Luna: The water is still.
+Luna: The moons are in it.
+when: stage 30
+
+Shelur: Wake up.
+then: stage 40
+"""
+
+
+class Whispers(unittest.TestCase):
+    """Feature 18: lines said outside a conversation. A whisper is one line in the player's head; a dream
+    is several, one after the other, on a black screen. Both are said when the quest reaches a stage."""
+
+    def test_a_whisper_and_a_dream(self):
+        d, problems = read(GOOD + WHISPERS)
+        self.assertEqual(messages(problems), [])
+        whisper, dream = d.topics[-2:]
+        self.assertEqual((whisper.editor_id, whisper.outside, whisper.stage, whisper.prompt),
+                         ("MPM_MQ_NightWhisper", "whisper", 20, ""))
+        self.assertEqual(whisper.lines[0].responses[0].note, "whispered")
+        self.assertEqual((dream.outside, dream.stage), ("dream", 30))
+        self.assertEqual([x.speaker for x in dream.lines], ["Luna", "Shelur"])
+        self.assertEqual([len(x.responses) for x in dream.lines], [2, 1])
+        self.assertEqual(dream.lines[-1].then_stage, 40)
+        # the 'when: stage' is when it is said, not a condition of its line
+        self.assertEqual(dream.lines[0].conditions, [])
+        self.assertEqual(d.topics[0].outside, "")
+
+    def refused(self, old, new, *words):
+        errs = messages(read(GOOD + WHISPERS.replace(old, new, 1))[1])
+        self.assertTrue(any(all(w in e for w in words) for e in errs), errs)
+
+    def test_it_has_no_prompt(self):
+        self.refused("\nLuna: Who reads", "> Player: Hello?\nLuna: Who reads", "whisper", "prompt")
+
+    def test_a_whisper_is_one_line(self):
+        self.refused("when: stage 20\n", "when: stage 20\n\nShelur: Hush.\n", "MPM_MQ_NightWhisper", "one line")
+
+    def test_it_needs_the_stage_it_is_said_at(self):
+        self.refused("when: stage 20\n", "", "MPM_MQ_NightWhisper", "when: stage")
+
+    def test_only_one_stage_says_it(self):
+        self.refused("when: stage 20\n", "when: stage 20-30\n", "when: stage 20")
+        self.refused("when: stage 20\n", "when: stage 20, global MPM_MQ_ActiveCompanion = 1\n", "when: stage 20")
+
+    def test_when_belongs_to_the_first_line(self):
+        self.refused("Shelur: Wake up.\n", "Shelur: Wake up.\nwhen: stage 35\n", "first line")
+
+    def test_then_belongs_to_the_last_line(self):
+        self.refused("when: stage 30\n", "when: stage 30\nthen: stage 35\n", "last line")
+
+    def test_no_flags_and_no_vanilla_voice(self):
+        self.refused("when: stage 20\n", "when: stage 20\nflags: once\n", "flags")
+        self.refused("when: stage 20\n", "when: stage 20\nvoice: vanilla 0E0D45:Skyrim.esm\n", "vanilla")
+
+    def test_an_actor_or_ai_voice_is_fine(self):
+        d, problems = read(GOOD + WHISPERS.replace("when: stage 20\n", "when: stage 20\nvoice: ai\n"))
+        self.assertEqual(messages(problems), [])
+        self.assertEqual(d.topics[-2].lines[0].voice, "ai")
+
+
 class AcrossFiles(unittest.TestCase):
     def test_same_topic_twice(self):
         folder = tempfile.mkdtemp(prefix="mpm-dialogue-")

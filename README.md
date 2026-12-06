@@ -51,7 +51,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 | Creation Kit | editing plugins; its tools compile scripts, make lip sync and archives | Steam: *Library → Tools* |
 | xEdit (SSEEdit) | `xedit`, and texconv for `textures` | Nexus mod 164 |
 | Spriggit (its command-line version, `Spriggit.CLI`) and the .NET SDK | `spriggit`, `dialogue build` | [GitHub](https://github.com/Mutagen-Modding/Spriggit/releases); [.NET](https://dotnet.microsoft.com/download) |
-| SKSE and DevBench | `test` (in the running game) | [skse.silverlock.org](https://skse.silverlock.org); Nexus mod 181326 |
+| SKSE and DevBench | `test` (in the running game); SKSE's script sources (in `papyrus_imports`) compile a quest's whispers, dreams and `When time:` lines | [skse.silverlock.org](https://skse.silverlock.org); Nexus mod 181326 |
 | The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it | [moth-priest](https://github.com/Wasarion/moth-priest) |
 
 ### 1. Set it up once
@@ -119,6 +119,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | test a mod in the running game | `py mpm.py test <mod>` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
+| have a voice whisper in the player's head, or a dream on a black screen, at a stage | a `(whisper)` or `(dream)` topic in the dialogue text ([how](docs/dialogue.md#whispers-and-dreams)) |
 | hear a quest before its lines are recorded | `py mpm.py dialogue stand-in <mod>`, then `py mpm.py voice` |
 | write a quest's stages, journal, objectives and their markers, start (from a book, the night, sleep or days) and aliases | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |

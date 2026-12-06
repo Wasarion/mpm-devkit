@@ -12,11 +12,11 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, dialogue, dialogue_build, stages  # noqa: E402
+from mpm import config, dialogue, dialogue_build, stages, whispers  # noqa: E402
 from mpm.commands import dialogue as dialogue_command  # noqa: E402
 from helpers import write  # noqa: E402
-from test_dialogue import GOOD  # noqa: E402
-from test_dialogue_build import PLUGIN, a_text, read  # noqa: E402
+from test_dialogue import GOOD, WHISPERS  # noqa: E402
+from test_dialogue_build import PLUGIN, a_text, read, topic_dir  # noqa: E402
 
 STAGES = """# Quest: MPM_MQ_Quest
 Name: The Last Dusk
@@ -323,6 +323,8 @@ class TriggerScript(unittest.TestCase):
         self.assertIn("If GetStageDone(10) && GetStage() < 20 && (hour >= 20.0 || hour < 5.0) && Quiet()\n"
                       "\t\tSetStage(20)", source)
         self.assertIn("\t; When time: 20:00 to 05:00, after stage 10, sets stage 20\n", source)
+        # a conversation isn't a quiet moment: SKSE's UI.IsMenuOpen sees it (IsInMenuMode() doesn't)
+        self.assertIn('UI.IsMenuOpen("Dialogue Menu")', source)
         # sleep
         self.assertIn("Event OnSleepStop(Bool abInterrupted)\n\t; When sleep: after stage 20, sets stage 30\n"
                       "\tIf GetStageDone(20) && GetStage() < 30\n\t\tSetStage(30)\n", source)
@@ -769,6 +771,161 @@ class Build(unittest.TestCase):
         t = a_text()
         r = self.build(t, ids={"MPM_MQ_Quest": "000950"})
         self.assertEqual(r.ids["MPM_MQ_Quest"], "000950")
+
+
+class Whispers(unittest.TestCase):
+    """Feature 18: a whisper and a dream are built as a topic in a player branch (Say plays nothing
+    without a branch, seen in the game 6 Dec), lines that only a global set while saying them lets the
+    game pick (so no conversation ever offers them), and a script on the quest that says them."""
+    build = Build.build
+    quest = Build.quest
+    with_records = Build.with_records
+
+    def built(self, dialogue_text=GOOD + WHISPERS):
+        t = self.with_records()
+        r = self.build(t, stages_text=STAGES + ALIASES, dialogue_text=dialogue_text)
+        self.assertEqual(r.errors, [])
+        return t, r
+
+    def test_the_global_that_says_which_line(self):
+        t, r = self.built()
+        gid = r.ids["MPM_MQ_Quest_Saying"]
+        self.assertEqual(read(os.path.join(t, "Globals", f"MPM_MQ_Quest_Saying - {gid}_{PLUGIN}.yaml")),
+                         f"MutagenObjectType: GlobalShort\nFormKey: {gid}:{PLUGIN}\nEditorID: MPM_MQ_Quest_Saying\n"
+                         "Data: 0\n")
+
+    def test_the_topics_and_their_lines(self):
+        t, r = self.built()
+        saying = f"{r.ids['MPM_MQ_Quest_Saying']}:{PLUGIN}"
+        folder = topic_dir(t, "MPM_MQ_NightWhisper")
+        topic = read(os.path.join(folder, "RecordData.yaml"))
+        self.assertNotIn("\nName:", topic)      # no conversation shows it, so it needs no prompt
+        self.assertIn(f"Branch: {r.ids['MPM_MQ_NightWhisperBranch']}:{PLUGIN}\n", topic)
+        self.assertIn("SubtypeName: CUST\n", topic)
+        branch = read(os.path.join(t, "DialogBranches",
+                                   f"MPM_MQ_NightWhisperBranch - {r.ids['MPM_MQ_NightWhisperBranch']}_{PLUGIN}.yaml"))
+        self.assertIn("Category: Player\nFlags:\n- TopLevel\n", branch)
+
+        def line(folder, n):
+            [name] = [x for x in os.listdir(os.path.join(folder, "Responses"))
+                      if x.startswith(r.ids[keys[n]])]
+            return read(os.path.join(folder, "Responses", name))
+        keys = sorted((k for k in r.ids if k.startswith(("MPM_MQ_NightWhisper|", "MPM_MQ_MarshDream|"))),
+                      key=lambda k: int(r.ids[k], 16))
+        self.assertEqual(len(keys), 3)
+        whisper = line(folder, 0)
+        self.assertIn('Value: "Who reads the Lamp?"\n  ScriptNotes: "whispered"\n', whisper)
+        self.assertIn("Conditions:\n- MutagenObjectType: ConditionFloat\n  CompareOperator: EqualTo\n  Data:\n"
+                      f"    MutagenObjectType: GetGlobalValueConditionData\n    Global: {saying}\n"
+                      "  ComparisonValue: 1\n", whisper)
+        self.assertNotIn("GetIsID", whisper)      # the player says it, in their head
+        dream = topic_dir(t, "MPM_MQ_MarshDream")
+        self.assertIn("  ComparisonValue: 2\n", line(dream, 1))
+        last = line(dream, 2)
+        self.assertIn("  ComparisonValue: 3\n", last)
+        self.assertNotIn("VirtualMachineAdapter", last)     # its 'then:' is the script's, after the last line
+
+    def test_the_script_goes_on_the_quest_with_its_properties(self):
+        t, r = self.built()
+        _, q = self.quest(t)
+        qf = f"QF_MPM_MQ_Quest_00{r.ids['MPM_MQ_Quest']}"
+        quest_fk = f"{r.ids['MPM_MQ_Quest']}:{PLUGIN}"
+
+        def prop(name, value):
+            return f"    - MutagenObjectType: ScriptObjectProperty\n      Name: {name}\n      Object: {value}\n"
+        self.assertIn("VirtualMachineAdapter:\n  Scripts:\n  - Name: MPM_MQ_Quest_Whispers\n    Properties:\n"
+                      + prop("FadeToBlackBackImod", "0F756F:Skyrim.esm")
+                      + prop("FadeToBlackHoldImod", "0F756E:Skyrim.esm")
+                      + prop("FadeToBlackImod", "0F756D:Skyrim.esm")
+                      + prop("Luna", quest_fk) + "      Alias: 0\n"
+                      + prop("MPM_MQ_MarshDream", f"{r.ids['MPM_MQ_MarshDream']}:{PLUGIN}")
+                      + prop("MPM_MQ_NightWhisper", f"{r.ids['MPM_MQ_NightWhisper']}:{PLUGIN}")
+                      + prop("MPM_MQ_Quest_Saying", f"{r.ids['MPM_MQ_Quest_Saying']}:{PLUGIN}")
+                      + f"  - Name: {qf}\n  FileName: {qf}\n  Fragments:\n", q)
+        self.assertIn("MPM_MQ_Quest_Whispers", r.scripts)
+        # the stage's fragment says it
+        source = r.scripts[qf]
+        for stage, topic in ((20, "MPM_MQ_NightWhisper"), (30, "MPM_MQ_MarshDream")):
+            self.assertIn("MPM_MQ_Quest_Whispers whispers = __temp as MPM_MQ_Quest_Whispers\n"
+                          f"whispers.Play_{topic}()\n", source)
+        # built again, then without them: the script goes
+        r = self.build(t, stages_text=STAGES + ALIASES, dialogue_text=GOOD + WHISPERS)
+        self.assertEqual(r.errors, [])
+        r = self.build(t, stages_text=STAGES + ALIASES, dialogue_text=GOOD)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertNotIn("MPM_MQ_Quest_Whispers", q)
+        self.assertNotIn("MPM_MQ_Quest_Whispers", r.scripts)
+
+    def test_a_whisper_needs_the_quests_stage_table(self):
+        t = a_text()
+        result = dialogue_build.plan(t, [dialogue.parse(GOOD + WHISPERS, "luna.md")[0]], {})
+        self.assertTrue(any("MPM_MQ_NightWhisper" in e and "stages.md" in e for e in result.errors), result.errors)
+
+    def test_its_stage_must_be_in_the_table(self):
+        d, _ = dialogue.parse(GOOD + WHISPERS.replace("when: stage 20\n", "when: stage 25\n"), "luna.md")
+        problems = stages.cross_check([d], [parse()[0]])
+        self.assertTrue(any("25" in p.text and p.level == "error" for p in problems), [p.text for p in problems])
+
+
+class WhisperScript(unittest.TestCase):
+    """The Papyrus the whispers and dreams are said with."""
+
+    def source(self, text=GOOD + WHISPERS, aliases=("Luna",)):
+        d, problems = dialogue.parse(text, "luna.md")
+        self.assertEqual([p.text for p in problems if p.level == "error"], [])
+        name, source = whispers.script(d.quest, [t for t in d.topics if t.outside], set(aliases))
+        self.assertEqual(name, "MPM_MQ_Quest_Whispers")
+        return source
+
+    def test_a_whisper(self):
+        s = self.source()
+        self.assertTrue(s.startswith("Scriptname MPM_MQ_Quest_Whispers extends Quest\n"))
+        self.assertIn("GlobalVariable Property MPM_MQ_Quest_Saying Auto\n", s)
+        self.assertIn("Topic Property MPM_MQ_NightWhisper Auto\n", s)
+        self.assertIn("ReferenceAlias Property Luna Auto\n", s)
+        play = s.split("Function Play_MPM_MQ_NightWhisper()", 1)[1].split("EndFunction", 1)[0]
+        self.assertIn("\tWaitForQuiet()\n\tBegin(MPM_MQ_NightWhisper, 1, Luna)\n"
+                      '\tSubtitle("Luna: Who reads the Lamp?", 2.6)\n\tFinish()\n', play)
+        self.assertNotIn("Fade", play)
+
+    def test_a_dream_on_a_black_screen(self):
+        s = self.source()
+        self.assertIn("ImageSpaceModifier Property FadeToBlackImod Auto\n", s)
+        play = s.split("Function Play_MPM_MQ_MarshDream()", 1)[1].split("EndFunction", 1)[0]
+        self.assertIn("\tWaitForQuiet()\n\tGame.DisablePlayerControls()\n\tFadeToBlackImod.Apply()\n", play)
+        self.assertIn("\tFadeToBlackImod.PopTo(FadeToBlackHoldImod)\n", play)
+        # the lines one after the other; Shelur has no alias, so the player's own voice says it
+        self.assertIn('\tBegin(MPM_MQ_MarshDream, 2, Luna)\n\tSubtitle("Luna: The water is still.", 2.6)\n'
+                      '\tSubtitle("Luna: The moons are in it.", 3.0)\n\tFinish()\n'
+                      '\tBegin(MPM_MQ_MarshDream, 3, None)\n\tSubtitle("Shelur: Wake up.", 2.0)\n\tFinish()\n', play)
+        self.assertIn("\tFadeToBlackHoldImod.PopTo(FadeToBlackBackImod)\n\tGame.EnablePlayerControls()\n", play)
+        self.assertIn("\tIf GetStage() < 40\n\t\tSetStage(40)\n\tEndIf\n", play)
+
+    def test_no_fade_properties_without_a_dream(self):
+        s = self.source(GOOD + WHISPERS.split("## MPM_MQ_MarshDream")[0])
+        self.assertNotIn("ImageSpaceModifier", s)
+
+    def test_said_in_the_players_head_with_a_subtitle(self):
+        s = self.source()
+        self.assertIn("Game.GetPlayer().Say(akTopic, speaker, True)", s)
+        self.assertIn('UI.InvokeString("HUD Menu", "_root.HUDMovieBaseInstance.ShowSubtitle", asText)', s)
+        self.assertIn('UI.SetBool("HUD Menu", "_root.HUDMovieBaseInstance.SubtitleText._visible", True)', s)
+        self.assertIn('UI.Invoke("HUD Menu", "_root.HUDMovieBaseInstance.HideSubtitle")', s)
+        self.assertIn('Utility.GetINIBool("bGeneralSubtitles:Interface")', s)   # the player's own setting
+
+    def test_it_waits_for_a_quiet_moment(self):
+        s = self.source()
+        self.assertIn('UI.IsMenuOpen("Dialogue Menu")', s)
+        self.assertIn("Game.GetPlayer().IsInCombat()", s)
+
+    def test_quotes_in_a_line(self):
+        s = self.source((GOOD + WHISPERS).replace("Who reads the Lamp?", 'Who reads "the Lamp"?'))
+        self.assertIn('Subtitle("Luna: Who reads \\"the Lamp\\"?", 2.6)', s)
+
+    def test_a_long_line_stays_up_longer(self):
+        self.assertEqual(whispers.seconds("Hush."), 2.0)
+        self.assertEqual(whispers.seconds("one two three four five six seven eight nine ten"), 5.0)
 
 
 class Command(unittest.TestCase):

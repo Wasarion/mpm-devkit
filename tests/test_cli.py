@@ -126,6 +126,7 @@ class Config(unittest.TestCase):
             code, text = run("journal")
         self.assertEqual(code, 2)
         self.assertIn("Refused: mpm.local.json isn't valid JSON", text)
+        self.assertIn("py mpm.py setup", text)               # the way out
 
     def test_unknown_settings_are_shown(self):
         err = io.StringIO()

@@ -239,7 +239,7 @@ class TheKit(unittest.TestCase):
         pc.cfg.source = ""
         f = find(pc.findings(), "Settings file")
         self.assertEqual(f.state, "note")
-        self.assertIn("Settings", f.fix)
+        self.assertIn("py mpm.py setup", f.fix)
 
     def test_unknown_settings(self):
         pc = FakePC()

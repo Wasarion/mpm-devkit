@@ -22,14 +22,12 @@ The paths below use `X:\Modding\…` as an example: use your own.
 1. **Python 3.12 or newer**, from [python.org](https://www.python.org/downloads/). In the installer, keep "py launcher" ticked: it gives you the `py` and `pyw` commands used below.
 2. **The kit:** in PowerShell, `git clone https://github.com/Wasarion/mpm-devkit X:\Modding\Tools\mpm` (needs [Git](https://git-scm.com/download/win)). Or, on this repo's GitHub page, *Code → Download ZIP*, unpack it, and rename the folder `mpm-devkit-main` to `mpm`. That folder is "the kit's folder" below: `mpm.py` is in it.
 3. **The mods:** the same way, `git clone https://github.com/Wasarion/moth-priest-mods X:\Modding\Repos\moth-priest-mods`. Many commands read the mods from there.
-4. **Your settings:** make a file named `mpm.local.json` in the kit's folder. In Notepad: paste the example from [Settings](#settings), change the paths to yours, and save it with *Save as type: All files* (else Notepad names it `mpm.local.json.txt`). In JSON, write each `\` in a path twice. Set at least:
-   - `mods_repo`: your clone of moth-priest-mods (from step 3);
-   - `private_words`: words that must never end up in a released mod, such as your Windows user name and your PC's name. `release` refuses a mod that contains one. It may be an empty list (`[]`), but then nothing guards against them.
+4. **Your settings:** open PowerShell in the kit's folder (see 3 below) and run `py mpm.py setup`. It looks for everything the kit uses (the game, MO2, xEdit, Spriggit, your clones) and shows what it found and where. For what it can't find, it says what it's for and where to get it, and asks you for its path (paste it as you copy it; Enter skips). It adds your Windows user name and your PC's name to `private_words` (words a release must never contain), without printing them. Then it shows the settings and writes them to `mpm.local.json` only when you say yes, and offers the Moth window shortcut (step 7). Run it again any time: it keeps what's in the file and only adds (see [setup](#setup)).
 
-   The file stays on your PC: git ignores it, so it's never uploaded.
+   The file stays on your PC: git ignores it, so it's never uploaded. You can also write it by hand (see [Settings](#settings)).
 5. **Check:** open PowerShell in the kit's folder (see 3 below) and run `py mpm.py doctor`. It looks at everything the kit uses and, for each thing missing, says what it's for and exactly how to fix it; then which commands can run on this PC. Fix from the top and run it again until it says "Every command can run on this PC." (see [doctor](#doctor)).
 6. **MO2's Mod Dev profile:** the kit only does mod work in an MO2 profile named **Mod Dev**, never in the profile you play with. In MO2, *Profiles…* → copy your profile and name the copy `Mod Dev`. Each mod you work on gets a working copy there: an MO2 mod named `[WIP] Moth Priest - <name>`, turned on in Mod Dev only (MO2: right-click the mod list → *Create empty mod*). `deploy` fills it from the repo; `pull` brings it back.
-7. **The Moth window shortcut:** `py mpm.py corner --shortcut` puts a **Moth window** shortcut on your Desktop and in the Start menu.
+7. **The Moth window shortcut:** `py mpm.py setup` offers it; `py mpm.py corner --shortcut` makes it too. It puts a **Moth window** shortcut on your Desktop and in the Start menu.
 
 ### 2. Every modding session
 
@@ -87,6 +85,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
 | look at a vanilla file for reference | `py mpm.py vanilla "<pattern>" --list` |
+| set the kit up on this PC (or add what's new to its settings) | `py mpm.py setup` |
 | see what's missing on this PC, and how to fix it | `py mpm.py doctor` (`--for xedit`: only what one command needs) |
 
 Each command's details are below, under [Commands](#commands). Commands that change files show what they'd do first: they change things only with `--apply` (or as their help says), and never replace a file without `--force`.
@@ -97,7 +96,7 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 - **Nothing happens when I start the Moth window:** use the shortcut, or give `pyw` the full path to `mpm.py`. From the wrong folder, `pyw mpm.py corner` can't find `mpm.py` and, without a console, can't tell you.
 - **A command says "Refused: …":** the line says why. Refusing is the kit being careful: a program open that holds the files, the wrong MO2 profile, a file that would be replaced.
 - **The kit can't find a tool or folder, or a command refuses:** `py mpm.py doctor` (or `py mpm.py doctor --for <command>`) says what's missing and the fix.
-- **"mpm.local.json isn't valid JSON …":** the line says where. The usual cause is a path with single backslashes: in JSON a `\` is written twice (`"X:\\Modding\\Tools"`), or use `/` (`"X:/Modding/Tools"`).
+- **"mpm.local.json isn't valid JSON …":** the line says where. The usual cause is a path with single backslashes: in JSON a `\` is written twice (`"X:\\Modding\\Tools"`), or use `/` (`"X:/Modding/Tools"`). Or run `py mpm.py setup`: it makes the file again (and keeps the broken one in `backups\`).
 - **"… isn't a setting the kit knows":** a typo in `mpm.local.json`; the line says which setting it may have meant.
 - **"stopped on an error the kit doesn't expect":** a bug in the kit. The line says where the details went (`builds\crashes\`): send that file with a bug report.
 - **Something went wrong earlier:** `py mpm.py journal` shows each run and all it printed.
@@ -107,6 +106,7 @@ Each command's details are below, under [Commands](#commands). Commands that cha
 | Command | What it does | Runs where |
 |---|---|---|
 | `release` | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
+| `setup` | Sets the kit up on this PC: finds what it can, asks for the rest, writes `mpm.local.json` when you say yes | on the PC where the kit runs |
 | `doctor` | Is this PC set up for the kit? What's missing, what it's for, and how to fix it | anywhere |
 | `vanilla` | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | `pack` | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
@@ -551,6 +551,22 @@ Tried on 6 Dec with Luna, the first NPC of our own (plan step 11), standing in M
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see "MO2 while it runs" below) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
+### `setup`
+
+```
+py mpm.py setup
+py mpm.py setup --set spriggit=X:\Tools\Spriggit\Spriggit.CLI.exe --apply     # without a keyboard
+```
+
+Sets the kit up on this PC: it makes `mpm.local.json`, so you don't write it by hand. In three steps:
+1. **What setup found**: each setting, and where it was found. The game folder: the one MO2 uses, else your Steam libraries, Windows' record of the game, or GOG. MO2: from MO2's own download handler. xEdit: from MO2's list of programs. Spriggit, xEdit, MO2 and your moth-priest-mods and mpm-devkit clones: in the folders near the kit. `private_words`: your Windows user name, your PC's name and your user folder's name (counted, never printed). `mo2_instance` only when your MO2 instance isn't the usual `Skyrim Special Edition`.
+2. **What setup couldn't find**: what each one is for and where to get it, then it asks for its path. Paste it as you copy it (quotes and single `\` are fine; a folder that holds the program is fine too). A path that isn't there, or isn't the right thing, is asked again; Enter skips it.
+3. **The settings to write**: then *Write them?* Nothing is written unless you say yes. Then *Make the Moth window shortcut?*, and the last line says what `mpm doctor` still finds missing.
+
+What's in `mpm.local.json` already stays as it is: setup only adds what's missing, so it's safe to run again (after installing a tool, say). When the file is there, the old one is copied to `backups\` first. A broken file (not valid JSON) is shown, and replaced only when you say yes.
+
+Without a keyboard (Claude, a script) nothing is asked and nothing is written: it shows what it would write. `--set KEY=VALUE` gives a setting it can't find (`game_dir`, `mo2`, `mo2_instance`, `xedit`, `spriggit`, `mods_repo`, `kit_repo`; `private_words` as words with commas), `--apply` writes, and `--force` is needed too when `mpm.local.json` is there already. Exit code 0 done (or nothing to add), 2 refused (a value it can't use, or the file there without `--force`).
+
 ### `doctor`
 
 ```
@@ -636,7 +652,7 @@ See [Start here](#start-here): how to set the kit up, where it keeps its files, 
 
 ## Settings
 
-Things that differ per PC never go in the repo. Put them in `mpm.local.json` (next to `mpm.py`), which git ignores:
+Things that differ per PC never go in the repo. They're in `mpm.local.json` (next to `mpm.py`), which git ignores. `py mpm.py setup` writes it for you (see [setup](#setup)); by hand, it looks like this:
 
 ```json
 {

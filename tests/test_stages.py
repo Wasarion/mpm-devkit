@@ -176,6 +176,65 @@ class StartAndAliases(unittest.TestCase):
         self.assertEqual(s.aliases, [])
 
 
+MARKED = """# Quest: MPM_MQ_Quest
+Name: The Last Dusk
+
+| Stage | What happens | Journal | Objective | Marker | Ends |
+|---|---|---|---|---|---|
+| 10 | Reads the book | I read it. | Learn more about the Dusk Wing | | |
+| 20 | The dream | I dreamed. | Find the place from the dream | Morthal | |
+| 30 | Morthal | | Meet Luna and Solvig | Luna, Solvig | |
+| 200 | The end | I helped Luna. | | | complete |
+
+## Aliases
+
+| Alias | Fill |
+|---|---|
+| Luna | MPM_MQ_LunaRef |
+| Solvig | MPM_MQ_SolvigRef |
+| Morthal | 0A1B2C:Skyrim.esm |
+"""
+
+
+class Markers(unittest.TestCase):
+    """Plan step 16: an objective's marker (its target): the aliases the compass and the map point at."""
+
+    def test_the_marker_column(self):
+        s, problems = parse(MARKED)
+        self.assertEqual(errors(problems), [])
+        self.assertEqual([(x.index, x.markers) for x in s.stages],
+                         [(10, []), (20, ["Morthal"]), (30, ["Luna", "Solvig"]), (200, [])])
+        self.assertEqual(s.stages[-1].ends, "complete")
+
+    def test_without_the_column_the_quests_own_markers_stay(self):
+        s, _ = parse()
+        self.assertEqual({x.markers for x in s.stages if x.objective}, {None})
+
+    def test_the_optional_columns_in_either_order(self):
+        text = MARKED.replace("| Marker | Ends |", "| Ends | Marker |") \
+                     .replace("| Morthal | |", "| | Morthal |").replace("| Luna, Solvig | |", "| | Luna, Solvig |")                      .replace("| | complete |", "| complete | |")
+        s, problems = parse(text)
+        self.assertEqual(errors(problems), [])
+        self.assertEqual([(x.index, x.markers, x.ends) for x in s.stages][1:],
+                         [(20, ["Morthal"], ""), (30, ["Luna", "Solvig"], ""), (200, [], "complete")])
+
+    def test_mistakes(self):
+        for old, new, word in (
+                ("| I helped Luna. | | | complete |", "| I helped Luna. | | Luna | complete |", "objective"),
+                ("| Morthal | |", "| Mor thal | |", "Mor thal"),
+                ("| Marker | Ends |", "| Marker | Marker |", "twice"),
+                ("| Marker | Ends |", "| Marker | Sparkle |", "Sparkle"),
+                ("| Luna, Solvig |", "| Luna, Luna |", "twice")):
+            _, problems = parse(MARKED.replace(old, new))
+            self.assertTrue(any(word in e for e in errors(problems)), (new, errors(problems)))
+
+    def test_a_marker_the_alias_table_hasnt_gets_a_note(self):
+        # it may be an alias made in the CK (filled by conditions, say): the build looks for it there
+        _, problems = parse(MARKED.replace("| Morthal | 0A1B2C:Skyrim.esm |\n", ""))
+        self.assertEqual(errors(problems), [])
+        self.assertTrue(any("Morthal" in p.text and p.level == "info" for p in problems), problems)
+
+
 LAMP = "Moth Priest - What the Lamp Saw.esp"
 READ = "When read: MPM_BookWhatTheLampSaw sets stage 10\n"
 
@@ -431,6 +490,68 @@ class Build(unittest.TestCase):
         self.assertNotIn("000AAA", q)
         self.assertTrue(any("Thief" in n for n in r.notes), r.notes)
 
+    # Plan step 16: objective markers. Spriggit writes an objective's targets after its text, as alias IDs
+    # (HearthFires.esm's quests, 6 Dec: "  Targets:\n  - AliasID: 19"; an ID of 0 is left out: "  - {}").
+    MARKED = (STAGES.replace("| Objective | Ends |\n|---|---|---|---|---|",
+                             "| Objective | Marker | Ends |\n|---|---|---|---|---|---|")
+              .replace("| Learn more about the Dusk Wing |", "| Learn more about the Dusk Wing | |")
+              .replace("| Find the place from the dream |", "| Find the place from the dream | Luna |")
+              .replace("| Find Luna |", "| Find Luna | Player, Elder |")
+              .replace("| Luna gets the book | | |", "| Luna gets the book | | | |")
+              .replace("| Luna asks for help | | |", "| Luna asks for help | | | |")
+              .replace("| Not started | | |", "| Not started | | | |").replace("| complete |", "| | complete |"))
+
+    def objectives(self, q):
+        return q[q.index("Objectives:"):q.index("NextAliasID")]
+
+    def test_objective_markers_point_at_aliases(self):
+        t = self.with_records()
+        r = self.build(t, stages_text=self.MARKED + ALIASES, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertEqual(self.objectives(q),
+                         'Objectives:\n- Index: 10\n  Flags: []\n  DisplayText:\n    TargetLanguage: English\n'
+                         '    Value: "Learn more about the Dusk Wing"\n'
+                         '- Index: 20\n  Flags: []\n  DisplayText:\n    TargetLanguage: English\n'
+                         '    Value: "Find the place from the dream"\n  Targets:\n  - {}\n'
+                         '- Index: 30\n  Flags: []\n  DisplayText:\n    TargetLanguage: English\n'
+                         '    Value: "Find Luna"\n  Targets:\n  - AliasID: 1\n  - AliasID: 2\n')
+
+    CK_QUEST = (f"FormKey: 000900:{PLUGIN}\nEditorID: MPM_MQ_Quest\nStages:\n- Index: 5\n"
+                "Objectives:\n- Index: 20\n  Flags: []\n  DisplayText:\n    TargetLanguage: English\n"
+                '    Value: "Old"\n  Targets:\n  - AliasID: 4\n    Conditions:\n'
+                "    - MutagenObjectType: ConditionFloat\n      Data:\n        MutagenObjectType: GetIsIDConditionData\n"
+                "  - AliasID: 9\n"
+                "NextAliasID: 10\nAliases:\n- ID: 4\n  Name: Luna\n  Flags: []\n  ForcedReference: 000AAA:Skyrim.esm\n"
+                "  VoiceTypes: Null\n- ID: 9\n  Name: Thief\n  Flags: []\n  VoiceTypes: Null\n")
+
+    def test_without_the_marker_column_the_ck_markers_stay(self):
+        t = self.with_records(self.CK_QUEST)
+        r = self.build(t, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertIn('    Value: "Find the place from the dream"\n  Targets:\n  - AliasID: 4\n    Conditions:\n'
+                      "    - MutagenObjectType: ConditionFloat\n      Data:\n"
+                      "        MutagenObjectType: GetIsIDConditionData\n  - AliasID: 9\n- Index: 30\n", q)
+
+    def test_the_marker_column_replaces_them_keeping_a_markers_conditions(self):
+        # the same alias keeps the conditions the CK gave its marker; a marker the table doesn't name goes
+        t = self.with_records(self.CK_QUEST)
+        r = self.build(t, stages_text=self.MARKED + ALIASES, dialogue_text=None)
+        self.assertEqual(r.errors, [])
+        _, q = self.quest(t)
+        self.assertIn('    Value: "Find the place from the dream"\n  Targets:\n  - AliasID: 4\n    Conditions:\n'
+                      "    - MutagenObjectType: ConditionFloat\n      Data:\n"
+                      "        MutagenObjectType: GetIsIDConditionData\n- Index: 30\n", q)
+        self.assertIn('    Value: "Find Luna"\n  Targets:\n  - AliasID: 10\n  - AliasID: 11\n', q)
+        self.assertTrue(any("Thief" in n and "marker" in n for n in r.notes), r.notes)
+
+    def test_a_marker_the_quest_hasnt(self):
+        t = self.with_records()
+        r = self.build(t, stages_text=self.MARKED.replace("| Player, Elder |", "| Player, Ghost |") + ALIASES,
+                       dialogue_text=None)
+        self.assertTrue(any("Ghost" in e and "alias" in e for e in r.errors), r.errors)
+
     def test_an_alias_fill_that_isnt_there(self):
         t = a_text()
         r = self.build(t, stages_text=STAGES + ALIASES, dialogue_text=None)
@@ -560,6 +681,12 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("stages.md: quest MPM_MQ_Quest, 7 stage(s), 3 objective(s), 3 alias(es); "
                       "starts when a stage is set; main quest", out)
+
+    def test_check_shows_how_many_objectives_have_a_marker(self):
+        code, out = self.run_cmd("check", self.a_mod(Build.MARKED + ALIASES))
+        self.assertEqual(code, 0, out)
+        self.assertIn("stages.md: quest MPM_MQ_Quest, 7 stage(s), 3 objective(s) (2 with a marker), 3 alias(es)",
+                      out)
 
     def test_the_book_is_found_in_the_mods_repos_other_plugins(self):
         repo = tempfile.mkdtemp(prefix="mpm-repo-")

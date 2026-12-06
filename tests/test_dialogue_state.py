@@ -199,6 +199,21 @@ class State(unittest.TestCase):
         q = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)["quests"][0]
         self.assertEqual((q["about"], q["aliases"]), ("", None))     # left to the CK
 
+    def test_each_objectives_marker(self):
+        # plan step 16: the studio shows where an objective's marker points; None: the CK's markers stay
+        folder = a_mod(self.repo)
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES.replace(
+            "| Objective | Ends |\n|---|---|---|---|---|", "| Objective | Marker | Ends |\n|---|---|---|---|---|---|")
+            .replace("| Talk to Jonna |", "| Talk to Jonna | Jonna |").replace("| Find the moths |", "| Find the moths | |")
+            .replace("| Jonna remembers | | |", "| Jonna remembers | | | |").replace("| Jonna told us | | |",
+                                                                              "| Jonna told us | | | |")
+            .replace("| Not started | | |", "| Not started | | | |").replace("| complete |", "| | complete |"))
+        q = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)["quests"][0]
+        self.assertEqual([s["markers"] for s in q["stages"]], [[], ["Jonna"], [], [], [], []])
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES)
+        q = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)["quests"][0]
+        self.assertEqual(q["stages"][1]["markers"], None)
+
     def test_a_stage_tests_last_result(self):
         folder = a_mod(self.repo)
         write(os.path.join(folder, "dialogue", "stages.md"), STAGES)

@@ -389,6 +389,8 @@ function drawStages(mod, q) {
     row.append(head);
     if (s.journal) row.append(el("div", "resp journal", "Journal: " + s.journal));
     if (s.objective) row.append(el("div", "resp objective", "Objective: " + s.objective));
+    // where its marker points (plan step 16); null: no Marker column, the CK's markers stay
+    if (s.markers && s.markers.length) row.append(el("div", "meta", "Marker: " + s.markers.join(", ")));
     const meta = [s.ends === "complete" ? "completes the quest" : s.ends === "fail" ? "fails the quest" : ""].filter(Boolean);
     row.append(el("div", "meta", meta.concat([s.where]).join("  — ")));
     if (s.test.state !== "none") {

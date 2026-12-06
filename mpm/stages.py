@@ -23,8 +23,12 @@ One Markdown file per quest, in the mod's dialogue/ folder next to the dialogue:
 - "Journal": the stage's journal entry (empty: none).
 - "Objective": the objective shown when the quest reaches this stage. It gets the stage's number as
   its own (objective 10 for stage 10), and the objectives shown before it are marked done then.
+- "Marker" (optional column, plan step 16): where the objective's marker points on the compass and
+  the map: one or more aliases of the quest, by name, comma separated ("Luna, Solvig"). Empty: no
+  marker. Without the column, each objective keeps the markers the Creation Kit gave it.
 - "Ends" (optional column): "complete" or "fail" ends the quest there: its journal entry is the
   last one, and every objective is marked done (or failed).
+- The optional columns come after Objective, in either order.
 - Any text before the table is a note for the reader. An HTML comment line (<!-- ... -->) is skipped.
 
 The quest's start, its journal tab and its aliases (plan step 15a), all optional; what's left out
@@ -77,7 +81,8 @@ from dataclasses import dataclass, field
 from .dialogue import EDITOR_ID, FORM_KEY, MAX_STAGE, Problem, _text_problem
 
 ENDS = ("complete", "fail")
-HEADER = ("stage", "what happens", "journal", "objective", "ends")
+HEADER = ("stage", "what happens", "journal", "objective")      # then the optional columns, in either order
+OPTIONAL_COLUMNS = ("marker", "ends")
 ALIAS_HEADER = ("alias", "fill", "flags", "packages")
 
 # The journal's tabs (the quest's Type), in Mutagen's names.
@@ -104,6 +109,7 @@ class Stage:
     journal: str = ""
     objective: str = ""
     ends: str = ""        # "", "complete" or "fail"
+    markers: list | None = None     # alias names the objective points at; None: no Marker column, the CK's stay
 
 
 @dataclass
@@ -171,7 +177,8 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
     """The stages in one file, and the problems found in it."""
     s = Stages(file)
     problems: list[Problem] = []
-    columns = 0
+    columns: list = []      # the stage table's column names, from its header
+    header_seen = False     # a wrong header is named once, not again on every row below it
     section = "stages"      # or "aliases", after "## Aliases"
     alias_columns = 0
 
@@ -207,7 +214,7 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
         if section == "aliases":
             alias_columns = _alias_row(line, n, s, alias_columns, error)
             continue
-        if not columns and re.match(r"type\s*:", line, re.I):
+        if not header_seen and re.match(r"type\s*:", line, re.I):
             value = " ".join(line.split(":", 1)[1].lower().split())
             value = value[:-len(" quest")] if value.endswith(" quest") else value
             if value in TYPES:
@@ -215,7 +222,7 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
             else:
                 error(n, f"'Type: {value}': the quest's type is one of: {', '.join(TYPES)}")
             continue
-        if not columns and re.match(r"start\s*:", line, re.I):
+        if not header_seen and re.match(r"start\s*:", line, re.I):
             parts = [" ".join(x.lower().split()) for x in line.split(":", 1)[1].split(",")]
             once = parts[1:] == ["once"]
             if parts[0] in STARTS and (once or len(parts) == 1):
@@ -224,7 +231,7 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
                 error(n, f"'{line}': say 'Start: game start' or 'Start: when a stage is set', "
                          "with ', once' after it if the quest never runs twice")
             continue
-        if not columns and re.match(r"when\s+read\s*:", line, re.I):
+        if not header_seen and re.match(r"when\s+read\s*:", line, re.I):
             m = re.fullmatch(r"when\s+read\s*:\s*(.+?)\s+sets\s+stage\s+(\d+)", line, re.I)   # plugin names have spaces
             if not m or not (EDITOR_ID.match(m.group(1)) or FORM_KEY.match(m.group(1))):
                 error(n, f"'{line}': say 'When read: <the book's editor ID or form key> sets stage <number>'")
@@ -233,13 +240,13 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
             else:
                 s.read_starts.append(ReadStart(m.group(1), int(m.group(2)), n))
             continue
-        if not columns and re.match(r"name\s*:", line, re.I):
+        if not header_seen and re.match(r"name\s*:", line, re.I):
             s.name = line.split(":", 1)[1].strip()
             why = _text_problem(s.name)
             if why:
                 error(n, f"the quest's name {why}")
             continue
-        if not columns and re.match(r"priority\s*:", line, re.I):
+        if not header_seen and re.match(r"priority\s*:", line, re.I):
             value = line.split(":", 1)[1].strip()
             if re.fullmatch(r"\d+", value) and int(value) <= 255:
                 s.priority = int(value)
@@ -247,25 +254,25 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
                 error(n, f"'Priority: {value}': the quest's priority is a number from 0 to 255")
             continue
         if not line.startswith("|"):
-            if columns:
+            if header_seen:
                 error(n, f"'{line[:40]}' isn't a row of the stage table (rows start with '|')")
             continue    # notes before the table
         cells = [c.strip() for c in line.strip("|").split("|")]
         if cells and cells[0].lower() == "stage":
-            if tuple(c.lower() for c in cells) not in (HEADER[:4], HEADER):
-                error(n, "the table's columns are: Stage | What happens | Journal | Objective (| Ends)")
-            columns = len(cells)
+            columns, header_seen = _header(cells, n, error), True
             continue
         if all(set(c) <= set("-: ") for c in cells):
             continue    # the --- row
         if not columns:
-            error(n, "a stage row comes before the table's header (| Stage | What happens | Journal | Objective |)")
+            if not header_seen:
+                error(n, "a stage row comes before the table's header (| Stage | What happens | Journal | Objective |)")
             continue
-        if len(cells) != columns:
-            error(n, f"a stage row has {columns} cells here, this one has {len(cells)}")
+        if len(cells) != len(columns):
+            error(n, f"a stage row has {len(columns)} cells here, this one has {len(cells)}")
             continue
-        number, note, journal, objective = cells[:4]
-        ends = cells[4].lower() if columns == 5 else ""
+        row = dict(zip(columns, cells))
+        number, note, journal, objective = (row[c] for c in HEADER)
+        ends = row.get("ends", "").lower()
         if not re.fullmatch(r"\d+", number):
             error(n, f"'{number}' isn't a stage number")
             continue
@@ -277,13 +284,14 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
             error(n, f"stage {index} is in the table twice")
             continue
         if ends and ends not in ENDS:
-            error(n, f"'{cells[4]}' isn't how a quest ends: say complete or fail (or leave it empty)")
+            error(n, f"'{row['ends']}' isn't how a quest ends: say complete or fail (or leave it empty)")
             continue
         for what, value in (("journal entry", journal), ("objective", objective)):
             why = _text_problem(value)
             if why:
                 error(n, f"the {what} {why}")
-        s.stages.append(Stage(index, n, note, journal, objective, ends))
+        markers = _markers(row["marker"], objective, index, n, error) if "marker" in row else None
+        s.stages.append(Stage(index, n, note, journal, objective, ends, markers))
 
     if not s.quest:
         error(1, "the file has no '# Quest: <editor ID>' heading")
@@ -295,12 +303,56 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
     for r in s.read_starts:
         if s.stages and r.stage not in have:
             error(r.line, f"'When read: {r.book}' sets stage {r.stage}, which isn't in the stage table")
+    _check_markers(s, problems)
     s.stages.sort(key=lambda x: x.index)
     return s, problems
 
 
 def _names(cell: str) -> list:
     return [x.strip() for x in cell.split(",") if x.strip()]
+
+
+def _header(cells: list, n: int, error) -> list:
+    """The stage table's column names (lower case) from its header row; [] when the header is wrong."""
+    names = [" ".join(c.lower().split()) for c in cells]
+    extra = names[len(HEADER):]
+    wrong = next((cells[i] for i, c in enumerate(names) if i >= len(HEADER) and c not in OPTIONAL_COLUMNS), None)
+    if tuple(names[:len(HEADER)]) != HEADER or wrong is not None:
+        error(n, "the table's columns are: Stage | What happens | Journal | Objective, then Marker and Ends if "
+                 f"needed{f' (not {wrong!r})' if wrong else ''}")
+        return []
+    twice = next((c for c in extra if extra.count(c) > 1), None)
+    if twice:
+        error(n, f"the column {twice.capitalize()} is in the table's header twice")
+        return []
+    return names
+
+
+def _markers(cell: str, objective: str, stage: int, n: int, error) -> list:
+    """The alias names in a Marker cell."""
+    names = _names(cell)
+    if names and not objective:
+        error(n, f"stage {stage} has a marker but no objective: a marker belongs to an objective")
+    for name in names:
+        if not EDITOR_ID.match(name):
+            error(n, f"'{name}' isn't an alias name (letters, digits and _ only)")
+        elif [x.lower() for x in names].count(name.lower()) > 1:
+            error(n, f"the marker {name} is named twice")
+            break
+    return names
+
+
+def _check_markers(s: Stages, problems: list) -> None:
+    """A note for each marker the alias table doesn't list: the build looks for it among the quest's own
+    aliases (one made in the CK, filled by conditions, say), and stops if it isn't there either."""
+    if s.aliases is None:
+        return
+    listed = {a.name.lower() for a in s.aliases}
+    for stage in s.stages:
+        for name in stage.markers or ():
+            if name.lower() not in listed:
+                problems.append(Problem("info", s.file, stage.line, f"the marker {name} isn't in the alias table: "
+                                        "the build looks for it among the quest's own aliases (made in the CK)"))
 
 
 def _alias_row(line: str, n: int, s: Stages, columns: int, error) -> int:

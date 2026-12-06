@@ -668,16 +668,22 @@ def quest_text(old: str, st, quest_id: int, plugin: str, scripts: dict, resolve=
     blocks = _blocks(old)
     vmad = next((t for k, t in blocks if k == "VirtualMachineAdapter"), "")
     ours = f"QF_{st.quest}_"
-    others = [n for n in re.findall(r"^  - Name: (\S+)", vmad, re.M) if not n.startswith(ours)]
+    triggers = stages_mod.trigger_script_name(st.quest)
+    others = [n for n in re.findall(r"^  - Name: (\S+)", vmad, re.M) if not n.startswith(ours) and n != triggers]
     if others or re.search(r"^  Aliases:", vmad, re.M):
         raise ValueError(f"quest {st.quest} has scripts the stage table doesn't make ("
                          f"{', '.join(others) or 'alias scripts'}); the build would lose them. "
                          "Take them out in the CK, or write the stages there")
     made = stages_mod.fragment_script(st, quest_id)
+    watcher = stages_mod.trigger_script(st)     # 'When time/sleep/days:' lines: a script of its own on the quest
+    if watcher:
+        scripts[watcher[0]] = watcher[1]
     if made:
         name, source, fragments = made
         scripts[name] = source
-        lines = ["VirtualMachineAdapter:", "  Scripts:", f"  - Name: {name}", f"  FileName: {name}", "  Fragments:"]
+        names = sorted([name] + ([watcher[0]] if watcher else []))     # Spriggit writes them in this order
+        lines = ["VirtualMachineAdapter:", "  Scripts:"] + [f"  - Name: {n}" for n in names]
+        lines += [f"  FileName: {name}", "  Fragments:"]
         for stage, fragment in fragments:
             lines += ([f"  - Stage: {stage}", "    Unknown2: 1"] if stage else ["  - Unknown2: 1"])
             lines += [f"    ScriptName: {name}", f"    FragmentName: {fragment}"]

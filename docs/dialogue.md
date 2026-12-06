@@ -211,6 +211,26 @@ When read: MPM_BookWhatTheLampSaw sets stage 10
 
 Tried in the game (6 Dec, Main Quest, the Lamp Book's book): the book placed in the world carried the script; activating it opened the book, and the quest started at stage 10 with its aliases filled. Set to 30 and read again, it stayed at 30.
 
+**Night, sleep and days:** lines that set a stage by themselves, one each, above the table:
+
+```
+When time: 20:00 to 05:00, after stage 10, sets stage 20
+When sleep: after stage 20, sets stage 22
+When days: 3 after stage 10, sets stage 27
+```
+
+- Each line waits until the quest has done its *after* stage. Then it sets its stage, if the quest hasn't reached it yet: once the player is at stage 30, the courier of stage 27 never comes.
+- `When time:` sets the stage at the first quiet moment between those hours: no fight and no menu open. The hours may run past midnight (20:00 to 05:00) or not (09:30 to 14:00).
+- A conversation doesn't count as "not quiet" yet: the game's own way to ask (`Utility.IsInMenuMode()`) says False while the dialogue menu is open.
+- `When sleep:` sets the stage when the player wakes up.
+- `When days:` sets it that many game days (`1.5` works too) after the stage was done.
+- Both stages must be in the table, and the stage set has the higher number.
+- `build` writes one script for these lines, `<quest>_Triggers`, and puts it on the quest. The fragment of each *after* stage starts its watch.
+- While a line can still set its stage, the script looks at the clock every 5 seconds. Sleep needs no looking: the game tells the script when the player wakes.
+- Take the lines out, and the next build takes the script off the quest.
+
+Tried in the game (6 Dec, Main Quest, Save 8, nothing saved): with the three lines above (setting 20, 25 and 27), stage 10 set at 18:00 stayed at 10. At 20:35 the quest went to 20. Sleeping 8 hours set 25. A day after stage 10 it went to 27.
+
 `check` also names a dialogue line that uses a stage the table doesn't have (`when: stage 45` or `then: stage 45`).
 
 Building again onto the same quest, with the same table, changes nothing.

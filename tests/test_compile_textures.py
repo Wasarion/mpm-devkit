@@ -242,10 +242,12 @@ class Commands(unittest.TestCase):
         self.assertIn("glow_g.dds", text)
 
     def test_doctor_finds_them(self):
-        code, text = self.run_cli("doctor", cfg=config.Config(game_dir=a_game()))
-        self.assertIn("Papyrus compiler: found", text)
-        self.assertIn("found      the game's script sources", text)
-        self.assertIn("texconv: not found", text)
+        game = a_game()
+        write(os.path.join(game, "SkyrimSE.exe"), b"x")     # doctor checks it's the game's folder first
+        code, text = self.run_cli("doctor", cfg=config.Config(game_dir=game))
+        self.assertIn("ok       Papyrus compiler:", text)
+        self.assertIn("ok       The game's script sources:", text)
+        self.assertIn("MISSING  texconv:", text)
 
 
 if __name__ == "__main__":

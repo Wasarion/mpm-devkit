@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, journal, studio, testrun  # noqa: E402
+from mpm import cli, config, doctor, journal, studio, testrun  # noqa: E402
 from mpm.commands import studio as studio_command  # noqa: E402
 from helpers import fake_repo, plugin, write  # noqa: E402
 
@@ -138,6 +138,24 @@ class Live(unittest.TestCase):
         self.assertIsNone(s.run_output("nope"))
 
 
+class Setup(unittest.TestCase):
+    """The page's Setup part: what mpm doctor finds, and which commands can run."""
+
+    def test_what_doctor_finds(self):
+        st, _ = make_studio()
+        found = [doctor.Finding("Tools", "Spriggit", "missing", "not set", "download it", ("spriggit",)),
+                 doctor.Finding("The kit", "git", "ok", "X:/Git/git.exe", needed_by=("release",))]
+        with mock.patch.object(doctor, "findings", return_value=found) as looked:
+            setup = st.setup()
+            st.setup()                                     # kept a while: doctor runs programs
+        self.assertEqual(looked.call_count, 1)
+        self.assertEqual(setup["missing"], 1)
+        self.assertEqual(setup["findings"][0]["name"], "Spriggit")
+        self.assertEqual(setup["findings"][0]["fix"], "download it")
+        self.assertEqual(setup["not_yet"], {"spriggit": ["Spriggit"]})
+        self.assertIn("release", setup["works"])
+
+
 class Server(unittest.TestCase):
     def setUp(self):
         self.studio, self.folder = make_studio(OURS)
@@ -170,6 +188,13 @@ class Server(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("text/html", kind)
         self.assertIn("mpm studio", text)
+
+    def test_setup_as_json(self):
+        found = [doctor.Finding("The kit", "git", "ok", "X:/Git/git.exe")]
+        with mock.patch.object(doctor, "findings", return_value=found):
+            _, kind, text = self.get("/api/setup")
+        self.assertIn("application/json", kind)
+        self.assertEqual(json.loads(text)["missing"], 0)
 
     def test_live_and_mods_as_json(self):
         _, kind, text = self.get("/api/live")

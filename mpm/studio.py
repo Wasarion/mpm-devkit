@@ -17,9 +17,11 @@ The page (studio_page.html) asks for these as JSON every few seconds:
     /api/live   programs, running runs, journal, Papyrus (cheap: every 2 s)
     /api/mods   the mods and their checks (slower: every 30 s)
     /api/dialogue   each mod's dialogue text: topics, lines, voice files, tests (every 10 s)
+    /api/setup  what mpm doctor finds on this PC, and which commands can run (every 5 minutes)
     /api/run?id=<id>   everything one run printed (only ids the journal knows)
     /api/shot?mod=<mod>&run=<run>&name=<name>   a test run's screenshot (only ones its results list)
 """
+import dataclasses
 import json
 import os
 import threading
@@ -27,7 +29,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, build, dialogue_state, journal, papyrus_log, plugin, release, testrun, xedit
+from . import VERSION, build, dialogue_state, doctor, journal, papyrus_log, plugin, release, testrun, xedit
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
 HOST = "127.0.0.1"          # this PC only: nothing on the network can see the page
@@ -38,6 +40,7 @@ PC_SECONDS = 5              # how long the list of open programs is kept before 
 MODS_SECONDS = 20
 DIALOGUE_SECONDS = 8
 SCRIPTS_SECONDS = 60
+SETUP_SECONDS = 300         # doctor runs programs (dotnet, Spriggit, PowerShell): not too often
 MO2_EXE = "ModOrganizer.exe"
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
 
@@ -174,6 +177,16 @@ class Studio:
         return self._cached("dialogue", DIALOGUE_SECONDS,
                             lambda: dialogue_state.all_mods(self.cfg.mods_repo, build.builds_dir(self.cfg)))
 
+    def setup(self) -> dict:
+        """What mpm doctor finds: every finding, and which commands can run on this PC."""
+        def look():
+            found = doctor.findings(self.cfg)
+            from . import cli
+            works, not_yet = doctor.commands(found, cli.load_commands())
+            return {"findings": [dataclasses.asdict(f) for f in found], "works": works, "not_yet": not_yet,
+                    "missing": len(doctor.problems(found)), "checked": time.strftime("%H:%M")}
+        return self._cached("setup", SETUP_SECONDS, look)
+
     def run_output(self, run_id: str):
         """Everything a run printed, for an id the journal knows (never any other file); else None."""
         folder = self.cfg.journal
@@ -221,6 +234,8 @@ def make_server(studio: Studio, port: int, host: str = HOST):
                     self._json({"dialogue": studio.dialogue()})
                 elif url.path == "/api/mods":
                     self._json({"mods": studio.mods()})
+                elif url.path == "/api/setup":
+                    self._json(studio.setup())
                 elif url.path == "/api/shot":
                     q = parse_qs(url.query)
                     found = studio.picture(*(q.get(k, [""])[0] for k in ("mod", "run", "name")))

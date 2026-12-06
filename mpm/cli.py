@@ -9,6 +9,7 @@ A command is a module there with:
 New commands only add a file; this one never needs to change.
 Every run is written in the journal (mpm/journal.py), unless the command says RECORDED = False.
 An error the command doesn't expect never shows a traceback: see _guarded.
+A broken mpm.local.json stops every command, except one that says RUNS_WITH_BROKEN_SETTINGS = True (doctor).
 """
 import argparse
 import importlib
@@ -47,8 +48,11 @@ def main(argv: list) -> int:
     try:
         cfg = config.load()
     except config.ConfigError as e:
-        print(f"Refused: {e}")
-        return 2
+        if not getattr(module, "RUNS_WITH_BROKEN_SETTINGS", False):
+            print(f"Refused: {e}")
+            return 2
+        cfg = config.load(path="")      # the defaults, so doctor can say what's wrong and check the rest
+        cfg.problem = str(e)
     for key, meant in cfg.unknown:
         print(f'mpm.local.json: "{key}" isn\'t a setting the kit knows, so it is left alone'
               + (f' (did you mean "{meant}"?)' if meant else "") + ".", file=sys.stderr)

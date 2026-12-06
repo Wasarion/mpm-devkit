@@ -51,6 +51,10 @@
   .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
   .empty { color: var(--muted); font-style: italic; }
+  .need { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; }
+  .need.bad { border-color: var(--bad); }
+  .need .fix { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .found { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 2px 8px; font-size: 12px; margin-top: 6px; }
   .tests { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
   .test { border-top: 1px solid var(--line); padding: 8px 0 4px; }
   .test:first-of-type { border-top: 0; }
@@ -118,6 +122,10 @@
   <section>
     <h2>Mods <span class="muted" id="mods-note" style="font-weight:400"></span></h2>
     <div class="mods" id="mods"><div class="empty">Reading the mods…</div></div>
+  </section>
+  <section class="card" id="setup-box">
+    <h2>Setup <span class="muted" id="setup-note" style="font-weight:400">· what <code>mpm doctor</code> finds on this PC</span></h2>
+    <div id="setup"><div class="empty">Looking at this PC…</div></div>
   </section>
   <div class="two">
     <section class="card" id="journal-box">
@@ -411,6 +419,40 @@ function drawMods(mods) {
   }
 }
 
+const STATE_WORD = { ok: ["ok", "ok"], missing: ["warn", "missing"], bad: ["bad", "broken"], note: ["muted", "note"] };
+
+function drawSetup(s) {
+  const box = document.getElementById("setup");
+  box.replaceChildren();
+  document.getElementById("setup-note").textContent = "· what mpm doctor finds on this PC, checked " + s.checked + ", again every 5 minutes";
+  const problems = s.findings.filter(f => f.state === "missing" || f.state === "bad");
+  box.append(problems.length
+    ? el("div", "warn", problems.length + " thing(s) missing or broken: each says how to fix it")
+    : el("div", "ok", "Everything the kit uses is found (" + s.findings.length + " things): every command can run."));
+  for (const f of problems) {
+    const n = el("div", "need" + (f.state === "bad" ? " bad" : ""));
+    n.append(el("div", null, f.name + ": " + f.detail));
+    if (f.needed_by.length) n.append(el("div", "muted", "for: " + f.needed_by.map(x => x === "*" ? "every command" : x).join(", ")));
+    if (f.fix) n.append(el("div", "fix", "fix: " + f.fix));
+    box.append(n);
+  }
+  if (Object.keys(s.not_yet).length) {
+    const runs = el("div", "muted");
+    runs.style.marginTop = "6px";
+    runs.textContent = "Can run: " + s.works.join(", ") + ". Not yet: " +
+      Object.entries(s.not_yet).map(([c, why]) => c + " (" + why.join(", ") + ")").join("; ") + ".";
+    box.append(runs);
+  }
+  const det = el("details"), list = el("div", "found");
+  det.append(el("summary", null, "everything doctor looked at (" + s.findings.length + ")"));
+  for (const f of s.findings) {
+    const [cls, word] = STATE_WORD[f.state] || ["muted", f.state];
+    list.append(el("span", cls, word), el("span", null, f.group + " · " + f.name + ": " + f.detail));
+  }
+  det.append(list);
+  box.append(det);
+}
+
 // Opened at a part of the page (the moth window's Journal button opens /#journal-box): the parts
 // above it fill in as they load and push it down, so keep it in view until you scroll or click.
 let keepInView = location.hash.length > 1;
@@ -435,6 +477,7 @@ async function poll(path, draw, seconds) {
 poll("/api/live", drawLive, 2);
 poll("/api/mods", d => drawMods(d.mods), 30);
 poll("/api/dialogue", d => drawDialogue(d.dialogue), 10);
+poll("/api/setup", drawSetup, 300);
 </script>
 </body>
 </html>

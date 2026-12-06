@@ -20,6 +20,7 @@ Where each setting is found, in this order:
 Look holds where to look, so the tests can make a whole PC in a temp folder; this_pc() is the real one.
 """
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -212,7 +213,7 @@ def _private_words(current: list, env: dict) -> tuple:
     words = list(current)
     have = {w.lower() for w in words}
     names = [("your Windows user name", env.get("USERNAME", "")), ("your PC's name", env.get("COMPUTERNAME", ""))]
-    home = os.path.basename((env.get("USERPROFILE") or "").rstrip("\\/"))
+    home = ntpath.basename((env.get("USERPROFILE") or "").rstrip("\\/"))     # a Windows path, on any system
     names.append(("your user folder's name", home))
     added = []
     for label, value in names:

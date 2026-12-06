@@ -19,6 +19,7 @@ commands() turns the findings into which commands can run on this PC and which c
 `mpm ready` shows the same findings, quick ones only (deep=False: no program is run, so the Moth
 window can check every 2 minutes); `mpm studio` shows them all.
 """
+import ntpath
 import os
 import re
 import shutil
@@ -207,7 +208,7 @@ def _the_kit(cfg, env, which, python, pythonw) -> list:
     words = {w.lower() for w in cfg.private_words}
     names = [(label, env.get(key, "")) for label, key in (("your Windows user name", "USERNAME"),
                                                           ("your PC's name", "COMPUTERNAME"))]
-    home = os.path.basename((env.get("USERPROFILE") or "").rstrip("\\/"))
+    home = ntpath.basename((env.get("USERPROFILE") or "").rstrip("\\/"))     # a Windows path, on any system
     if home and home.lower() != env.get("USERNAME", "").lower():
         names.append(("your user folder's name (in C:\\Users)", home))       # it is in every path under it
     left_out = [label for label, value in names if value and value.lower() not in words]

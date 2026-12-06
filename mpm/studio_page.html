@@ -88,6 +88,8 @@
   .voice.missing { color: var(--warn); background: var(--warn-bg); }
   .voice.standin { color: var(--ok); border: 1px dashed var(--ok); }
   .voice.noid { color: var(--muted); border: 1px solid var(--line); }
+  .voice.vanilla { color: var(--muted); border: 1px solid var(--ok); }
+  .voice.ai { color: var(--muted); border: 1px dotted var(--line); }
   .dline .meta { grid-column: 1; font-size: 12px; color: var(--muted); font-family: var(--mono); }
   .dline .test { grid-column: 2; grid-row: 1; text-align: right; }
   .dline .why { grid-column: 1 / 3; font-size: 12px; }
@@ -286,7 +288,8 @@ function drawTests(runs) {
 const TEST_WORD = { passed: ["ok", "test passed"], failed: ["bad", "test failed"],
                     "not run": ["warn", "test not run"], none: ["", "no test"] };
 const VOICE_WORD = { have: ["have", "♪ voice"], "stand-in": ["standin", "♪ stand-in voice"],
-                     missing: ["missing", "♪ no voice yet"], "no id": ["noid", "not built yet"] };
+                     missing: ["missing", "♪ no voice yet"], "no id": ["noid", "not built yet"],
+                     vanilla: ["vanilla", "♪ the game's own line"] };
 const openTopics = new Set();
 let shownDialogue = "";
 
@@ -308,7 +311,8 @@ function drawDialogue(mods) {
     const n = m.counts, counts = el("div", "counts");
     counts.append(el("span", null, n.topics + " topic(s), " + n.lines + " line(s)" + (n.stages ? ", " + n.stages + " stage(s)" : "")),
                   el("span", n.voiced === n.responses ? "ok" : "warn", n.voiced + " of " + n.responses + " response(s) voiced"
-                     + (n.stand_ins ? " (" + n.stand_ins + " by a stand-in)" : "")),
+                     + (n.stand_ins ? " (" + n.stand_ins + " by a stand-in)" : "")
+                     + (n.ai ? ", " + n.ai + " for an AI voice" : "") + (n.vanilla ? ", " + n.vanilla + " vanilla line(s)" : "")),
                   el("span", n.failed ? "bad" : n.tests && n.passed === n.tests ? "ok" : null,
                      n.tests + " test(s): " + n.passed + " passed, " + n.failed + " failed"
                      + (m.test_run ? " (run " + m.test_run.slice(9, 11) + ":" + m.test_run.slice(11, 13) + ")" : "")));
@@ -331,8 +335,14 @@ function drawDialogue(mods) {
           if (r.note) line.append(el("span", "note", " (" + r.note + ")"));
           const [vc, vw] = VOICE_WORD[r.voice] || ["noid", r.voice];
           const v = el("span", "voice " + vc, vw);
-          v.title = r.file || "run mpm dialogue build --apply to give the line its form ID and voice file name";
+          v.title = r.voice === "vanilla" ? "plays the game's line " + r.file + " (a shared line)"
+                  : r.file || "run mpm dialogue build --apply to give the line its form ID and voice file name";
           line.append(v);
+          if (l.voice === "ai") {
+            const ai = el("span", "voice ai", "AI voice");
+            ai.title = "voice: ai: made by a speech program; say so on the mod's page";
+            line.append(ai);
+          }
           row.append(line);
         });
         const meta = [l.when ? "when " + l.when : "always", l.then !== null ? "then stage " + l.then : "", ...l.flags].filter(Boolean);

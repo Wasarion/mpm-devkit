@@ -401,9 +401,10 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - a master the plugin didn't have before: in the Spriggit text in `<mod>/source/spriggit/`, or in the last release (the git tag `<mod>-v<version>`). The Creation Kit quietly adds a plugin as a master when you touch its navmesh while it's loaded;
 - a light plugin whose header says the next new record gets an ID past 0xFFF (the CK would make it out of range);
 - a plugin whose header's next object ID is behind its newest record (a plugin written by a script can leave it so; xEdit skips used IDs, the CK might not);
-- navmesh index entries for navmeshes the plugin doesn't have.
+- navmesh index entries for navmeshes the plugin doesn't have;
+- for a mod with dialogue written as text ([dialogue.md](dialogue.md)): voice files in the mod that are still stand-ins (`dialogue stand-in`); responses with no voice file, which the game says silently; lines with `voice: ai` when the mod's `README.md` doesn't say AI. The studio's Mods panel shows these too.
 
-**Info:** each plugin's masters and record counts.
+**Info:** each plugin's masters and record counts; dialogue not built yet, so its voices can't be checked.
 
 The zip names come from `.github/workflows/release-zip.yml`, so a local build and the GitHub release always agree. Zips are never overwritten without `--force`.
 

@@ -3,9 +3,10 @@
 For each mod with a dialogue/ folder (the text of mpm/dialogue.py), it reads:
     - the topics and their lines: who says what, the note for the actor, when (the
       conditions, as written), then (the stage it sets) and the flags;
+    - each line's voice: an actor's, an AI's or a vanilla line's ('voice:' in the text);
     - each response's voice file: there in the mod ("have"), made from a stand-in voice ("stand-in",
-      mpm/stand_in.py), not yet ("missing"), or no name
-      yet because the line has no form ID ("no id": run `mpm dialogue build --apply` first);
+      mpm/stand_in.py), not yet ("missing"), the game's own ("vanilla": a vanilla line, nothing to
+      make), or no name yet because the line has no form ID ("no id": run `mpm dialogue build --apply` first);
     - each line's test (mpm/dialogue_tests.py): passed / failed in the mod's newest `mpm test`
       run, "not run" yet, or "none" with why no test can be made for it;
     - each quest's stage table (stages.md, mpm/stages.py): its stages with their notes, journal
@@ -136,7 +137,7 @@ def mod_dialogue(repo: str, mod: str, builds: str):
         tests = _tests(found, speakers, last_run) if not errors else {}
         none = {"state": "none", "why": "fix the dialogue text's problems first" if errors else ""}
 
-    topics, counts = [], {"topics": 0, "lines": 0, "responses": 0, "voiced": 0, "stand_ins": 0,
+    topics, counts = [], {"topics": 0, "lines": 0, "responses": 0, "voiced": 0, "stand_ins": 0, "ai": 0, "vanilla": 0,
                           "tests": 0, "passed": 0, "failed": 0}
     for d in found:
         for t in d.topics:
@@ -145,18 +146,24 @@ def mod_dialogue(repo: str, mod: str, builds: str):
                 where = f"{d.file}:{line.line}"
                 responses = []
                 for n, r in enumerate(line.responses, 1):
-                    state, file = voices.get((where, n), ("no id", ""))
+                    if line.voice == "vanilla":
+                        state, file = "vanilla", line.vanilla
+                    else:
+                        state, file = voices.get((where, n), ("no id", ""))
                     responses.append({"text": r.text, "note": r.note, "voice": state, "file": file})
                     counts["responses"] += 1
-                    counts["voiced"] += state in ("have", "stand-in")
+                    counts["voiced"] += state in ("have", "stand-in", "vanilla")
+                    counts["ai"] += line.voice == "ai"
                     counts["stand_ins"] += state == "stand-in"
+                counts["vanilla"] += line.voice == "vanilla"
                 test = tests.get(where, none)
                 counts["tests"] += test["state"] != "none"
                 counts["passed"] += test["state"] == "passed"
                 counts["failed"] += test["state"] == "failed"
                 lines.append({"speaker": line.speaker, "where": where, "responses": responses,
                               "when": _when(line.conditions), "then": line.then_stage,
-                              "flags": sorted(line.flags), "test": test})
+                              "flags": sorted(line.flags), "test": test,
+                              "voice": line.voice, "vanilla": line.vanilla})
             counts["lines"] += len(lines)
             topics.append({"editor_id": t.editor_id, "quest": d.quest, "prompt": t.prompt, "greeting": t.greeting,
                            "where": f"{d.file}:{t.line}", "lines": lines})

@@ -206,9 +206,49 @@ def _check_dds(data: bytes, rel: str = "") -> list:
     return out
 
 
-def check(repo: str, mod: str, version: str, private_words: list) -> list:
-    """(level, text) pairs. level: 'error' (blocks a release), 'warning', 'info'."""
+def _check_voices(repo: str, mod: str, builds: str) -> list:
+    """A mod with dialogue text (mpm/dialogue.py): stand-in voices about to ship, lines with no voice,
+    and AI voices the mod's README doesn't mention. Read from what the studio shows (mpm/dialogue_state.py)."""
+    from . import dialogue_state    # here: it reads the whole dialogue, which most releases don't have
+    state = dialogue_state.mod_dialogue(repo, mod, builds)
+    if not state:
+        return []
+    if state["errors"]:
+        return [("warning", f"dialogue: the text has {len(state['errors'])} problem(s), so its voices weren't "
+                            f"checked: run mpm dialogue check {mod}")]
+    voices = [r["voice"] for t in state["topics"] for line in t["lines"] for r in line["responses"]]
     out = []
+    n = state["counts"]["stand_ins"]
+    if n:
+        out.append(("warning", f"dialogue: {n} voice file(s) in the mod are stand-ins (Windows' own speech, "
+                               "mpm dialogue stand-in): record them, or mark the line 'voice: ai' if a speech "
+                               "program's voice is meant"))
+    n = voices.count("missing")
+    if n:
+        out.append(("warning", f"dialogue: {n} response(s) have no voice file: the game says them silently"))
+    n = voices.count("no id")
+    if n:
+        out.append(("info", f"dialogue: {n} response(s) aren't built yet, so their voice files can't be "
+                            "checked: run mpm dialogue build --apply"))
+    n = state["counts"]["ai"]
+    if n:
+        readme = os.path.join(repo, mod, "README.md")
+        text = ""
+        if os.path.isfile(readme):
+            with open(readme, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        if re.search(r"\bAI\b", text):
+            out.append(("info", f"dialogue: {n} response(s) have an AI voice, and README.md says AI"))
+        else:
+            out.append(("warning", f"dialogue: {n} response(s) have an AI voice ('voice: ai'): say so in "
+                                   "README.md and on the mod's page, so players know"))
+    return out
+
+
+def check(repo: str, mod: str, version: str, private_words: list, builds: str = "") -> list:
+    """(level, text) pairs. level: 'error' (blocks a release), 'warning', 'info'.
+    With builds (the kit's builds folder), a mod's dialogue voices are checked too (_check_voices)."""
+    out = _check_voices(repo, mod, builds) if builds else []
     names = zip_names(repo)
     if mod not in names:
         out.append(("error", f"{WORKFLOW} has no zip name for '{mod}': add it to the case block"))

@@ -6,7 +6,7 @@ Exit codes: 0 done, 1 a check found an error, 2 refused (not a mod folder, zips 
 """
 import os
 
-from .. import mo2sync, release
+from .. import build, mo2sync, release
 
 NAME = "release"
 HELP = "check a mod and build its release zips (like the GitHub release does)"
@@ -35,7 +35,7 @@ def run(args, cfg) -> int:
         print(f"Refused: {mod}/CHANGELOG.md has no '## X.Y.Z' heading: add one, or give --version.")
         return 2
     print(f"{mod} {version}")
-    findings = release.check(repo, mod, version, cfg.private_words)
+    findings = release.check(repo, mod, version, cfg.private_words, build.builds_dir(cfg))
     for level in ("error", "warning", "info"):
         for lvl, text in findings:
             if lvl == level:

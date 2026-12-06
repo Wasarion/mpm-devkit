@@ -93,7 +93,7 @@ They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Reco
 - Windows often has only a woman's voice (Microsoft Zira). A man's line is then made lower with the Creation Kit's ffmpeg (the one `mpm voice` uses, so `game_dir` must be set): about 190 Hz down to 135 Hz, at the same speed.
 - A recording is never replaced. `stand-ins.json`, in the same folder, lists each stand-in with its text and a fingerprint (SHA-256) of its file, so a `.wav` that isn't in the list, or that you recorded over a stand-in, counts as a recording.
 - A stand-in whose line's text has changed is spoken again; `--force` speaks every stand-in again.
-- The studio's Dialogue panel marks a voice file made from a stand-in as "stand-in voice", so you can see what's still to record.
+- The studio's Dialogue panel marks a voice file made from a stand-in as "stand-in voice", so you can see what's still to record. `release --check` warns when stand-ins are about to ship.
 
 ### Whose voice
 
@@ -106,6 +106,8 @@ A mod can mix voices, line by line, with `voice:` under the line:
 | `vanilla <form key>` | A line of the game's own (the CK's *shared line*): its voice plays, so no Bethesda file is in the mod | Nothing to record, and no voice file in the mod |
 
 `check` counts them (`voices: 6 actor, 1 ai, 1 vanilla`), and `script` says how many are for an actor and how many for an AI voice. Write a vanilla line's own text the way the game's line says it, so the reader knows what's heard. **Not built yet:** `build` still makes a vanilla line as an ordinary line with its own text and no voice (it says so); playing the game's line comes next.
+
+The studio's Dialogue panel shows each line's voice: an "AI voice" mark on `voice: ai` lines, and "the game's own line" on a vanilla line (with its form key when you point at it), and counts them. `release --check` warns about `voice: ai` lines when the mod's `README.md` doesn't say AI, so players know.
 
 **The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule is the game's own: by it, 34,334 of Skyrim.esm's 34,818 lines have their voice file in `Skyrim - Voices_en0.bsa`, and the rest are lines Bethesda deleted or renamed after recording. The form ID part is the record's own number without the plugin's place in the load order, for a light plugin too (seen in the game with Main Quest, a light plugin: Luna's lines played).
 

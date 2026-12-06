@@ -46,8 +46,9 @@ MO2_EXE = "ModOrganizer.exe"
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
 
 
-def mods_state(repo: str, private_words: list) -> list:
-    """Each mod folder in the repo (a folder with CHANGELOG.md): version, release checks, plugins."""
+def mods_state(repo: str, private_words: list, builds: str = "") -> list:
+    """Each mod folder in the repo (a folder with CHANGELOG.md): version, release checks, plugins.
+    With builds, the checks include the dialogue's voices (release._check_voices)."""
     if not repo or not os.path.isdir(repo):
         return []
     mods = []
@@ -56,7 +57,7 @@ def mods_state(repo: str, private_words: list) -> list:
             continue
         version = release.latest_version(repo, name)
         if version:
-            findings = release.check(repo, name, version, private_words)
+            findings = release.check(repo, name, version, private_words, builds)
         else:
             findings = [("error", "CHANGELOG.md has no '## X.Y.Z' heading")]
         mods.append({
@@ -172,7 +173,8 @@ class Studio:
             return f.read(), kind
 
     def mods(self) -> list:
-        return self._cached("mods", MODS_SECONDS, lambda: mods_state(self.cfg.mods_repo, self.cfg.private_words))
+        return self._cached("mods", MODS_SECONDS, lambda: mods_state(self.cfg.mods_repo, self.cfg.private_words,
+                                                                build.builds_dir(self.cfg)))
 
     def dialogue(self) -> list:
         return self._cached("dialogue", DIALOGUE_SECONDS,

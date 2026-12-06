@@ -184,6 +184,21 @@ class State(unittest.TestCase):
         self.assertEqual(d["counts"]["stages"], 6)
         self.assertEqual(d["counts"]["tests"], 3)                            # 10, 20 and 200; Jonna's line has no speakers
 
+    def test_a_quests_start_and_aliases(self):
+        folder = a_mod(self.repo)
+        write(os.path.join(folder, "dialogue", "stages.md"),
+              STAGES.replace("Name: A Probe\n", "Name: A Probe\nStart: game start, once\nType: side\n")
+              + "\n## Aliases\n\n| Alias | Fill | Flags | Packages |\n|---|---|---|---|\n"
+                "| Jonna | JonnaRef | essential | JonnaSandbox |\n| Player | player | | |\n")
+        q = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)["quests"][0]
+        self.assertEqual(q["about"], "starts with a new game, runs once; side quest")
+        self.assertEqual(q["aliases"], [
+            {"alias": "Jonna", "fill": "JonnaRef", "flags": "essential", "packages": "JonnaSandbox", "where": "stages.md:19"},
+            {"alias": "Player", "fill": "the player", "flags": "", "packages": "", "where": "stages.md:20"}])
+        write(os.path.join(folder, "dialogue", "stages.md"), STAGES)
+        q = dialogue_state.mod_dialogue(self.repo, "probe", self.builds)["quests"][0]
+        self.assertEqual((q["about"], q["aliases"]), ("", None))     # left to the CK
+
     def test_a_stage_tests_last_result(self):
         folder = a_mod(self.repo)
         write(os.path.join(folder, "dialogue", "stages.md"), STAGES)

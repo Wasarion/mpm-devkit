@@ -120,7 +120,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | test a mod in the running game | `py mpm.py test <mod>` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
 | hear a quest before its lines are recorded | `py mpm.py dialogue stand-in <mod>`, then `py mpm.py voice` |
-| write a quest's stages, journal and objectives | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
+| write a quest's stages, journal, objectives, start and aliases | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |
 | run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |

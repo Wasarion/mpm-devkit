@@ -371,6 +371,17 @@ function drawStages(mod, q) {
   const sum = el("summary", null, "Stages" + (q.name ? ": " + q.name : ""));
   sum.append(el("span", "id", q.quest + " · " + q.stages.length + " stage(s) · " + q.file));
   det.append(sum);
+  // how the quest starts and its aliases (plan step 15a); left out of stages.md, the CK keeps them
+  if (q.about) det.append(el("div", "meta", q.about));
+  if (q.aliases && q.aliases.length) {
+    const box = el("div", "dline");
+    box.append(el("div", "resp", "Aliases"));
+    for (const a of q.aliases) {
+      const bits = [a.fill, a.flags, a.packages ? "packages: " + a.packages : ""].filter(Boolean);
+      box.append(el("div", "meta", a.alias + ": " + bits.join(" · ") + "  — " + a.where));
+    }
+    det.append(box);
+  }
   for (const s of q.stages) {
     const row = el("div", "dline " + (s.test.state === "passed" || s.test.state === "failed" ? s.test.state : ""));
     const head = el("div", "resp");

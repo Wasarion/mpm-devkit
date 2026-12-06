@@ -27,6 +27,33 @@ One Markdown file per quest, in the mod's dialogue/ folder next to the dialogue:
   last one, and every objective is marked done (or failed).
 - Any text before the table is a note for the reader. An HTML comment line (<!-- ... -->) is skipped.
 
+The quest's start, its journal tab and its aliases (plan step 15a), all optional; what's left out
+stays as the quest has it (from the Creation Kit, or nothing for a new quest):
+
+    Type: main                        the journal's tab: main, side, misc, daedric, civil war, ...
+    Start: game start, once           or "when a stage is set": the quest runs from a new game on
+                                      (Start Game Enabled), or waits until a script or a dialogue
+                                      line sets one of its stages. "once": it never runs twice
+                                      (Run Once).
+
+    ## Aliases
+
+    | Alias | Fill | Flags | Packages |
+    |---|---|---|---|
+    | Luna | MPM_MQ_LunaRef | essential, quest object | MPM_MQ_LunaFollow |
+    | Player | player | | |
+    | Elder | unique MPM_MQ_Elder | optional | |
+
+- An alias is a role in the quest that a reference fills while it runs; dialogue and scripts name
+  the role, and its flags and AI packages hold only while the quest runs.
+- "Fill": a placed reference (editor ID, or a master's form key like 01A6B1:Skyrim.esm), "player",
+  or "unique <NPC>" (a unique actor, wherever it is).
+- "Flags": the Creation Kit's words, comma separated (ALIAS_FLAGS below).
+- "Packages": AI packages the alias runs (editor IDs or form keys), in order; the first one whose
+  conditions fit wins. The Flags and Packages columns may be left out.
+- Each alias keeps its ID between builds (dialogue conditions and scripts name an alias by its ID).
+  An alias the quest has that the table doesn't name (one the CK fills by conditions, say) stays.
+
 The builder (mpm/dialogue_build.py, through Spriggit) makes the stages, the journal entries, the
 objectives, and the quest's script fragment that shows the objectives (QF_<quest>_<ID>, the way the
 Creation Kit names it). Its source needs compiling like our other scripts (mpm compile).
@@ -37,10 +64,26 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from .dialogue import EDITOR_ID, MAX_STAGE, Problem, _text_problem
+from .dialogue import EDITOR_ID, FORM_KEY, MAX_STAGE, Problem, _text_problem
 
 ENDS = ("complete", "fail")
 HEADER = ("stage", "what happens", "journal", "objective", "ends")
+ALIAS_HEADER = ("alias", "fill", "flags", "packages")
+
+# The journal's tabs (the quest's Type), in Mutagen's names.
+TYPES = {"none": "None", "main": "MainQuest", "mages guild": "MageGuild", "thieves guild": "ThievesGuild",
+         "dark brotherhood": "DarkBrotherhood", "companions": "CompanionQuests", "misc": "Misc",
+         "daedric": "Daedric", "side": "SideQuest", "civil war": "CivilWar", "dawnguard": "Vampire",
+         "dragonborn": "Dragonborn"}
+STARTS = {"game start": "game", "when a stage is set": "stage"}
+# A reference alias's flags: the CK's words, in Mutagen's names (QuestAlias.Flag).
+ALIAS_FLAGS = {"reserves reference": "ReservesLocationOrReference", "optional": "Optional",
+               "quest object": "QuestObject", "allow reuse in quest": "AllowReuseInQuest",
+               "allow dead": "AllowDead", "in loaded area": "MatchingRefInLoadedArea", "essential": "Essential",
+               "allow disabled": "AllowDisabled", "stores text": "StoresText", "allow reserved": "AllowReserved",
+               "protected": "Protected", "allow destroyed": "AllowDestroyed", "closest": "MatchingRefClosest",
+               "uses stored text": "UsesStoredText", "initially disabled": "InitiallyDisabled",
+               "allow cleared": "AllowCleared", "clear name when removed": "ClearNamesWhenRemoved"}
 
 
 @dataclass
@@ -54,15 +97,50 @@ class Stage:
 
 
 @dataclass
+class Alias:
+    name: str
+    line: int
+    fill_kind: str          # "ref" (a placed reference), "unique" (a unique actor) or "player"
+    fill: str = ""          # editor ID or form key ("" for the player)
+    flags: list = field(default_factory=list)       # Mutagen's names, in the order written
+    packages: list = field(default_factory=list)    # editor IDs or form keys
+
+
+@dataclass
 class Stages:
     file: str
     quest: str = ""
     name: str = ""
     priority: int | None = None     # None: the quest keeps the priority it has
     stages: list = field(default_factory=list)
+    type: str | None = None         # the journal tab (TYPES' values); None: kept as it is
+    start: str | None = None        # "game" or "stage"; None: kept as it is
+    once: bool | None = None        # Run Once; None (no Start: line): kept as it is
+    aliases: list | None = None     # None: no "## Aliases" section, the quest's aliases stay as they are
 
     def objectives(self) -> list:
         return [s for s in self.stages if s.objective]
+
+
+def about(s: Stages) -> str:
+    """How the quest starts and its journal tab, in words ("" when the file leaves both to the CK)."""
+    parts = []
+    if s.start:
+        parts.append(("starts with a new game" if s.start == "game" else "starts when a stage is set")
+                     + (", runs once" if s.once else ""))
+    if s.type:
+        word = next(k for k, v in TYPES.items() if v == s.type)
+        parts.append("no journal tab" if word == "none" else f"{word} quest")
+    return "; ".join(parts)
+
+
+def fill_words(a: Alias) -> str:
+    return {"player": "the player", "unique": f"unique {a.fill}"}.get(a.fill_kind, a.fill)
+
+
+def flag_words(a: Alias) -> str:
+    names = {v: k for k, v in ALIAS_FLAGS.items()}
+    return ", ".join(names[f] for f in a.flags)
 
 
 def is_stages_file(name: str) -> bool:
@@ -75,6 +153,8 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
     s = Stages(file)
     problems: list[Problem] = []
     columns = 0
+    section = "stages"      # or "aliases", after "## Aliases"
+    alias_columns = 0
 
     def error(n, msg):
         problems.append(Problem("error", file, n, msg))
@@ -93,6 +173,37 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
                 error(n, f"'{m.group(1)}' isn't an editor ID (letters, digits and _ only)")
             else:
                 s.quest = m.group(1)
+            continue
+        if line.startswith("## "):
+            title = line[3:].strip().lower()
+            if title in ("aliases", "stages"):
+                section = title
+                if title == "aliases":
+                    if s.aliases is not None:
+                        error(n, "'## Aliases' is here twice")
+                    s.aliases = []
+            else:
+                error(n, f"'{line}': the headings a stages file may have are '## Stages' and '## Aliases'")
+            continue
+        if section == "aliases":
+            alias_columns = _alias_row(line, n, s, alias_columns, error)
+            continue
+        if not columns and re.match(r"type\s*:", line, re.I):
+            value = " ".join(line.split(":", 1)[1].lower().split())
+            value = value[:-len(" quest")] if value.endswith(" quest") else value
+            if value in TYPES:
+                s.type = TYPES[value]
+            else:
+                error(n, f"'Type: {value}': the quest's type is one of: {', '.join(TYPES)}")
+            continue
+        if not columns and re.match(r"start\s*:", line, re.I):
+            parts = [" ".join(x.lower().split()) for x in line.split(":", 1)[1].split(",")]
+            once = parts[1:] == ["once"]
+            if parts[0] in STARTS and (once or len(parts) == 1):
+                s.start, s.once = STARTS[parts[0]], once
+            else:
+                error(n, f"'{line}': say 'Start: game start' or 'Start: when a stage is set', "
+                         "with ', once' after it if the quest never runs twice")
             continue
         if not columns and re.match(r"name\s*:", line, re.I):
             s.name = line.split(":", 1)[1].strip()
@@ -154,6 +265,68 @@ def parse(text: str, file: str = "") -> tuple[Stages, list]:
         error(1, "the quest needs a 'Name: ...' line: the journal shows it with the entries and objectives")
     s.stages.sort(key=lambda x: x.index)
     return s, problems
+
+
+def _names(cell: str) -> list:
+    return [x.strip() for x in cell.split(",") if x.strip()]
+
+
+def _alias_row(line: str, n: int, s: Stages, columns: int, error) -> int:
+    """Read one line of the '## Aliases' section into s.aliases; returns the table's column count."""
+    if not line.startswith("|"):
+        if columns:
+            error(n, f"'{line[:40]}' isn't a row of the alias table (rows start with '|')")
+        return columns      # a note before the table
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    if cells and cells[0].lower() == "alias":
+        if tuple(c.lower() for c in cells) not in (ALIAS_HEADER[:2], ALIAS_HEADER[:3], ALIAS_HEADER):
+            error(n, "the alias table's columns are: Alias | Fill (| Flags | Packages)")
+            return columns
+        return len(cells)
+    if all(set(c) <= set("-: ") for c in cells):
+        return columns
+    if not columns:
+        error(n, "an alias row comes before the table's header (| Alias | Fill | Flags | Packages |)")
+        return columns
+    if len(cells) != columns:
+        error(n, f"an alias row has {columns} cells here, this one has {len(cells)}")
+        return columns
+    cells += [""] * (4 - len(cells))
+    name, fill, flags, packages = cells
+    if not EDITOR_ID.match(name):
+        error(n, f"'{name}' isn't an alias name (letters, digits and _ only)")
+        return columns
+    if any(a.name.lower() == name.lower() for a in s.aliases):
+        error(n, f"the alias {name} is in the table twice")
+        return columns
+    words = fill.split()
+    if fill.lower() == "player":
+        kind, what = "player", ""
+    elif len(words) == 2 and words[0].lower() == "unique":
+        kind, what = "unique", words[1]
+    else:
+        kind, what = "ref", fill
+    if kind != "player" and not (EDITOR_ID.match(what) or FORM_KEY.match(what)):
+        error(n, f"{name}: '{fill}' isn't a fill: a reference's editor ID or form key, 'player', "
+                 "or 'unique <NPC>'")
+        return columns
+    got = []
+    for word in _names(flags.lower()):
+        word = " ".join(word.split())
+        if word not in ALIAS_FLAGS:
+            error(n, f"{name}: '{word}' isn't an alias flag (the flags: {', '.join(ALIAS_FLAGS)})")
+            return columns
+        got.append(ALIAS_FLAGS[word])
+    if "Essential" in got and "Protected" in got:
+        error(n, f"{name}: an alias is essential or protected, not both")
+        return columns
+    for p in _names(packages):
+        if not (EDITOR_ID.match(p) or FORM_KEY.match(p)):
+            error(n, f"{name}: '{p}' isn't a package's editor ID or form key")
+            return columns
+    order = list(ALIAS_FLAGS.values())     # the game's own order (the flag bits), as Spriggit writes them
+    s.aliases.append(Alias(name, n, kind, what, sorted(got, key=order.index), _names(packages)))
+    return columns
 
 
 def check_folder(folder: str) -> tuple[list, list]:

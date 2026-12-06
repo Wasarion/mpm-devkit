@@ -1,12 +1,13 @@
 # Dialogue and quest stages, written as text
 
-How to write a quest's dialogue and its stages as text, and what `py mpm.py dialogue check`, `build` and `script` do with them. The command itself is in [commands.md](commands.md#dialogue); the tests made from the text are under [`test`](commands.md#test).
+How to write a quest's dialogue and its stages as text, and what `py mpm.py dialogue check`, `build`, `script` and `stand-in` do with them. The command itself is in [commands.md](commands.md#dialogue); the tests made from the text are under [`test`](commands.md#test).
 
 ```
 py mpm.py dialogue check main-quest            # reads main-quest/dialogue/*.md and shows every problem with its file and line
 py mpm.py dialogue build main-quest            # shows what it would make in the plugin
 py mpm.py dialogue build main-quest --apply    # builds it, through Spriggit, into the builds folder
 py mpm.py dialogue script main-quest           # the lines to record: lines.csv for mpm voice, and a page per speaker
+py mpm.py dialogue stand-in main-quest         # Windows' own voice speaks the lines not recorded yet
 ```
 
 A quest's dialogue written as text, one Markdown file per quest in the mod's `dialogue` folder. It reads like a script:
@@ -84,6 +85,14 @@ How IDs stay the same:
 - There's one page per speaker (`Luna.md`), with each topic's prompt, every response with its note, and the `.wav` name to save it as.
 
 They go to `builds\<mod>\voice\` (or `--out`), and `--force` replaces them. Record each response as `<voice type>\<file>.wav` in that folder, then run `mpm voice` on it, as the command says at the end. `check` also says how many responses have no voice file in the mod yet, and which voice files no line uses.
+
+**`stand-in`** gives every line a voice before anyone records it, so the quest can be heard and tested in the game:
+- Windows' own voice speaks each line that has no recording yet, into the recordings folder (`builds\<mod>\voice\`, or `--out`), as `<voice type>\<file>.wav`. It writes `lines.csv` and the pages there too, if `script` hasn't yet. Then `mpm voice` makes the game's voice files from them, with lip sync, as from real recordings.
+- It uses Windows' speech (System.Speech, through PowerShell): nothing to install, and nothing is played aloud. A voice type starting with `Male` gets a man's voice and `Female` a woman's.
+- Windows often has only a woman's voice (Microsoft Zira). A man's line is then made lower with the Creation Kit's ffmpeg (the one `mpm voice` uses, so `game_dir` must be set): about 190 Hz down to 135 Hz, at the same speed.
+- A recording is never replaced. `stand-ins.json`, in the same folder, lists each stand-in with its text and a fingerprint (SHA-256) of its file, so a `.wav` that isn't in the list, or that you recorded over a stand-in, counts as a recording.
+- A stand-in whose line's text has changed is spoken again; `--force` speaks every stand-in again.
+- The studio's Dialogue panel marks a voice file made from a stand-in as "stand-in voice", so you can see what's still to record.
 
 **The voice file names** are the ones the CK gives, so the game finds them: `<quest>_<topic>_<form ID>_<response>`, in `Sound\Voice\<plugin>\<voice type>\`. Quest and topic together get 25 letters at most; when they're longer, the quest is cut to 10 letters and the topic to the rest, e.g. `MPM_MQ_Que_MPM_MQ_LunaAskS_00000803_1`. The rule is the game's own: by it, 34,334 of Skyrim.esm's 34,818 lines have their voice file in `Skyrim - Voices_en0.bsa`, and the rest are lines Bethesda deleted or renamed after recording.
 

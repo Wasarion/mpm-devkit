@@ -1,6 +1,7 @@
 """mpm dialogue check <mod>
    mpm dialogue build <mod> [--apply] [--force]
    mpm dialogue script <mod> [--out FOLDER] [--force]
+   mpm dialogue stand-in <mod> [--out FOLDER] [--force]
 
 check: reads the quest dialogue written as text in <mod>/dialogue/*.md and checks it: every line
 the kit doesn't know, a speaker missing from the table, a condition it can't read, a topic twice.
@@ -21,6 +22,12 @@ speaker, with each response's voice file name the way the CK names it (mpm/dialo
 Into <builds>/<mod>/voice/ or --out; refuses to replace them without --force. check also says which
 lines have no voice file in the mod yet, and which voice files no line uses.
 
+stand-in: stand-in voices (mpm/stand_in.py). Windows' own voice speaks each line that has no recording
+yet into the recordings folder (as script, it writes lines.csv there when it isn't there yet), so
+`mpm voice` can make the game's voice files and the quest is heard before anyone records it. A man's
+line is made lower when Windows has only a woman's voice. A recording is never replaced; a stand-in
+is spoken again when its line's text changed, or with --force.
+
 A quest's stages, journal entries and objectives go in the same folder as a table, stages.md (or
 <name>.stages.md; see mpm/stages.py): check reads them too, and build makes them in the quest, with the
 quest's fragment script that shows the objectives.
@@ -32,10 +39,10 @@ import os
 import shutil
 import tempfile
 
-from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, papyrus, spriggit, stages
+from .. import build, dialogue, dialogue_build, dialogue_voice, mo2sync, papyrus, spriggit, stages, stand_in, voice
 
 NAME = "dialogue"
-HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record"
+HELP = "a quest's dialogue written as text: check it, build its records, list its lines to record, stand-in voices"
 
 
 def add_arguments(p):
@@ -51,6 +58,12 @@ def add_arguments(p):
     s.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     s.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
     s.add_argument("--force", action="store_true", help="replace lines.csv and the pages made before")
+    what = "stand-in voices: Windows' own voice speaks each line not recorded yet, into the recordings folder"
+    v = sub.add_parser("stand-in", help=what, description=what)
+    v.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
+    v.add_argument("--out", help="the recordings folder (default: <builds>/<mod>/voice)")
+    v.add_argument("--force", action="store_true",
+                   help="speak every stand-in again (a recording is never replaced, with or without it)")
 
 
 def _check(folder):
@@ -98,6 +111,8 @@ def run(args, cfg) -> int:
             return 0
         if args.action == "script":
             return _script(args, cfg, mod, folder, found)
+        if args.action == "stand-in":
+            return _stand_in(args, cfg, mod, folder, found)
         return _build(args, cfg, repo, mod, folder, found, quests)
     except dialogue_build.IdsError as e:
         print(e)
@@ -141,6 +156,41 @@ def _script(args, cfg, mod, folder, found) -> int:
     print(f"Record each line as <voice type>\\<file>.wav in {out_dir}, then: "
           f"mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
     print(f"{len(lines)} response(s) to record, for {len({x.speaker for x in lines})} speaker(s).")
+    return 0
+
+
+def _stand_in(args, cfg, mod, folder, found) -> int:
+    lines, errors = dialogue_voice.voice_lines(found, dialogue_build.load_ids(os.path.join(folder, "ids.json")))
+    for e in errors:
+        print(f"  ERROR {e}")
+    if errors:
+        print(f"{len(errors)} line(s) have no form ID, so no voice file name yet.")
+        return 1
+    out_dir = args.out or os.path.join(build.builds_dir(cfg), mod, "voice")
+    listed = os.path.join(out_dir, "lines.csv")
+    try:
+        if not os.path.isfile(listed):
+            dialogue_voice.write_script(out_dir, lines)
+            print(f"  wrote {listed} and a page per speaker")
+        elif {(x.voicetype, x.file, x.text) for x in voice.read_lines(listed)} != \
+                {(x.voice_type, x.file, x.text) for x in lines}:
+            print(f"  note: {listed} is older than the dialogue: `mpm dialogue script {mod} --force` writes it again")
+        before = {x.file: stand_in.state(out_dir, x) for x in lines}
+        ffmpeg = os.path.join(cfg.game_dir, voice.LIPGEN, voice.TOOLS["ffmpeg"]) if cfg.game_dir else ""
+        made = stand_in.make(lines, out_dir, ffmpeg if os.path.isfile(ffmpeg) else "", force=args.force)
+    except (stand_in.Failed, OSError, ValueError) as e:
+        print(e)
+        return 1
+    for m in made:
+        how = ", made lower" if m.lowered else ""
+        print(f"  spoke {m.line.voice_type}\\{m.line.file}.wav ({m.voice}{how})")
+        if stand_in.gender(m.line.voice_type) == "Male" and not m.lowered and "female" in m.voice.lower():
+            print("    note: a woman's voice for a man: set \"game_dir\" so the Creation Kit's ffmpeg can make it lower")
+    recorded = sum(1 for s in before.values() if s == "recorded")
+    plugins = mo2sync.plugins_of(os.path.join(os.path.dirname(folder), "mod"))
+    plugin = plugins[0] if len(plugins) == 1 else "<the plugin>"
+    print(f"{len(made)} stand-in(s) made, {len(lines) - len(made) - recorded} kept, {recorded} recorded.")
+    print(f"Next, the game's voice files from them: mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
     return 0
 
 

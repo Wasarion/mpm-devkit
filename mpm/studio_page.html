@@ -86,6 +86,7 @@
   .voice { font-size: 11px; margin-left: 6px; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
   .voice.have { color: var(--ok); background: var(--ok-bg); }
   .voice.missing { color: var(--warn); background: var(--warn-bg); }
+  .voice.standin { color: var(--ok); border: 1px dashed var(--ok); }
   .voice.noid { color: var(--muted); border: 1px solid var(--line); }
   .dline .meta { grid-column: 1; font-size: 12px; color: var(--muted); font-family: var(--mono); }
   .dline .test { grid-column: 2; grid-row: 1; text-align: right; }
@@ -284,7 +285,8 @@ function drawTests(runs) {
 
 const TEST_WORD = { passed: ["ok", "test passed"], failed: ["bad", "test failed"],
                     "not run": ["warn", "test not run"], none: ["", "no test"] };
-const VOICE_WORD = { have: ["have", "♪ voice"], missing: ["missing", "♪ no voice yet"], "no id": ["noid", "not built yet"] };
+const VOICE_WORD = { have: ["have", "♪ voice"], "stand-in": ["standin", "♪ stand-in voice"],
+                     missing: ["missing", "♪ no voice yet"], "no id": ["noid", "not built yet"] };
 const openTopics = new Set();
 let shownDialogue = "";
 
@@ -305,7 +307,8 @@ function drawDialogue(mods) {
     c.append(top);
     const n = m.counts, counts = el("div", "counts");
     counts.append(el("span", null, n.topics + " topic(s), " + n.lines + " line(s)" + (n.stages ? ", " + n.stages + " stage(s)" : "")),
-                  el("span", n.voiced === n.responses ? "ok" : "warn", n.voiced + " of " + n.responses + " response(s) voiced"),
+                  el("span", n.voiced === n.responses ? "ok" : "warn", n.voiced + " of " + n.responses + " response(s) voiced"
+                     + (n.stand_ins ? " (" + n.stand_ins + " by a stand-in)" : "")),
                   el("span", n.failed ? "bad" : n.tests && n.passed === n.tests ? "ok" : null,
                      n.tests + " test(s): " + n.passed + " passed, " + n.failed + " failed"
                      + (m.test_run ? " (run " + m.test_run.slice(9, 11) + ":" + m.test_run.slice(11, 13) + ")" : "")));

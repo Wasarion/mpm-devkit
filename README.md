@@ -162,7 +162,7 @@ python mpm.py vanilla "*mothpriest*" --list                      # what is there
 python mpm.py vanilla "textures/dlc01/clothes/blindmothpriest/*" --out "Moth Robe reference"
 ```
 
-It searches only Bethesda's archives (`Skyrim - *.bsa`, Update, the DLCs, Creation Club), in the order the game loads them, so when two archives have the same file you get the one the game uses. Patterns use `*` wildcards; case and `/` or `\` don't matter. Files keep their game paths under `--out`, and are never overwritten without `--force`.
+It searches only Bethesda's archives (`Skyrim - *.bsa`, Update, the DLCs, Creation Club), in the order the game loads them, so when two archives have the same file you get the one the game uses. Patterns use `*` wildcards; case and `/` or `\` don't matter. Files keep their game paths under `--out` (without it, `vanilla-reference` in the builds folder: never the folder you are in, which may be a repo), and are never overwritten without `--force`.
 
 What comes out is Bethesda's: for reference on your PC only, never committed or released.
 
@@ -203,12 +203,12 @@ For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the l
 ### `spriggit`
 
 ```
-py mpm.py spriggit save lamp-book                     # every plugin in lamp-book/mod/ as text in lamp-book/source/spriggit/
+py mpm.py spriggit save lamp-book --force             # every plugin in lamp-book/mod/ as text in lamp-book/source/spriggit/
 py mpm.py spriggit to-text "My Mod.esp" --out "My Mod text"
 py mpm.py spriggit to-plugin "My Mod text" --out "My Mod rebuilt.esp"
 ```
 
-Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. `to-plugin` never overwrites without `--force`.
+Commit the text with the plugin: the pull request then shows exactly which records changed. Spriggit is a separate free program (Mutagen-Modding, GPL-3.0); download its command-line version (`Spriggit.CLI.exe`, not the window version `Spriggit.exe`) and put the path to that file in `mpm.local.json` as `"spriggit"`. Its first run downloads its text format from NuGet, so it needs the internet once and the .NET SDK that format was built for (.NET 10 for Spriggit 0.41; the runtime alone isn't enough). The kit asks Spriggit for its version and uses the text format of the same version. Nothing already there is replaced without `--force` (exit code 2, nothing written): for `save`, commit the text from before first, so git keeps it, then save again with `--force`.
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: tested with Spriggit 0.41.0, a Lamp Book plugin rebuilt from its text had the same records and values, but the book text got Windows line breaks, one cell's fields came out in a different order, and the header's record count changed.
 
@@ -277,7 +277,7 @@ In the speaker table, an NPC from a master (a vanilla NPC) is given by its form 
 3. Spriggit builds the plugin from the text.
 
 Without `--apply` it only shows what it would make. With `--apply` it writes:
-- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2 (`--force` replaces an earlier build);
+- the plugin to `builds\<mod>\dialogue\`, never into the repo or MO2. An earlier build there is refused; `--force` replaces all of it (plugin, `Scripts\`, `Source\Scripts\`), so no fragment of a topic since removed is left behind;
 - `then: stage N` as a small fragment script, the way the CK makes them (`<quest>_TIF_<ID>`, extends TopicInfo, sets the stage when the line ends): its source goes to `builds\<mod>\dialogue\Source\Scripts\` (where the CK looks for a fragment's code), and the kit compiles it into `builds\<mod>\dialogue\Scripts\` when the Papyrus compiler is set up (as for `mpm compile`). Without the compiler the build still works and says how to compile them later;
 - `<mod>\dialogue\ids.json`, the form IDs it gave. **Commit it:** each line keeps its ID, and so its voice file's name, in every build. New IDs come after every ID the plugin uses, also those of references placed in a vanilla cell (Luna in Morthal), which Spriggit writes inside that cell's file.
 
@@ -353,7 +353,7 @@ It starts xEdit (SSEEdit) through MO2 in the **Mod Dev** profile, loads only the
 
 - **Read-only unless `--save`.** In script mode xEdit saves every changed plugin when its window closes, without asking, so a read-only run always ends by *stopping* xEdit, never closing it.
 - **Dialogs only from a list.** `mpm/xedit_rules.json` lists the windows it may answer (today: the Module Selection's OK). Any other window is never clicked: it is saved as a picture and a text file (`unknown_*.bmp`, `unknown_*.json`) in the run folder, and the run stops.
-- **It refuses** (exit code 2, nothing started) a plugin that isn't ours (`own_plugins`, default `Moth Priest - *`), one of Bethesda's masters, a plugin or master that isn't in the Mod Dev profile, a run while MO2 or xEdit is already open (an open MO2 could run it in another profile), and a `--save` run while the game or the Creation Kit is open.
+- **It refuses** (exit code 2, nothing started) a plugin that isn't ours (`own_plugins`, default `Moth Priest - *`), one of Bethesda's masters, a plugin or master that isn't in the Mod Dev profile, a run while MO2 or xEdit is already open (an open MO2 could run it in another profile), and a `--save` run while the game or the Creation Kit is open. A `--save` run also needs the plugin in one of MO2's mods (not in overwrite or the game folder) that is on in the Mod Dev profile alone, so a save can never change what another profile plays: use the `[WIP]` mod.
 - A script error ("Aborted: Applying script" in xEdit's Messages) stops the run at once, and so does a crash xEdit writes to `SSEEditException.log`.
 - Your own scripts are templates: `{{TARGET}}` becomes the plugin's name, `{{OUT}}` the run folder, and `--param NAME=value` fills `{{NAME}}`. The script must write `DONE.txt` into `{{OUT}}` when it's finished (see `mpm/xedit_scripts/check_errors.pas`).
 

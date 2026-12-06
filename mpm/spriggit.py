@@ -60,7 +60,13 @@ def _whole(path: str) -> str:
     return path if os.path.isabs(path) or re.match(r"^[A-Za-z]:[\\/]", path) else os.path.abspath(path)
 
 
-def to_text(exe: str, plugin: str, out_dir: str, version: str = "") -> None:
+def _has_text(folder: str) -> bool:
+    return os.path.isdir(folder) and bool(os.listdir(folder))
+
+
+def to_text(exe: str, plugin: str, out_dir: str, version: str = "", force: bool = False) -> None:
+    if _has_text(out_dir) and not force:
+        raise FileExistsError(f"{out_dir} already holds text (use --force to replace it)")
     plugin, out_dir = _whole(plugin), _whole(out_dir)
     _run(exe, ["convert-from-plugin", "--InputPath", plugin, "--OutputPath", out_dir,
                "--GameRelease", "SkyrimSE", "--PackageName", "Spriggit.Yaml",
@@ -74,16 +80,21 @@ def to_plugin(exe: str, text_dir: str, target: str, force: bool = False) -> None
     _run(exe, ["convert-to-plugin", "--InputPath", text_dir, "--OutputPath", target])
 
 
-def save(exe: str, mod_folder: str) -> list:
+def save(exe: str, mod_folder: str, force: bool = False) -> list:
     """Every plugin in <mod>/mod/ as text in <mod>/source/spriggit/<plugin name>/.
-    The text is meant to be committed, so it is refreshed each time (git keeps the old versions)."""
+    Text already there is replaced only with force: commit it first, then git keeps the old version.
+    All the targets are checked before anything is written, so a refusal leaves every one as it was."""
     mod_dir = os.path.join(mod_folder, "mod")
     plugins = sorted(n for n in os.listdir(mod_dir) if n.lower().endswith(PLUGIN_ENDINGS)) \
         if os.path.isdir(mod_dir) else []
+    targets = [os.path.join(mod_folder, "source", "spriggit", name) for name in plugins]
+    there = [t for t in targets if _has_text(t)]
+    if there and not force:
+        raise FileExistsError(f"saved text is already there: {', '.join(there)}. "
+                              "Commit it first (git keeps the old version), then use --force to replace it.")
     made = []
     version = package_version(exe) if plugins else ""
-    for name in plugins:
-        out = os.path.join(mod_folder, "source", "spriggit", name)
-        to_text(exe, os.path.join(mod_dir, name), out, version)
+    for name, out in zip(plugins, targets):
+        to_text(exe, os.path.join(mod_dir, name), out, version, force=True)
         made.append(out)
     return made

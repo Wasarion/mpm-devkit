@@ -47,6 +47,8 @@ def _refusal(cfg, args):
         raise xedit.Refused('the game folder isn\'t found: set "game_dir" in mpm.local.json')
     profile = xedit.Profile(xedit.instance_dir(cfg.mo2_instance), cfg.game_dir)
     path = xedit.check_target(args.plugin, cfg.own_plugins, profile)
+    if args.save:
+        xedit.check_save(path, profile)
     with open(path, "rb") as f:
         masters = plugin.read(f.read()).masters
     missing = xedit.missing_masters(masters, profile)

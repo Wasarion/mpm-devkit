@@ -299,6 +299,25 @@ class ModDev(unittest.TestCase):
         with self.assertRaises(xedit.Refused):
             xedit.check_target("Moth Priest - Test.esp", ["Moth Priest - *"], profile)
 
+    def test_a_save_needs_a_mod_on_in_mod_dev_alone(self):
+        profile = fake_mo2()
+        path = xedit.check_target("Moth Priest - Test.esp", ["Moth Priest - *"], profile)
+        xedit.check_save(path, profile)                     # on in Mod Dev only: fine
+        write(os.path.join(profile.instance_dir, "profiles", "Step Guide 3.0", "modlist.txt"),
+              "+Moth Priest - Test (new)\n")
+        with self.assertRaises(xedit.Refused) as e:
+            xedit.check_save(path, profile)
+        self.assertIn("Step Guide 3.0", str(e.exception))
+
+    def test_a_save_refuses_a_copy_in_overwrite_or_the_game_folder(self):
+        profile = fake_mo2()
+        write(os.path.join(profile.instance_dir, "overwrite", "Moth Priest - Test.esp"), b"ow")
+        path = xedit.check_target("Moth Priest - Test.esp", ["Moth Priest - *"], profile)
+        with self.assertRaises(xedit.Refused):
+            xedit.check_save(path, profile)
+        with self.assertRaises(xedit.Refused):
+            xedit.check_save(os.path.join(profile.game_dir, "Data", "Moth Priest - Test.esp"), profile)
+
     def test_masters_from_disabled_mods_are_missing(self):
         self.assertEqual(xedit.missing_masters(["Skyrim.esm", "Other.esp"], fake_mo2()), ["Other.esp"])
 

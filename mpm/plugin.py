@@ -1,14 +1,16 @@
 """Read what a release check needs from a Skyrim SE plugin (.esp/.esm/.esl).
 
 Only reads: the header (flags, masters, next object ID), the FormIDs of the records,
-and the navmesh index (NAVI).
+the navmesh index (NAVI), and the doors of the navmeshes (NAVM's NVNM).
 Format: https://en.uesp.net/wiki/Skyrim_Mod:Mod_File_Format
 
 The checks for what a Creation Kit save quietly changes (header next object ID, navmesh index)
 follow the ideas in AgentCreationKit's plugin/check.py (IronAdamant, MIT License,
 https://github.com/IronAdamant/AgentCreationKit). That code is for Fallout 4; this is our own,
 for Skyrim SE. Skyrim's NAVI layout is from xEdit 4.1.5's wbDefinitionsTES5.pas: an NVER
-(version), then one NVMI per navmesh whose first 4 bytes are that navmesh's FormID.
+(version), then one NVMI per navmesh whose first 4 bytes are that navmesh's FormID. The rest of
+NVMI (linked doors, pathing cell) and the navmesh geometry NVNM (parent cell, door triangles) are
+read by the layouts in that same file (xEdit, MPL 2.0: only the layout is used, no code).
 """
 import struct
 import zlib
@@ -43,6 +45,11 @@ class PluginInfo:
     next_id: int = 0                               # header (HEDR): the object ID the CK gives the next new record
     new_navmeshes: list = field(default_factory=list)  # FormIDs of the plugin's own navmeshes (NAVM), not deleted
     navmesh_index: list = None                     # FormIDs listed in the navmesh index (NAVI); None: no NAVI
+    deleted_master_navmeshes: list = field(default_factory=list)  # FormIDs of masters' navmeshes marked deleted
+    cell_refs: dict = field(default_factory=dict)  # cell FormID: the references (REFR) the plugin has in it
+    # where the plugin's own interior navmeshes' doors lead: (navmesh, cell, door reference, from), where
+    # from is "NVNM" (the navmesh's door triangles) or "NAVI" (its navmesh index entry)
+    interior_doors: list = field(default_factory=list)
 
 
 def subrecords(data: bytes):
@@ -70,8 +77,12 @@ def record_data(data: bytes, offset: int) -> bytes:
     return body
 
 
-def _records(data: bytes, start: int, end: int):
-    """Yield (offset, signature, flags, FormID) for every record, inside groups too."""
+CELL_GROUPS = (6, 8, 9)   # group types whose label is a cell: its children, persistent and temporary children
+
+
+def _records(data: bytes, start: int, end: int, cell: int = 0):
+    """Yield (offset, signature, flags, FormID, cell) for every record, inside groups too.
+    cell: the cell whose children group the record is in (references, navmeshes), else 0."""
     i = start
     while i + 24 <= end:
         sig = data[i:i + 4]
@@ -79,12 +90,52 @@ def _records(data: bytes, start: int, end: int):
         if sig == b"GRUP":
             if size < 24:
                 raise ValueError(f"broken group at byte {i}")
-            yield from _records(data, i + 24, i + size)
+            label, kind = struct.unpack_from("<Ii", data, i + 8)
+            yield from _records(data, i + 24, i + size, label if kind in CELL_GROUPS else cell)
             i += size
         else:
             flags, formid = struct.unpack_from("<II", data, i + 8)
-            yield i, sig, flags, formid
+            yield i, sig, flags, formid, cell
             i += 24 + size
+
+
+def _count(body: bytes, at: int, item: int) -> int:
+    """Skip a list that starts with its length (4 bytes): return where the data after it starts."""
+    return at + 4 + struct.unpack_from("<I", body, at)[0] * item
+
+
+def navmesh_doors(body: bytes):
+    """(worldspace, cell, door references) from a navmesh's geometry (NVNM). worldspace 0 is an interior,
+    and then cell is its cell. Layout from xEdit 4.1.5's wbDefinitionsTES5.pas: version, CRC, worldspace,
+    cell (or grid), then lists of vertices (12 bytes each), triangles (16), edge links (10), and door
+    triangles (10: triangle, door type, door reference)."""
+    _, _, worldspace, cell = struct.unpack_from("<IIII", body)
+    at = _count(body, 16, 12)
+    at = _count(body, at, 16)
+    at = _count(body, at, 10)
+    n = struct.unpack_from("<I", body, at)[0]
+    doors = [struct.unpack_from("<I", body, at + 4 + k * 10 + 6)[0] for k in range(n)]
+    return worldspace, cell, doors
+
+
+def index_entry_doors(sub: bytes):
+    """(navmesh, worldspace, cell, linked doors) from one navmesh index entry (NVMI). Layout from xEdit
+    4.1.5's wbDefinitionsTES5.pas: navmesh, 4 bytes, X Y Z, a flag (24 bytes); merged-to and preferred-merges
+    lists (4 bytes each); linked doors (8: 4 bytes, door reference); 'is island' (1 byte), and if so the
+    island (24 bytes, triangles of 6, vertices of 12); then CRC, worldspace and cell (or grid)."""
+    navmesh = struct.unpack_from("<I", sub)[0]
+    at = _count(sub, 24, 4)
+    at = _count(sub, at, 4)
+    n = struct.unpack_from("<I", sub, at)[0]
+    doors = [struct.unpack_from("<I", sub, at + 4 + k * 8 + 4)[0] for k in range(n)]
+    at += 4 + n * 8
+    if sub[at]:
+        at = _count(sub, at + 1 + 24, 6)
+        at = _count(sub, at, 12)
+    else:
+        at += 1
+    _, worldspace, cell = struct.unpack_from("<III", sub, at)
+    return navmesh, worldspace, cell, doors
 
 
 def read(data: bytes) -> PluginInfo:
@@ -101,20 +152,41 @@ def read(data: bytes) -> PluginInfo:
     info = PluginInfo(master=bool(flags & FLAG_MASTER), light=bool(flags & FLAG_LIGHT), masters=masters,
                       version=version, next_id=next_id)
     mine = len(masters)
-    for offset, sig, rec_flags, formid in _records(data, end, len(data)):
+    for offset, sig, rec_flags, formid, cell in _records(data, end, len(data)):
         own = formid >> 24 >= mine
         if own:
             info.own_ids.append(formid & 0xFFFFFF)
         else:
             info.overrides += 1
-        if sig == b"NAVM" and own and not rec_flags & (FLAG_DELETED | FLAG_NAVMESH_GEN_CELL):
-            info.new_navmeshes.append(formid)
+        if sig == b"REFR" and cell:
+            info.cell_refs.setdefault(cell, set()).add(formid)
+        if sig == b"NAVM" and not own and rec_flags & FLAG_DELETED:
+            info.deleted_master_navmeshes.append(formid)
+        if sig == b"NAVM" and own and not rec_flags & FLAG_DELETED:
+            if not rec_flags & FLAG_NAVMESH_GEN_CELL:
+                info.new_navmeshes.append(formid)
+            for sub_sig, sub in subrecords(record_data(data, offset)):
+                if sub_sig == b"NVNM" and len(sub) >= 16:
+                    try:
+                        worldspace, parent, doors = navmesh_doors(sub)
+                    except struct.error:
+                        continue   # shorter than xEdit's layout: its doors can't be read
+                    if worldspace == 0:
+                        info.interior_doors += [(formid, parent, d, "NVNM") for d in doors]
         elif sig == b"NAVI":
             if info.navmesh_index is None:
                 info.navmesh_index = []
             for sub_sig, sub in subrecords(record_data(data, offset)):
                 if sub_sig == b"NVMI" and len(sub) >= 4:
-                    info.navmesh_index.append(struct.unpack_from("<I", sub)[0])
+                    navmesh = struct.unpack_from("<I", sub)[0]
+                    info.navmesh_index.append(navmesh)
+                    if navmesh >> 24 >= mine:
+                        try:
+                            _, worldspace, parent, doors = index_entry_doors(sub)
+                        except (struct.error, IndexError):
+                            continue   # an entry shorter than xEdit's layout: its doors can't be read
+                        if worldspace == 0:
+                            info.interior_doors += [(navmesh, parent, d, "NAVI") for d in doors]
     return info
 
 
@@ -166,7 +238,7 @@ def _ids(formids) -> str:
 def _navmesh_problems(info: PluginInfo) -> list:
     """Every navmesh the plugin adds needs its entry (NVMI) in the navmesh index (NAVI), or the game can
     crash entering that cell. The CK writes them when it saves a finalized navmesh."""
-    found = []
+    found = _deleted_master_navmeshes(info) + _interior_door_problems(info)
     mine = len(info.masters)
     if info.navmesh_index is None:
         if info.new_navmeshes:
@@ -184,4 +256,38 @@ def _navmesh_problems(info: PluginInfo) -> list:
     stray = sorted(listed - set(info.new_navmeshes))
     if stray:
         found.append(("warning", f"navmesh index entries for navmeshes the plugin doesn't have: {_ids(stray)}"))
+    return found
+
+
+def _deleted_master_navmeshes(info: PluginInfo) -> list:
+    """A master's navmesh marked deleted (the CK's "Cut Selected Object" does it) is a known cause of crashes."""
+    if not info.deleted_master_navmeshes:
+        return []
+    by_file = {}
+    for f in info.deleted_master_navmeshes:
+        name = info.masters[f >> 24] if f >> 24 < len(info.masters) else f"master {f >> 24:02X}"
+        by_file.setdefault(name, []).append(f)
+    shown = "; ".join(f"{name}'s {_ids(ids)}" for name, ids in by_file.items())
+    return [("error", f"{len(info.deleted_master_navmeshes)} navmesh(es) of a master deleted: {shown}. "
+                      "Deleted vanilla navmeshes can crash the game: take the deletion out again (in xEdit, "
+                      "remove the record from the plugin) and change the navmesh in the CK instead of cutting it")]
+
+
+def _interior_door_problems(info: PluginInfo) -> list:
+    """A door triangle of one of the plugin's own interior navmeshes must lead to a door in that same cell,
+    and so must the doors its navmesh index entry lists. A cell duplicated from another in the CK keeps the
+    other cell's doors: NPCs then can't leave. A door the plugin doesn't place anywhere, in a master's cell,
+    is most likely that master's own door there: it can't be checked without reading the master."""
+    placed = {r for refs in info.cell_refs.values() for r in refs}
+    mine = len(info.masters)
+    found = []
+    for navmesh, cell, door, where in info.interior_doors:
+        if door in info.cell_refs.get(cell, ()):
+            continue
+        if cell >> 24 < mine and door not in placed:
+            continue
+        what = "door triangle" if where == "NVNM" else "navmesh index (NAVI) entry"
+        found.append(("error", f"interior navmesh {navmesh:08X} in cell {cell:08X}: its {what} leads to door "
+                               f"{door:08X}, which isn't in that cell. Was the cell duplicated from another? "
+                               "Redo the door triangles in the CK's navmesh editor and finalize the navmesh"))
     return found

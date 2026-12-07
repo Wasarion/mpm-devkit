@@ -390,7 +390,9 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - a path into a Windows user folder (`C:\Users\…`), or one of your private words (see [settings.md](settings.md)), in any file;
 - a compiled script (.pex) that still holds a full source path, a user name or a PC name;
 - a light plugin with records outside the light range: 0x800–0xFFF, or 0x000–0xFFF when the header's version is 1.71 (the Creation Kit of game 1.6.1130 and later writes it; its *Compact Active File Form IDs* moves records there). Our mods assume the latest game, so records below 0x800 are fine;
-- a navmesh the plugin adds that is missing from the navmesh index (NAVI), or a navmesh index without the plugin's navmeshes at all: the game can crash entering that cell.
+- a navmesh the plugin adds that is missing from the navmesh index (NAVI), or a navmesh index without the plugin's navmeshes at all: the game can crash entering that cell;
+- a master's navmesh marked deleted (the Creation Kit's *Cut Selected Object* does this to a vanilla navmesh): deleted vanilla navmeshes can crash the game. Take the deletion out again (in xEdit, remove the record from the plugin) and change the navmesh instead;
+- one of the plugin's interior navmeshes with a door triangle, or a navmesh index entry, that leads to a door in another cell. It happens when an interior is made by duplicating another in the CK: the copy keeps the old cell's door, and NPCs can't leave. It names the navmesh and the door. (A navmesh the plugin adds to a master's cell, with that master's own doors, can't be checked without reading the master, so it is left alone.)
 
 **Warnings:**
 - the CHANGELOG still says "Not released yet";

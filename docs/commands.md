@@ -146,6 +146,13 @@ What keeps it safe:
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
 
 After `deploy --apply` copies files, it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
+- `pull` leaves out what the mod's `mod.json` lists under `"pull"`: files the CK keeps putting into the `[WIP]` mod that the repo doesn't want, like its placeholder voices or an old script. They show as "left out", and are neither copied nor replaced:
+
+  ```
+  {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_MQ_Quest_SetStageOnRead.pex", "Source/Scripts/MPM_MQ_Quest_SetStageOnRead.psc"]}}
+  ```
+
+  Paths are inside the `mod` folder, in any case. A folder covers everything in it, and `*` stands for any text (`Scripts/MPM_Old*.pex`).
 - `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
 
 With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py deploy duskwing-moth`. A mod without a plugin (Main Menu, say) can have its MO2 mod named once in `mpm.local.json`, instead of `--to` / `--from` every time:

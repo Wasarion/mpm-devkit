@@ -16,10 +16,16 @@ The rules that keep this safe:
     - pull never replaces a repo file with uncommitted changes (unless --force), and never commits:
       git is the backup, and you look at the changes before committing.
     - Neither deletes a file. MO2's own meta.ini and junk like Thumbs.db are never copied.
+    - pull leaves out what the mod's mod.json lists (files the CK keeps putting into the MO2 mod
+      that the repo doesn't want, like its placeholder voices):
+          {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_Old*.pex"]}}
+      Paths are inside the mod folder, any case. A folder covers everything in it; * is any text.
     - Text files (scripts...) that differ only in line ends count as the same: git gives Windows
       line ends on checkout, the CK writes Unix ones.
 """
+import fnmatch
 import hashlib
+import json
 import os
 import shutil
 from dataclasses import dataclass
@@ -30,6 +36,7 @@ from .programs import running   # is the game or the CK open? (tests patch mo2sy
 PROFILE = xedit.PROFILE
 TEXT_ENDINGS = (".psc", ".txt", ".ini", ".json", ".xml", ".md", ".yaml", ".yml", ".csv")
 IGNORED = {"meta.ini"} | release.JUNK_NAMES
+RECIPE = "mod.json"     # the mod's recipe (mpm/build.py); its "pull" part is read here
 
 
 class Refused(Exception):
@@ -140,7 +147,8 @@ def _known_versions(repo: str, path_in_repo: str) -> set:
 @dataclass
 class Item:
     rel: str        # the file's path in the mod, e.g. "textures/book/cover.dds"
-    action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2; pull: copy, replace, same, only_in_repo
+    action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2;
+                    # pull: copy, replace, same, only_in_repo, left_out (mod.json says so)
     src: str = ""   # where it comes from
     dst: str = ""   # where it goes
 
@@ -197,13 +205,47 @@ def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool =
     return items
 
 
+def pull_leave_out(folder: str) -> list:
+    """The patterns in the mod's mod.json that pull leaves out: {"pull": {"leave_out": [...]}}.
+    [] when there's no mod.json, or it has no "pull"."""
+    path = os.path.join(folder, RECIPE)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except ValueError as e:
+        raise Refused(f"{RECIPE} isn't valid JSON ({e})")
+    settings = data.get("pull", {}) if isinstance(data, dict) else {}
+    patterns = settings.get("leave_out", []) if isinstance(settings, dict) else None
+    if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
+        raise Refused(f'{RECIPE}: "pull" must be like {{"leave_out": ["Sound/Voice", "Scripts/MPM_Old*.pex"]}}')
+    for p in patterns:
+        if p.startswith(("/", "\\")) or ":" in p or ".." in p.replace("\\", "/").split("/"):
+            raise Refused(f'{RECIPE}: "leave_out": {p!r} must be a path inside the mod folder, with no "..".')
+    return patterns
+
+
+def left_out(rel: str, patterns: list) -> bool:
+    """Does one of the patterns name this file (rel: its path in the mod), or a folder it's in?"""
+    rel = rel.lower()
+    for p in patterns:
+        p = p.replace("\\", "/").strip("/").lower()
+        if fnmatch.fnmatchcase(rel, p) or rel.startswith(p + "/"):
+            return True
+    return False
+
+
 def pull_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
     items = []
     repo_mod = os.path.join(repo, mod, "mod")
+    leave_out = pull_leave_out(os.path.join(repo, mod))
     for rel, s, d, same in _compare(mo2_mod_dir, repo_mod):
         dst = d or os.path.join(repo_mod, *rel.split("/"))
         if s is None:
             items.append(Item(rel, "only_in_repo", "", d))
+        elif left_out(rel, leave_out):
+            items.append(Item(rel, "left_out", s, dst))
         elif d is None:
             items.append(Item(rel, "copy", s, dst))
         else:

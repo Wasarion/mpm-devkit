@@ -14,7 +14,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import cli, config, xedit  # noqa: E402
-from helpers import write  # noqa: E402
+from mpm import plugin as plugin_reader  # noqa: E402
+from helpers import plugin, write  # noqa: E402
 
 
 @dataclass
@@ -320,6 +321,149 @@ class ModDev(unittest.TestCase):
 
     def test_masters_from_disabled_mods_are_missing(self):
         self.assertEqual(xedit.missing_masters(["Skyrim.esm", "Other.esp"], fake_mo2()), ["Other.esp"])
+
+
+def is_light(path):
+    with open(path, "rb") as f:
+        return plugin_reader.read(f.read()).light
+
+
+class LightFlag(unittest.TestCase):
+    """xEdit's scripts didn't work on our light plugin in Main Quest B2: a --save run clears its ESL flag
+    (TES4 flag 0x200) before xEdit starts and always sets it back afterwards."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix="mpm-light-")
+        self.esp = os.path.join(self.folder, "Moth Priest - Test.esp")
+        self.before = plugin(light=True, own_ids=(0x800, 0x801), next_id=0x802)
+        write(self.esp, self.before)
+        self.run_dir = tempfile.mkdtemp(prefix="mpm-xedit-test-")
+
+    def test_cleared_during_the_run_and_set_back_after(self):
+        with xedit.light_flag_off(self.esp, self.run_dir) as cleared:
+            self.assertTrue(cleared)
+            self.assertFalse(is_light(self.esp))
+        self.assertTrue(is_light(self.esp))
+        with open(self.esp, "rb") as f:
+            self.assertEqual(f.read(), self.before)
+
+    def test_what_xedit_saved_is_kept_with_the_flag_back(self):
+        saved = plugin(own_ids=(0x800, 0x801, 0x802), next_id=0x803)       # xEdit's save: no ESL flag
+        with xedit.light_flag_off(self.esp, self.run_dir):
+            write(self.esp, saved)
+        with open(self.esp, "rb") as f:
+            info = plugin_reader.read(f.read())
+        self.assertTrue(info.light)
+        self.assertEqual(info.own_ids, [0x800, 0x801, 0x802])
+
+    def test_set_back_when_the_run_fails(self):
+        with self.assertRaises(RuntimeError):
+            with xedit.light_flag_off(self.esp, self.run_dir):
+                raise RuntimeError("xEdit crashed")
+        self.assertTrue(is_light(self.esp))
+
+    def test_a_broken_save_brings_back_the_plugin_as_it_was(self):
+        with xedit.light_flag_off(self.esp, self.run_dir):
+            write(self.esp, b"half written")
+        with open(self.esp, "rb") as f:
+            self.assertEqual(f.read(), self.before)
+
+    def test_a_copy_of_the_plugin_is_kept_in_the_run_folder(self):
+        with xedit.light_flag_off(self.esp, self.run_dir):
+            pass
+        kept = os.path.join(self.run_dir, xedit.BEFORE_DIR, "Moth Priest - Test.esp")
+        with open(kept, "rb") as f:
+            self.assertEqual(f.read(), self.before)
+        self.assertIn(xedit.BEFORE_DIR, xedit.OUR_FILES)       # not listed as the script's output
+
+    def test_a_full_plugin_is_left_alone(self):
+        full = plugin(own_ids=(0x800,))
+        write(self.esp, full)
+        with xedit.light_flag_off(self.esp, self.run_dir) as cleared:
+            self.assertFalse(cleared)
+        with open(self.esp, "rb") as f:
+            self.assertEqual(f.read(), full)
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, xedit.BEFORE_DIR)))
+
+    def test_set_light_flag_on_a_copy_saved_elsewhere(self):
+        # If xEdit's save lands somewhere else (MO2's overwrite folder), that copy gets the flag too.
+        other = os.path.join(self.folder, "overwrite", "Moth Priest - Test.esp")
+        write(other, plugin(own_ids=(0x800,)))
+        self.assertTrue(xedit.set_light_flag(other))
+        self.assertTrue(is_light(other))
+        self.assertFalse(xedit.set_light_flag(other))          # already light: nothing written
+        write(other, b"not a plugin")
+        self.assertFalse(xedit.set_light_flag(other))
+
+    def test_only_the_flag_byte_changes(self):
+        with xedit.light_flag_off(self.esp, self.run_dir):
+            with open(self.esp, "rb") as f:
+                during = f.read()
+        changed = [i for i in range(len(self.before)) if during[i] != self.before[i]]
+        self.assertEqual(changed, [9])      # TES4 flags start at byte 8; 0x200 is in the second byte
+
+
+class LightFlagCommand(unittest.TestCase):
+    """py mpm.py xedit <script> <light plugin> --save, with a pretend xEdit."""
+
+    def setUp(self):
+        root = tempfile.mkdtemp(prefix="mpm-xedit-cmd-")
+        self.inst, game = os.path.join(root, "instance"), os.path.join(root, "game")
+        write(os.path.join(self.inst, "profiles", "Mod Dev", "modlist.txt"), "+[WIP] Test\n")
+        self.esp = os.path.join(self.inst, "mods", "[WIP] Test", "Moth Priest - Test.esp")
+        write(self.esp, plugin(light=True, own_ids=(0x800,), next_id=0x801))
+        write(os.path.join(game, "Data", "Skyrim.esm"), b"x")
+        for exe in ("SSEEdit.exe", "ModOrganizer.exe"):
+            write(os.path.join(root, exe), b"")
+        self.out = os.path.join(root, "runs")
+        self.cfg = config.Config(xedit=os.path.join(root, "SSEEdit.exe"), mo2=os.path.join(root, "ModOrganizer.exe"),
+                                 game_dir=game)
+        self.light_during_run = []
+
+    def start(self, ending, saves):
+        def start(command):
+            run_dir = os.path.join(self.out, os.listdir(self.out)[0])
+            fake = PretendXEdit(run_dir, ending=ending)
+            self.light_during_run.append(is_light(self.esp))
+            closing = fake.close
+
+            def close(hwnd):                # xEdit's save: what the script made, without the ESL flag
+                if saves:
+                    write(self.esp, plugin(own_ids=(0x800, 0x801), next_id=0x802))
+                closing(hwnd)
+            fake.close = close
+            return fake
+        return start
+
+    def run_cli(self, ending="done", saves=True):
+        windows = mock.Mock(start=self.start(ending, saves))
+        buf = io.StringIO()
+        import mpm
+        with redirect_stdout(buf), mock.patch.object(config, "load", return_value=self.cfg), \
+                mock.patch.object(xedit, "instance_dir", return_value=self.inst), \
+                mock.patch("platform.system", return_value="Windows"), \
+                mock.patch("mpm.programs.running", return_value=False), \
+                mock.patch.object(mpm, "xedit_windows", windows, create=True), \
+                mock.patch.dict(sys.modules, {"mpm.xedit_windows": windows}):
+            code = cli.main(["xedit", "check_errors", "Moth Priest - Test.esp", "--save", "--out", self.out,
+                             "--timeout", "20"])
+        return code, buf.getvalue()
+
+    def test_flag_cleared_for_the_run_and_set_back_in_what_xedit_saved(self):
+        code, text = self.run_cli()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.light_during_run, [False])
+        with open(self.esp, "rb") as f:
+            info = plugin_reader.read(f.read())
+        self.assertTrue(info.light)
+        self.assertEqual(info.own_ids, [0x800, 0x801])          # xEdit's work is kept
+        self.assertIn("ESL flag", text)
+
+    def test_set_back_when_the_script_fails(self):
+        code, text = self.run_cli(ending="script_error", saves=False)
+        self.assertEqual(code, 1, text)
+        self.assertEqual(self.light_during_run, [False])
+        self.assertTrue(is_light(self.esp))
 
 
 class Command(unittest.TestCase):

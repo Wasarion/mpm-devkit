@@ -1,12 +1,14 @@
 """mpm xedit <script> <plugin> [--save] [--param NAME=value] [--timeout s] [--out folder]
 
 Runs an xEdit script on one of our plugins without anyone clicking, through MO2's Mod Dev
-profile, and prints what happened. Read-only unless --save. See mpm/xedit.py for how a run works.
+profile, and prints what happened. Read-only unless --save. A --save run on a light plugin clears its
+ESL flag for the run and always sets it back. See mpm/xedit.py for how a run works.
 Exit codes: 0 done, 1 the run found or hit a problem, 2 refused (nothing was started).
 """
 import os
 import platform
 import tempfile
+from contextlib import nullcontext
 
 from .. import plugin, programs, xedit
 
@@ -82,13 +84,20 @@ def run(args, cfg) -> int:
     command = xedit.mo2_command(cfg.mo2, cfg.mo2_instance, cfg.xedit, xedit_args)
     with open(os.path.join(report.run_dir, "command.txt"), "w", encoding="utf-8") as f:
         f.write(" ".join(f'"{c}"' if " " in c else c for c in command))
-    process = xedit_windows.start(command)
-    if process is None:
-        report.outcome = "not_started"
+    # xEdit's scripts didn't work on a light plugin: a --save run clears its ESL flag, and sets it back
+    # when the block ends, also when the run fails.
+    with xedit.light_flag_off(path, report.run_dir) if args.save else nullcontext(False) as cleared:
+        if cleared:
+            print("  light plugin: its ESL flag is cleared for the run, and set back afterwards")
+        report = _start_and_watch(xedit_windows, command, report, cfg, args)
+    if cleared:
+        print("  ESL flag set back" + ("" if report.outcome == "done" else " (the run didn't finish)"))
+        saved = profile.find(args.plugin)       # if xEdit's save landed elsewhere (overwrite), flag that too
+        if saved and os.path.normcase(saved) != os.path.normcase(path) and xedit.set_light_flag(saved):
+            print(f"  ESL flag set back in {saved} too")
+    if report.outcome == "not_started":
         print("  xEdit didn't start within 2 minutes: look for a message from MO2 on the screen.")
         return 1
-    exception_log = os.path.join(os.path.dirname(cfg.xedit), "SSEEditException.log")
-    report = xedit.watch(process, report, xedit.load_rules(), args.timeout, exception_log)
     print(f"  {report.outcome} in {report.seconds:.0f} s")
     for e in report.events:
         print(f"  [{e['kind']}] {e['title']!r} {e['detail']}")
@@ -99,3 +108,12 @@ def run(args, cfg) -> int:
     if report.save and report.outcome == "done":
         print(f"  saved: {profile.find(args.plugin)}")
     return 0 if report.outcome == "done" else 1
+
+
+def _start_and_watch(xedit_windows, command, report, cfg, args):
+    process = xedit_windows.start(command)
+    if process is None:
+        report.outcome = "not_started"
+        return report
+    exception_log = os.path.join(os.path.dirname(cfg.xedit), "SSEEditException.log")
+    return xedit.watch(process, report, xedit.load_rules(), args.timeout, exception_log)

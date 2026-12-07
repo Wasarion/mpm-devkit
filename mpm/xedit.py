@@ -14,6 +14,9 @@ What a run does:
    - a read-only run **kills** xEdit. In script mode xEdit saves every changed plugin on a normal close,
      without asking (seen on 4.1.5f), so closing the window is never safe. A killed xEdit writes nothing.
    - a `--save` run closes xEdit's window, which makes it save.
+7. A `--save` run on a light plugin (ESL flag, TES4 flag 0x200) clears the flag before xEdit starts
+   and sets it back afterwards, always, also when the run fails (light_flag_off). xEdit's scripts
+   didn't work on our light plugin in Main Quest B2 until the flag was cleared by hand.
 
 What SSEEdit 4.1.5f does was found on a throwaway plugin (4 Dec 2026): in script mode `-autoload` and
 `-autoexit` are ignored, the Module Selection dialog always shows, and a missing master makes it hang with
@@ -28,10 +31,15 @@ import fnmatch
 import json
 import os
 import re
+import shutil
+import struct
 import subprocess
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+
+from . import plugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES_FILE = os.path.join(HERE, "xedit_rules.json")
@@ -315,7 +323,9 @@ class Report:
 
 # Files in the run folder that aren't the script's output: ours, and the window sizes xEdit keeps
 # next to the plugin list when it closes.
-OUR_FILES = {"plugins.txt", "DONE.txt", "report.json", "messages.txt", "command.txt", "plugins.sseviewsettings"}
+BEFORE_DIR = "plugin before the run"     # light_flag_off keeps the plugin as it was in here
+OUR_FILES = {"plugins.txt", "DONE.txt", "report.json", "messages.txt", "command.txt", "plugins.sseviewsettings",
+             BEFORE_DIR}
 
 
 def watch(system, report: Report, rules: list, timeout: float, exception_log: str = "") -> Report:
@@ -421,3 +431,70 @@ def prepare(script: str, target: str, masters: list, params: dict, save: bool, o
     with open(plugins, "w", encoding="utf-8") as f:
         f.write(plugin_list(masters, target))
     return Report(name, target, save, run_dir), xedit_args(plugins, pas, run_dir)
+
+
+# ---------------------------------------------------------------- light plugins
+
+def _flags(data: bytes) -> int:
+    return struct.unpack_from("<I", data, 8)[0]       # TES4 record: type, size, then the flags
+
+
+def _with_flags(data: bytes, flags: int) -> bytes:
+    return data[:8] + struct.pack("<I", flags) + data[12:]
+
+
+def _write(path: str, data: bytes, tries: int = 20) -> None:
+    """Write the file; xEdit may hold it a moment after it's stopped, so try again for a few seconds."""
+    for attempt in range(tries):
+        try:
+            with open(path, "wb") as f:
+                f.write(data)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.5)
+
+
+@contextmanager
+def light_flag_off(path: str, run_dir: str):
+    """For a --save run: if the plugin at path is light (ESL flag), clear the flag while the run is on,
+    and set it back afterwards, whatever happens (the run fails, mpm is stopped with Ctrl+C...).
+    Yields True when the flag was cleared, False for a full plugin (then nothing is touched).
+
+    The plugin as it was is copied to <run_dir>/plugin before the run/ first. Afterwards, the flag is set
+    in what xEdit saved, so its changes stay. If what's there then isn't a plugin (a save cut short),
+    the plugin as it was is put back."""
+    with open(path, "rb") as f:
+        before = f.read()
+    if not plugin.read(before).light:
+        yield False
+        return
+    keep = os.path.join(run_dir, BEFORE_DIR)
+    os.makedirs(keep, exist_ok=True)
+    shutil.copy2(path, os.path.join(keep, os.path.basename(path)))
+    _write(path, _with_flags(before, _flags(before) & ~plugin.FLAG_LIGHT))
+    try:
+        yield True
+    finally:
+        try:
+            with open(path, "rb") as f:
+                after = f.read()
+            plugin.read(after)
+        except Exception:               # gone, or not a whole plugin
+            after = None
+        _write(path, _with_flags(after, _flags(after) | plugin.FLAG_LIGHT) if after else before)
+
+
+def set_light_flag(path: str) -> bool:
+    """Set the ESL flag in the plugin at path. True if it was set; False if it was there already, or
+    the file isn't a plugin (then it's left alone)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        if plugin.read(data).light:
+            return False
+    except Exception:
+        return False
+    _write(path, _with_flags(data, _flags(data) | plugin.FLAG_LIGHT))
+    return True

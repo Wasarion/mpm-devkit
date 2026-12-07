@@ -315,21 +315,26 @@ class FromText(unittest.TestCase):
         # not offered at stage 0 (the first stage that makes it false)
         self.assertEqual(first[:2], ["resetquest MPM_DP_Quest", "startquest MPM_DP_Quest"])
 
-    def test_lines_it_cant_make_a_test_for(self):
+    def test_a_stage_done_is_set_on_the_way(self):
         text = TEXT.replace("when: stage 20", "when: stage done 10")
         tests, notes = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})
-        self.assertEqual(tests, [])
-        self.assertIn("stage done", notes[0])
+        self.assertEqual(notes, [])
+        consoles = [s["args"]["command"] for s in tests[0]["steps"] if s.get("tool") == "console"]
+        # not offered at stage 0 (10 isn't done); offered once 10 is set
+        self.assertEqual(consoles, ["resetquest MPM_DP_Quest", "startquest MPM_DP_Quest",
+                                    "resetquest MPM_DP_Quest", "startquest MPM_DP_Quest", "setstage MPM_DP_Quest 10"])
+
+    def test_lines_it_cant_make_a_test_for(self):
         tests, notes = dialogue_tests.make(self.dialogues(), {})
         self.assertEqual(tests, [])
         self.assertIn("Jonna", notes[0])
         self.assertIn("mod.json", notes[0])
 
-    def test_a_greeting_gets_no_test_yet_and_says_so(self):
+    def test_a_greeting_gets_a_test(self):
         text = TEXT + "\n## MPM_DP_Hellos (greeting)\n\nJonna: Evening.\n"
         tests, notes = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})
-        self.assertEqual(len(tests), 1)                       # the topic's line only
-        self.assertTrue(any("greeting" in n and "no test" in n for n in notes), notes)
+        self.assertEqual(notes, [])
+        self.assertEqual([s for s in tests[1]["steps"] if "greet" in s], [{"greet": "MPM_DP_JonnaRef", "says": "Evening."}])
 
     def test_a_whisper_gets_no_test_yet_and_says_so(self):
         text = TEXT + "\n## MPM_DP_Whisper (whisper)\n\nJonna: Hush.\nwhen: stage 10\n"

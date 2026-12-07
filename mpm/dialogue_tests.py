@@ -8,15 +8,19 @@ One test per line of dialogue whose speaker has a place in the game (mod.json's 
    the topic must be offered, the player picks it, says goodbye, and the quest must be at the
    line's "then:" stage.
 
+A greeting's line is tested the same way with a "greet" step (mpm/ingame.py): at the stage where it is
+false the speaker must not say its first response, at the stage where it is true they must.
+
 The stages tried are the ones the text uses, and 0 (a quest that has just started): the dialogue
-builder makes exactly those, so the console's setstage finds them. Lines that need "stage done" or
-"stage not done" get no test yet (a note says so): a stage being done depends on the way there.
+builder makes exactly those, so the console's setstage finds them. A line that needs "stage done 30"
+gets the quest at 30 or later, with 30 set on the way ("stage not done 30": never set). Where it must
+be false, the quest is only set straight to one stage, so only that one is done.
 
-A line after a "once" line gets no test either (a note says so): resetting the quest makes a "once"
-line sayable again (seen in the game, 6 Dec), so the earlier line would always be said first.
+A line after a "once" line gets no test (a note says so): resetting the quest makes a "once" line
+sayable again (seen in the game, 6 Dec), so the earlier line would always be said first.
 
-A greeting's lines get no test yet (a note says so): nothing is picked, so the test would have to
-read what the NPC says. Nor do a whisper's or dream's (mpm/whispers.py), for the same reason.
+A whisper's or dream's lines (mpm/whispers.py) get no test yet (a note says so): the quest's script
+says them, nothing is picked.
 
 When a topic has several lines, the game says the first whose conditions are true; a test for a
 later line then fails if an earlier line is also true at the stage chosen. That's worth knowing.
@@ -45,7 +49,7 @@ def _true(conditions, value) -> bool:
 
 def _stages(d) -> list:
     """The stages the text uses (as the builder makes them), and 0."""
-    used = {c.value for t in d.topics for line in t.lines for c in line.conditions if c.kind == "stage"}
+    used = {c.value for t in d.topics for line in t.lines for c in line.conditions if c.kind.startswith("stage")}
     used |= {line.then_stage for t in d.topics for line in t.lines if line.then_stage is not None}
     return sorted(used | {0})
 
@@ -72,14 +76,29 @@ def _quest(quest: str, function: str, want, *args) -> dict:
     return {"tool": "papyrus", "args": call, "expect": {"returned": want}}
 
 
-def _start(quest: str, stage: int) -> list:
-    """The quest reset, started and at `stage`, checked before anyone talks."""
+def _true_at(conditions, stage: int, done: set) -> bool:
+    """Whether a line's stage conditions are true with the quest at `stage` and the stages `done` done."""
+    for c in conditions:
+        if c.kind == "stage" and not CHECK[c.op](stage, c.value):
+            return False
+        if c.kind == "stage done" and c.value not in done:
+            return False
+        if c.kind == "stage not done" and c.value in done:
+            return False
+    return True
+
+
+def _start(quest: str, stage: int, before=()) -> list:
+    """The quest reset, started, with the stages `before` set on the way, and at `stage`; checked
+    before anyone talks."""
     steps = [_console(f"resetquest {quest}"), _console(f"startquest {quest}")]
+    steps += [_console(f"setstage {quest} {n}") for n in before]
     if stage:
         steps.append(_console(f"setstage {quest} {stage}"))
     return steps + [_quest(quest, "IsRunning", True), _quest(quest, "GetStage", stage)]
 
 
+GREETING_END_MS = 6000     # a greeting with a "then:" stage: let it end before the goodbye
 FRAGMENT_WAIT_MS = 500      # after a setstage: the stage's fragment runs on Papyrus' own time
 
 
@@ -130,10 +149,6 @@ def make(dialogues: list, speakers: dict) -> tuple[list, list]:
                     notes.append(f"{where}: no test: a line before it is said once, and resetting the quest for "
                                  "the test makes it sayable again; write this test by hand (pick the topic twice)")
                     continue
-                if t.greeting:
-                    notes.append(f"{where}: no test: a greeting can't be tested yet (the game says it, "
-                                 "nothing is picked)")
-                    continue
                 if t.outside:
                     notes.append(f"{where}: no test: a {t.outside} can't be tested yet (the quest's script says "
                                  f"it at stage {t.stage}, nothing is picked)")
@@ -143,35 +158,47 @@ def make(dialogues: list, speakers: dict) -> tuple[list, list]:
                     notes.append(f"{where}: no test: {line.speaker} has no place in the game in mod.json "
                                  f"(\"dialogue\": {{\"speakers\": {{\"{line.speaker}\": \"<form key or editor ID>\"}}}})")
                     continue
-                if any(c.kind in ("stage done", "stage not done") for c in line.conditions):
-                    notes.append(f"{where}: no test: it needs a stage done or not done, which a test can't set yet")
-                    continue
-                on_stage = [c for c in line.conditions if c.kind == "stage"]
+                need = sorted({c.value for c in line.conditions if c.kind == "stage done"})
                 globals_ = {}
                 for c in line.conditions:
                     if c.kind == "global":
                         globals_.setdefault(c.what, []).append(c)
                 values = {g: _global_value(cs) for g, cs in globals_.items()}
-                stage_in = next((s for s in stages if _true(on_stage, s)), None)
+                # in: a stage at or after every stage that must be done, which are set on the way
+                stage_in = next((s for s in stages if all(n <= s for n in need)
+                                 and _true_at(line.conditions, s, set(need) | {s})), None)
                 if stage_in is None or None in values.values():
                     notes.append(f"{where}: no test: no stage or global value the text uses makes its conditions true")
                     continue
-                stage_out = next((s for s in stages if not _true(on_stage, s)), None) if on_stage else None
+                # out: a stage set straight after the start, where they are false
+                staged = any(c.kind.startswith("stage") for c in line.conditions)
+                stage_out = next((s for s in stages if not _true_at(line.conditions, s, {s})), None) if staged else None
 
-                test = {"name": f"dialogue {t.editor_id}: {line.speaker} ({where})"}
+                kind = "greeting" if t.greeting else "dialogue"
+                test = {"name": f"{kind} {t.editor_id}: {line.speaker} ({where})"}
                 if FORM_KEY.match(ref):
                     object_id, plugin = ref.split(":", 1)
                     test["forms"] = {"speaker": [plugin, f"0x{object_id.upper()}"]}
                     who = "{speaker}"
                 else:
                     who = ref
+                before = [n for n in need if n != stage_in]
+                if t.greeting:
+                    says = line.responses[0].text
+                    out = [{"greet": who, "says": says, "said": False}, {"bye": True}]
+                    said = [{"greet": who, "says": says}]
+                    if line.then_stage is not None:     # a goodbye cuts the greeting short, and its stage isn't set
+                        said.append({"tool": "wait", "args": {"ms": GREETING_END_MS}})
+                    said.append({"bye": True})
+                else:
+                    out = [{"talk": who}, {"topic": t.prompt, "offered": False}, {"bye": True}]
+                    said = [{"talk": who}, {"topic": t.prompt, "offered": True}, {"pick": t.prompt}, {"bye": True}]
                 steps = []
                 if stage_out is not None:
-                    steps += _start(d.quest, stage_out)
-                    steps += [{"talk": who}, {"topic": t.prompt, "offered": False}, {"bye": True}]
-                steps += _start(d.quest, stage_in)
+                    steps += _start(d.quest, stage_out) + out
+                steps += _start(d.quest, stage_in, before)
                 steps += [_console(f"set {g} to {v}") for g, v in values.items()]
-                steps += [{"talk": who}, {"topic": t.prompt, "offered": True}, {"pick": t.prompt}, {"bye": True}]
+                steps += said
                 if line.then_stage is not None:
                     steps.append(_quest(d.quest, "GetStage", line.then_stage))
                 test["steps"] = steps

@@ -143,7 +143,7 @@ Each command's details are in [docs/commands.md](docs/commands.md). Commands tha
 ## Words used here
 
 - **Creation Kit (CK):** Bethesda's free editor for Skyrim (in Steam: *Library → Tools*). It makes plugins. Its helper programs (the Papyrus compiler, LipGenerator for lip sync, Archive.exe) go into the game folder with it.
-- **Plugin:** an `.esp`, `.esm` or `.esl` file holding a mod's records: its items, people, quests, dialogue. A **light plugin** (ESL) holds at most 2,048 new records (4,096 when its header is version 1.71, which needs game 1.6.1130 or newer) and doesn't use up one of the game's 254 plugin places.
+- **Plugin:** an `.esp`, `.esm` or `.esl` file holding a mod's records: its items, people, quests, dialogue. A **light plugin** (ESL) holds at most 2,048 new records (4,096 when its header is version 1.71, as the latest Creation Kit writes it) and doesn't use up one of the game's 254 plugin places.
 - **Record, form ID, editor ID:** one thing in a plugin (a book, an NPC, a line of dialogue). Its form ID is its number (`0x803`); its editor ID is its name for modders (`MPM_MQ_Luna`).
 - **MO2 (Mod Organizer 2):** keeps each mod in a folder of its own, and lays them over the game's `Data` folder only while it runs the game, so the game folder stays clean. A **profile** says which mods are on.
 - **Mod Dev:** the MO2 profile for making mods. The kit does mod work there only, never in the profile you play with.

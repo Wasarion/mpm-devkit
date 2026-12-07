@@ -27,9 +27,9 @@ LIGHT_FIRST, LIGHT_LAST = 0x800, 0xFFF     # the object IDs a light plugin may u
 LIGHT_MAX = LIGHT_LAST - LIGHT_FIRST + 1     # 2048 new records
 # A header of version 1.71 (the Creation Kit of game 1.6.1130 and later writes it) lets a light plugin
 # start at 0x000 too: 4096 records. The game before 1.6.1130 can't load such records, so a plugin that
-# uses them needs game 1.6.1130 or newer. (The CK's "Compact Active File Form IDs" moves records there.)
+# uses them needs game 1.6.1130 or newer. Our mods assume the latest game, so that isn't warned about.
+# (The CK's "Compact Active File Form IDs" moves records there.)
 LIGHT_FIRST_171 = 0x000
-GAME_FOR_171 = "1.6.1130"
 
 
 @dataclass
@@ -141,10 +141,6 @@ def problems(info: PluginInfo) -> list:
         if outside:
             shown = ", ".join(f"0x{i:06X}" for i in outside[:5]) + (" …" if len(outside) > 5 else "")
             found.append(("error", f"light plugin with {len(outside)} record(s) outside {span}: {shown}"))
-        low = sorted(i for i in info.own_ids if first <= i < LIGHT_FIRST)
-        if low:
-            found.append(("warning", f"{len(low)} record(s) below 0x800 (allowed by the 1.71 header): the mod "
-                                     f"needs game {GAME_FOR_171} or newer. Say so on the mod page"))
         # The CK gives the next new record this ID. 0x1000 (just after the range) is fine until a record is
         # made; past it, the CK has already handed out an ID outside the range at least once (it once went to 0x1010).
         if (info.next_id & 0xFFFFFF) > last + 1:

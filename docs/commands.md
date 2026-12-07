@@ -404,14 +404,14 @@ What the game does, for tests you write by hand:
 **Time and place.** Two kinds of step check someone's day, as their packages say it:
 
 ```json
-{"time": "19:00"}                                            pass game time to the next 19:00
+{"time": "19:00"}                                            wait until the clock reads 19
 {"where": "{luna}", "cell": "MorthalExterior05", "near": "{logs}", "within": 200, "sitting": true, "wait": 90}
 ```
 
-- `time` passes game time forward to the next hour it names (at 20:00, `"19:00"` is tomorrow's). Time never goes back. Whole hours pass with the game's own Wait (DevBench's `wait`, 12 hours or less at a time, so the game moves people as it does when you wait), and the minutes with DevBench's `game advanceTime`, but never past midnight: an `advanceTime` past midnight stops the game's day count (`GameDaysPassed` kept its whole days while the calendar went on, seen 7 Dec). The Wait refuses where the game's Wait menu would (enemies near, trespassing), and the test fails with its reason.
+- `time` waits with the game's own Wait, as a player does, until the clock reads that hour: whole hours, 12 or less at a time. At 18:37, `"19:00"` waits one hour, to 19:37; at 20:00 it waits till tomorrow's. Time never goes back, and only whole hours can be given (`"19:30"` is refused). The Wait refuses where the game's Wait menu would (enemies near, trespassing), and the test fails with its reason.
 - Someone near the player changes package at once, then walks to the new place in real time. Someone in a cell that isn't loaded can keep their old package: Solvig stayed in bed in her house past 9:00 until the player came in, and then got up within 10 seconds. So go near the person before passing time.
 - `where` checks someone (a form ID, an alias from `"forms"`, or a reference's editor ID): `"cell"` their cell's editor ID, `"near"` a reference with `"within"` the most game units from it, `"sitting"` and `"asleep"` true or false. Give at least one. It looks again every second for `"wait"` seconds (default 30), because they may still be on the way; when it fails, it says where they were and which package they ran. Someone in another cell is "not in the same space" as the reference (the game gives no distance then).
-- Sitting and sleeping can only be seen in someone loaded, so go near them first (`{"tool": "console", "args": {"command": "player.moveto MPM_MQ_LunaRef", "capture": true}}`). A `player.moveto` into someone's house in the evening or at night is trespassing, in the game too (seen in Solvig's house at 19:47 and at midnight): they attack, and the hold puts a bounty on you. Turn their detection off first with the console's `tdetect` (and on again after).
+- Sitting and sleeping can only be seen in someone loaded, so go near them first, where a player could stand (`{"tool": "console", "args": {"command": "player.moveto MPM_MQ_MillLogPileRef", "capture": true}}`). Being in someone's house at night is trespassing, in the game too (seen in Solvig's house at 19:47 and at midnight): they attack, the hold puts a bounty on you, and the Wait refuses. If a test fails for that, it's about the quest (should the player be welcome there?), not something for the test to get around.
 
 Luna at the mill in the evening, and in bed after midnight:
 
@@ -422,11 +422,9 @@ Luna at the mill in the evening, and in bed after midnight:
    {"time": "12:00"},
    {"time": "19:00"},
    {"where": "MPM_MQ_LunaRef", "near": "MPM_MQ_MillLogPileRef", "within": 150, "sitting": true, "wait": 120},
-   {"tool": "console", "args": {"command": "tdetect", "capture": true}},
    {"tool": "console", "args": {"command": "player.moveto MPM_MQ_LunaHouseMarker", "capture": true}},
    {"time": "1:00"},
-   {"where": "MPM_MQ_LunaRef", "cell": "MPM_MQ_LunaHouse", "asleep": true, "wait": 120},
-   {"tool": "console", "args": {"command": "tdetect", "capture": true}}
+   {"where": "MPM_MQ_LunaRef", "cell": "MPM_MQ_LunaHouse", "asleep": true, "wait": 120}
  ]}
 ```
 

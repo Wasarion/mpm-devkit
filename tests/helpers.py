@@ -85,11 +85,12 @@ def group(label: bytes, body: bytes) -> bytes:
 
 
 def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,), other=(),
-           next_id=0x1000, extra=b"") -> bytes:
+           next_id=0x1000, extra=b"", version=1.7) -> bytes:
     """A tiny plugin: a TES4 header, then one MISC group with our own records
     (object IDs in own_ids) and records from masters (full FormIDs in other).
-    next_id is the header's next object ID; extra is more groups (e.g. navmesh_groups())."""
-    hedr = struct.pack("<fiI", 1.7, len(own_ids) + len(other), next_id)
+    next_id is the header's next object ID; extra is more groups (e.g. navmesh_groups());
+    version is the header's version (1.71: a light plugin may use 0x000-0xFFF)."""
+    hedr = struct.pack("<fiI", version, len(own_ids) + len(other), next_id)
     body = subrecord(b"HEDR", hedr)
     for m in masters:
         body += subrecord(b"MAST", m.encode("cp1252") + b"\0")

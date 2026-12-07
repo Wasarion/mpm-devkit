@@ -71,6 +71,43 @@ class PluginProblems(unittest.TestCase):
         self.assertFalse(any("next object ID" in text for _, text in found))
 
 
+class LightRangeOfHeader171(unittest.TestCase):
+    """A header of version 1.71 (the CK of game 1.6.1130 and later writes it) lets a light plugin use
+    0x000-0xFFF; older headers 0x800-0xFFF. The Main Quest's A2 records are at 0x001-0x003."""
+
+    def test_reads_the_header_version(self):
+        self.assertAlmostEqual(plugin.read(make_plugin(version=1.71)).version, 1.71, places=4)
+
+    def test_range_depends_on_the_header_version(self):
+        self.assertEqual(plugin.light_range(plugin.read(make_plugin(version=1.7))), (0x800, 0xFFF))
+        self.assertEqual(plugin.light_range(plugin.read(make_plugin(version=1.71))), (0x000, 0xFFF))
+        self.assertEqual(plugin.light_max(plugin.read(make_plugin(version=1.7))), 2048)    # for mpm studio
+        self.assertEqual(plugin.light_max(plugin.read(make_plugin(version=1.71))), 4096)
+
+    def test_low_ids_with_a_171_header_are_no_error(self):
+        found = plugin.problems(plugin.read(make_plugin(light=True, version=1.71, own_ids=(0x001, 0x803),
+                                                        next_id=0x804)))
+        self.assertEqual([level for level, _ in found], ["warning"])
+        self.assertIn("1.6.1130", found[0][1])     # the mod needs that game version or newer
+
+    def test_low_ids_with_an_older_header_are_an_error(self):
+        found = plugin.problems(plugin.read(make_plugin(light=True, version=1.7, own_ids=(0x001,), next_id=0x002)))
+        errors = [text for level, text in found if level == "error"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("0x800-0xFFF", errors[0])
+
+    def test_past_0xfff_with_a_171_header_is_still_an_error(self):
+        found = plugin.problems(plugin.read(make_plugin(light=True, version=1.71, own_ids=(0x1000,),
+                                                        next_id=0x1001)))
+        errors = [text for level, text in found if level == "error"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("0x000-0xFFF", errors[0])
+
+    def test_171_header_in_the_old_range_needs_nothing_said(self):
+        self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, version=1.71, own_ids=(0x800,),
+                                                                 next_id=0x801))), [])
+
+
 # Our plugins have one master here (Skyrim.esm), so our own FormIDs start with 01.
 OWN = 0x01000000
 

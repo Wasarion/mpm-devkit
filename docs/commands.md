@@ -377,6 +377,37 @@ What the game does, for tests you write by hand:
 - Someone with nothing to say opens no dialogue at all (an NPC of our own with no vanilla topics, before the stage of their first line). So when a `talk` is followed by a check that a topic is *not* offered, no dialogue counts as "not offered". Any other step after it still fails with "no dialogue opened".
 - A long line must end before the goodbye, or its `then:` stage is set too late, in the next test. A `pick` waits up to 60 s for its line to end (a short line returns as soon as it ends).
 
+**Time and place.** Two kinds of step check someone's day, as their packages say it:
+
+```json
+{"time": "19:00"}                                            pass game time to the next 19:00
+{"where": "{luna}", "cell": "MorthalExterior05", "near": "{logs}", "within": 200, "sitting": true, "wait": 90}
+```
+
+- `time` passes game time forward to the next hour it names (at 20:00, `"19:00"` is tomorrow's). Time never goes back. Whole hours pass with the game's own Wait (DevBench's `wait`, 12 hours or less at a time, so the game moves people as it does when you wait), and the minutes with DevBench's `game advanceTime`, but never past midnight: an `advanceTime` past midnight stops the game's day count (`GameDaysPassed` kept its whole days while the calendar went on, seen 7 Dec). The Wait refuses where the game's Wait menu would (enemies near, trespassing), and the test fails with its reason.
+- Someone near the player changes package at once, then walks to the new place in real time. Someone in a cell that isn't loaded can keep their old package: Solvig stayed in bed in her house past 9:00 until the player came in, and then got up within 10 seconds. So go near the person before passing time.
+- `where` checks someone (a form ID, an alias from `"forms"`, or a reference's editor ID): `"cell"` their cell's editor ID, `"near"` a reference with `"within"` the most game units from it, `"sitting"` and `"asleep"` true or false. Give at least one. It looks again every second for `"wait"` seconds (default 30), because they may still be on the way; when it fails, it says where they were and which package they ran. Someone in another cell is "not in the same space" as the reference (the game gives no distance then).
+- Sitting and sleeping can only be seen in someone loaded, so go near them first (`{"tool": "console", "args": {"command": "player.moveto MPM_MQ_LunaRef", "capture": true}}`). A `player.moveto` into someone's house in the evening or at night is trespassing, in the game too (seen in Solvig's house at 19:47 and at midnight): they attack, and the hold puts a bounty on you. Turn their detection off first with the console's `tdetect` (and on again after).
+
+Luna at the mill in the evening, and in bed after midnight:
+
+```json
+{"name": "Luna's evening",
+ "steps": [
+   {"tool": "console", "args": {"command": "player.moveto MPM_MQ_MillLogPileRef", "capture": true}},
+   {"time": "12:00"},
+   {"time": "19:00"},
+   {"where": "MPM_MQ_LunaRef", "near": "MPM_MQ_MillLogPileRef", "within": 150, "sitting": true, "wait": 120},
+   {"tool": "console", "args": {"command": "tdetect", "capture": true}},
+   {"tool": "console", "args": {"command": "player.moveto MPM_MQ_LunaHouseMarker", "capture": true}},
+   {"time": "1:00"},
+   {"where": "MPM_MQ_LunaRef", "cell": "MPM_MQ_LunaHouse", "asleep": true, "wait": 120},
+   {"tool": "console", "args": {"command": "tdetect", "capture": true}}
+ ]}
+```
+
+(The editor IDs of the log pile and Luna's house are made up here: use the ones the Creation Kit has.)
+
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
 ## `release`

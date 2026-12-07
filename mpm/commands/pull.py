@@ -2,7 +2,8 @@
 
 Brings a mod's working copy in MO2 (where the Creation Kit saves) back into the repo, and says
 what changed in its plugins. Without --apply it only shows what it would do. It never commits:
-look at the changes with git first. See mpm/mo2sync.py. Exit codes: 0 done, 2 refused.
+look at the changes with git first. Files the mod's mod.json lists under "pull": {"leave_out": [...]}
+are left out (the CK's placeholder voices, say). See mpm/mo2sync.py. Exit codes: 0 done, 2 refused.
 """
 import os
 
@@ -10,7 +11,7 @@ from .. import mo2sync, papyrus_log, plugin
 
 NAME = "pull"
 HELP = "bring a mod's [WIP] mod in MO2 (the CK's work) back into the repo (shows it first; --apply does it)"
-WORDS = {"copy": "new", "replace": "changed", "only_in_repo": "only in repo"}
+WORDS = {"copy": "new", "replace": "changed", "only_in_repo": "only in repo", "left_out": "left out"}
 
 
 def add_arguments(p):
@@ -25,7 +26,7 @@ def report(items):
     for item in items:
         if item.action == "same":
             continue
-        note = "  (left alone)" if item.action == "only_in_repo" else ""
+        note = {"only_in_repo": "  (left alone)", "left_out": "  (mod.json says so)"}.get(item.action, "")
         print(f"  {WORDS[item.action]:<13} {item.rel}{note}")
         if item.action == "replace" and item.rel.lower().endswith(plugin.ENDINGS):
             with open(item.dst, "rb") as old, open(item.src, "rb") as new:

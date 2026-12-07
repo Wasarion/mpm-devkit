@@ -186,6 +186,54 @@ class Pull(unittest.TestCase):
         self.assertIn("0x801", text)                     # a record gone
         self.assertIn("0x802 -> 0x804", text)            # next object ID
 
+    def test_leaves_out_what_mod_json_lists(self):
+        # The CK's placeholder voices and an old script keep coming back from MO2: mod.json says
+        # pull leaves them out. A folder name covers everything in it; * is any name.
+        repo = mods_repo()
+        write(os.path.join(repo, "book", "mod.json"),
+              '{"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_Old*.pex", "source/scripts/mpm_old.psc"]}}')
+        files = same_as_repo(repo)
+        files["Sound/Voice/Test Book.esp/MaleNord/Topic_1.fuz"] = b"placeholder"
+        files["Scripts/MPM_OldScript.pex"] = b"\xfa\x57\xc0\xde"
+        files["Source/Scripts/MPM_Old.psc"] = b"Scriptname MPM_Old\n"
+        files["Scripts/MPM_BookScript.pex"] = b"\xfa\x57\xc0\xde"     # not listed: pulled
+        m = mo2(files)
+        items = mo2sync.pull(repo, "book", m.mod_dir(WIP))
+        self.assertEqual(states(items)["Sound/Voice/Test Book.esp/MaleNord/Topic_1.fuz"], "left_out")
+        self.assertEqual(states(items)["Scripts/MPM_OldScript.pex"], "left_out")
+        self.assertEqual(states(items)["Source/Scripts/MPM_Old.psc"], "left_out")    # case doesn't matter
+        self.assertEqual(states(items)["Scripts/MPM_BookScript.pex"], "copy")
+        mod = os.path.join(repo, "book", "mod")
+        self.assertFalse(os.path.exists(os.path.join(mod, "Sound")))
+        self.assertFalse(os.path.exists(os.path.join(mod, "Scripts", "MPM_OldScript.pex")))
+        self.assertTrue(os.path.isfile(os.path.join(mod, "Scripts", "MPM_BookScript.pex")))
+
+    def test_left_out_also_when_the_repo_has_the_file(self):
+        # Listed and in the repo too: pull doesn't replace it (and never deletes it).
+        repo = mods_repo()
+        write(os.path.join(repo, "book", "mod.json"), '{"pull": {"leave_out": ["textures/book/cover.dds"]}}')
+        files = same_as_repo(repo)
+        files["textures/book/cover.dds"] = b"changed in MO2"
+        m = mo2(files)
+        before = read(os.path.join(repo, "book", "mod", "textures", "book", "cover.dds"))
+        items = mo2sync.pull(repo, "book", m.mod_dir(WIP))
+        self.assertEqual(states(items)["textures/book/cover.dds"], "left_out")
+        self.assertEqual(read(os.path.join(repo, "book", "mod", "textures", "book", "cover.dds")), before)
+
+    def test_a_mod_json_without_pull_leaves_out_nothing(self):
+        repo = mods_repo()
+        write(os.path.join(repo, "book", "mod.json"), '{"build": []}')
+        self.assertEqual(mo2sync.pull_leave_out(os.path.join(repo, "book")), [])
+        self.assertEqual(mo2sync.pull_leave_out(os.path.join(repo, "nothing-here")), [])
+
+    def test_a_broken_leave_out_list_is_refused(self):
+        repo = mods_repo()
+        for bad in ('{"pull": {"leave_out": "Sound/Voice"}}', '{"pull": {"leave_out": [3]}}',
+                    '{"pull": {"leave_out": ["../other"]}}', '{"pull": "no"}', "not json"):
+            write(os.path.join(repo, "book", "mod.json"), bad)
+            with self.assertRaises(mo2sync.Refused, msg=bad):
+                mo2sync.pull_leave_out(os.path.join(repo, "book"))
+
     def test_our_files_left_in_the_overwrite_folder(self):
         m = mo2({ESP: b"x"})
         write(os.path.join(m.overwrite, "Scripts", "MPM_BookScript.pex"), b"x")
@@ -234,6 +282,17 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("0x801", text)
         self.assertIn("git diff", text)
+
+    def test_pull_says_what_it_left_out(self):
+        write(os.path.join(self.book, "mod.json"), '{"pull": {"leave_out": ["Sound/Voice"]}}')
+        write(os.path.join(self.mo2.mod_dir(WIP), ESP), plugin(light=True))
+        write(os.path.join(self.mo2.mod_dir(WIP), "Sound", "Voice", ESP, "Topic_1.fuz"), b"placeholder")
+        code, text = self.run_cli("pull", self.book, "--apply")
+        self.assertEqual(code, 0, text)
+        self.assertIn("left out", text)
+        self.assertIn("Sound/Voice/Test Book.esp/Topic_1.fuz", text)
+        self.assertIn("mod.json", text)
+        self.assertFalse(os.path.exists(os.path.join(self.book, "mod", "Sound")))
 
     def test_pull_refused_while_the_ck_runs(self):
         code, text = self.run_cli("pull", self.book, "--apply", running=("CreationKit.exe",))

@@ -41,6 +41,21 @@ The topic order in the menu changes between conversations: steps find a topic by
   mustn't. It reads the HUD's subtitle, where the game shows what is said, also with the dialogue menu
   open. Someone with no topics opens no dialogue: they only say their greeting (probed 7 Dec).
 
+Time and place steps (probed in the game on 7 Dec, with Solvig's day):
+- {"time": "19:00"} passes game time forward to the next 19:00 (at 20:00 that's tomorrow's): whole
+  hours with the game's own Wait (DevBench's wait, 12 hours or less at a time), the minutes with
+  DevBench's game advanceTime, never past midnight (past midnight it stops the game's day count).
+  Someone near the player changes package at once (Solvig woke and went out to the marsh); walking
+  there takes real time, so check with "where", which waits. Someone in a cell that isn't loaded may
+  keep their old package until the player comes near: go near them before passing time.
+- {"where": "{luna}", "cell": "MPM_MQ_LunaHouse", "near": "{logs}", "within": 200, "sitting": true,
+  "asleep": false, "wait": 90} checks where someone is: their cell (editor ID), how far from a
+  reference (in game units), whether they sit (Actor.GetSitState 3) or sleep (GetSleepState 3). Any of
+  these, at least one. It looks again every second for "wait" seconds (default 30): they may be walking.
+  Sitting and sleeping only read true for someone loaded: the player must be near them (player.moveto).
+  A player.moveto into a house in the evening or at night is trespassing (Solvig's, at 19:47 and at
+  midnight): the owner attacks and the hold adds a bounty. The console's tdetect stops that.
+
 A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
 text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
 
@@ -76,7 +91,7 @@ COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
 NEVER = {("game", "save"), ("game", "delete"), ("recordings", "delete")}
 SAVE_COMMANDS = {"save", "savegame", "qs", "quicksave", "autosave"}
-KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet")
+KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet", "time", "where")
 
 # the dialogue menu, as SKSE's UI functions see it
 DIALOGUE = "Dialogue Menu"
@@ -102,6 +117,17 @@ PICK_TRIES = 3
 MENU_POLL = 0.1
 KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
+
+# time and place
+CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
+MOST_HOURS = 12             # time passes in waits of at most this many hours
+HALF_MINUTE = 1 / 120       # in hours
+TIME_SETTLE = 2.0           # seconds after the clock jumps, for the game to catch up
+WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
+WHERE_POLL = 1.0
+WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
+SITTING, ASLEEP = 3, 3      # Actor.GetSitState / GetSleepState: 3 = sitting / sleeping
+ELSEWHERE = 1e30            # GetDistance to a reference in another cell: the largest float (3.4e38)
 
 
 class Refused(mo2sync.Refused):
@@ -176,7 +202,7 @@ def _check_step(test: str, step) -> None:
     kinds = [k for k in KINDS if isinstance(step, dict) and k in step]
     if len(kinds) != 1:
         _bad(f"test '{test}': every step is one of " + ", ".join(f'"{k}"' for k in KINDS) +
-             " (\"tool\" runs a DevBench tool, \"screenshot\" takes a picture; the others are for dialogue)")
+             " (\"tool\" runs a DevBench tool, \"screenshot\" takes a picture; \"time\" and \"where\" check someone's day; the others are for dialogue)")
     kind = kinds[0]
     if kind in ("talk", "pick", "topic"):
         if not isinstance(step[kind], str) or not step[kind].strip():
@@ -195,6 +221,13 @@ def _check_step(test: str, step) -> None:
             _bad(f"test '{test}': a \"greet\" step says what they should say, like \"says\": \"You came.\"")
         if "said" in step and not isinstance(step["said"], bool):
             _bad(f"test '{test}': \"said\" is true or false (false: they must not say it)")
+        return
+    if kind == "time":
+        if not isinstance(step["time"], str) or not CLOCK.match(step["time"]):
+            _bad(f"test '{test}': \"time\" is the hour to pass time to, like \"19:00\"")
+        return
+    if kind == "where":
+        _check_where(test, step)
         return
     if kind == "bye":
         if step["bye"] is not True:
@@ -219,6 +252,34 @@ def _check_step(test: str, step) -> None:
     for path, want in expect.items():
         if isinstance(want, str) and want.strip()[:1] in "<>=!~" and want.strip() and not COMPARE.match(want):
             _bad(f"test '{test}': can't compare with {want!r}; use >=, <=, ==, !=, > or < and a number")
+
+
+def _check_where(test: str, step: dict) -> None:
+    def number(key):
+        value = step.get(key)
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    if not isinstance(step["where"], str) or not step["where"].strip():
+        _bad(f"test '{test}': \"where\" needs someone: a form ID, an alias from \"forms\", or a reference's editor ID")
+    unknown = sorted(set(step) - WHERE_KEYS)
+    if unknown:
+        _bad(f"test '{test}': a \"where\" step doesn't know " + ", ".join(f'"{k}"' for k in unknown) +
+             "; it has \"cell\", \"near\" with \"within\", \"sitting\", \"asleep\" and \"wait\"")
+    if not any(k in step for k in ("cell", "near", "sitting", "asleep")):
+        _bad(f"test '{test}': a \"where\" step says what to check: \"cell\", \"near\" (with \"within\"), "
+             "\"sitting\" or \"asleep\"")
+    if "cell" in step and (not isinstance(step["cell"], str) or not step["cell"].strip()):
+        _bad(f"test '{test}': \"cell\" is the cell's editor ID")
+    if ("near" in step) != ("within" in step):
+        _bad(f"test '{test}': \"near\" (a reference) and \"within\" (how many units from it) go together")
+    if "near" in step and (not isinstance(step["near"], str) or not step["near"].strip()):
+        _bad(f"test '{test}': \"near\" is a reference: a form ID, an alias from \"forms\", or an editor ID")
+    if "within" in step and not number("within"):
+        _bad(f"test '{test}': \"within\" is a distance in game units, like 200")
+    for key in ("sitting", "asleep"):
+        if key in step and not isinstance(step[key], bool):
+            _bad(f"test '{test}': \"{key}\" is true or false")
+    if "wait" in step and not number("wait"):
+        _bad(f"test '{test}': \"wait\" is how many seconds to wait for them to get there, like 60")
 
 
 def load_tests(folder: str) -> list:
@@ -260,7 +321,7 @@ def load_tests(folder: str) -> list:
                 _bad(f"test '{name}': {object_id!r} isn't an object ID like \"0x804\"")
         for step in test["steps"]:
             _check_step(name, step)
-            named = [step[k] for k in ("talk", "greet") if isinstance(step.get(k), str)]
+            named = [step[k] for k in ("talk", "greet", "where", "near") if isinstance(step.get(k), str)]
             for text in [*_strings_in(step.get("args", {})), *named]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
@@ -564,6 +625,122 @@ def _dialogue_step(db: DevBench, step: dict, forms: dict, after=None) -> str:
     return "bye (the dialogue closed)"
 
 
+# --- time and place --------------------------------------------------------------------------------------
+def _clock(hour: float) -> str:
+    minutes = round(hour * 60) % (24 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _jump(db: DevBench, hours: float) -> None:
+    db.tool("game", {"action": "advanceTime", "hours": round(hours, 4)})
+
+
+def pass_time(db: DevBench, when: str) -> str:
+    """Passes game time forward to the next `when` ("19:00"). Time never goes back: at 20:00, "19:00"
+    is tomorrow's. Whole hours pass with the game's own Wait (DevBench's wait, MOST_HOURS at a time),
+    the minutes with DevBench's game advanceTime, but never past midnight: an advanceTime past midnight
+    stops the game's day count (GameDaysPassed kept its whole days while the calendar went on, 7 Dec)."""
+    h, m = CLOCK.match(when).groups()
+    target = int(h) + int(m) / 60
+    # The scene's gameHour, not Utility.GetCurrentGameTime: that one only sees a jump a frame later (7 Dec).
+    now = db.tool("inspect", {"kind": "scene"}).get("gameHour")
+    if not isinstance(now, (int, float)):
+        raise Failed("couldn't read the game's clock (inspect scene has no gameHour)")
+    left = (target - now) % 24
+    if left > 24 - HALF_MINUTE:     # already there
+        left = 0
+    if left < HALF_MINUTE:
+        return f"time is {_clock(now)} already"
+    hours, minutes = int(left), left - int(left)
+    back = 0.0
+    if minutes > HALF_MINUTE:
+        if now + minutes < 24:
+            _jump(db, minutes)      # the minutes first: that doesn't reach midnight
+        else:                       # one hour more, then back by what's too much (that can't cross midnight)
+            hours, back = hours + 1, 1 - minutes
+    while hours:
+        step = min(MOST_HOURS, hours)
+        answer = db.tool("wait", {"hours": step})
+        if answer.get("completed") is False:
+            raise Failed(f"the game wouldn't wait: {answer.get('reason') or 'no reason given'}")
+        hours -= step
+    if back:
+        _jump(db, -back)
+    time.sleep(TIME_SETTLE)
+    hour = db.tool("inspect", {"kind": "scene"}).get("gameHour", target)
+    return f"time {_clock(now)} -> {_clock(hour)} ({left:.1f} hours passed)"
+
+
+def _member(db: DevBench, script: str, function: str, ref: str, *args):
+    call = {"action": "call", "script": script, "function": function, "self": {"form": ref}}
+    if args:
+        call["args"] = list(args)
+    return db.tool("papyrus", call).get("returned")
+
+
+def _where_now(db: DevBench, ref: str, step: dict, forms: dict):
+    """(everything as the step wants, what was seen) for one look at `ref`."""
+    ok, seen = True, []
+    if "cell" in step:
+        cell = _member(db, "ObjectReference", "GetParentCell", ref)
+        names = [cell.get(k) for k in ("editorId", "formId", "name")] if isinstance(cell, dict) else []
+        here = next((n for n in names if n), "no cell")
+        good = any(isinstance(n, str) and n.lower() == step["cell"].lower() for n in names)
+        ok &= good
+        seen.append(f"in {here}" + ("" if good else f" (wanted {step['cell']})"))
+    if "near" in step:
+        near = _fill(step["near"], forms)
+        far = _member(db, "ObjectReference", "GetDistance", ref, {"form": near})
+        good = isinstance(far, (int, float)) and far <= step["within"]
+        ok &= good
+        if not isinstance(far, (int, float)):
+            seen.append(f"no distance to {near}")
+        elif far >= ELSEWHERE:      # the game's answer for a reference in another cell or worldspace
+            seen.append(f"not in the same space as {near}")
+        else:
+            seen.append(f"{far:.0f} units from {near}")
+        if not good:
+            seen[-1] += f" (wanted {step['within']:g} or less)"
+    for key, function, state, word in (("sitting", "GetSitState", SITTING, "sitting"),
+                                       ("asleep", "GetSleepState", ASLEEP, "asleep")):
+        if key in step:
+            got = _member(db, "Actor", function, ref) == state
+            ok &= got == step[key]
+            seen.append(word if got else f"not {word}")
+            if got != step[key]:
+                seen[-1] += f" (wanted {'' if step[key] else 'not '}{word})"
+    return ok, ", ".join(seen)
+
+
+def _package(db: DevBench, ref: str) -> str:
+    """Which package someone runs, to say with a failed "where": someone in a cell that isn't loaded
+    can keep an old one (Solvig slept on past 9:00 in her house until the player came in, 7 Dec)."""
+    try:
+        package = _member(db, "Actor", "GetCurrentPackage", ref)
+    except Failed:
+        return ""
+    if not isinstance(package, dict):
+        return "; no package"
+    return f"; package {package.get('editorId') or package.get('formId')}"
+
+
+def where(db: DevBench, step: dict, forms: dict) -> str:
+    """Checks where someone is (their cell, how far from a reference, sitting, asleep), looking again
+    every WHERE_POLL seconds for "wait" seconds (default WHERE_WAIT): they may still be walking there."""
+    ref = _fill(step["where"], forms)
+    deadline = time.time() + step.get("wait", WHERE_WAIT)
+    while True:
+        try:
+            ok, seen = _where_now(db, ref, step, forms)
+        except Failed as e:
+            raise Failed(f"couldn't see where {ref} is: {e}")
+        if ok:
+            return f"{ref}: {seen}  ok"
+        if time.time() >= deadline:
+            raise Failed(f"{ref}: {seen}{_package(db, ref)}")
+        time.sleep(WHERE_POLL)
+
+
 # --- running ---------------------------------------------------------------------------------------------
 def check_live_profile(link) -> None:
     """While MO2 runs with its Moth Priest plugin, the profile it has open now must be Mod Dev
@@ -619,6 +796,10 @@ def _what(step: dict, forms: dict) -> str:
     if "greet" in step:
         return f"greet {_fill(step['greet'], forms)}: " + ("says" if step.get("said", True) else "doesn't say") + \
             f" '{step['says']}'?"
+    if "time" in step:
+        return f"pass time to {step['time']}"
+    if "where" in step:
+        return f"where is {_fill(step['where'], forms)}?"
     return "bye"
 
 
@@ -655,6 +836,11 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 print(f"  {number}. screenshot -> {kept}")
                 record.shot(kept)
                 record.ok()
+                continue
+            if "time" in step or "where" in step:
+                shown = pass_time(db, step["time"]) if "time" in step else where(db, step, forms)
+                print(f"  {number}. {shown}")
+                record.ok(shown)
                 continue
             if "tool" not in step:
                 after = test["steps"][number] if number < len(test["steps"]) else None

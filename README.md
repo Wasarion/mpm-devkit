@@ -188,6 +188,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`voice`](docs/commands.md#voice) | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the Creation Kit |
 | [`spriggit`](docs/commands.md#spriggit) | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | [`vanilla`](docs/commands.md#vanilla) | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
+| [`next-id`](docs/commands.md#next-id) | Sets a plugin header's next object ID to its newest record + 1, after the Creation Kit reset it | anywhere |
 | [`xedit`](docs/commands.md#xedit) | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | [`papyrus-log`](docs/commands.md#papyrus-log) | Turns Papyrus logging on or off, and shows our mods' lines from the log | on the PC, MO2's Mod Dev profile |
 

@@ -1,6 +1,6 @@
 """Read what a release check needs from a Skyrim SE plugin (.esp/.esm/.esl).
 
-Only reads: the header (flags, masters, next object ID), the FormIDs of the records,
+Reads (and changes only the header's next object ID, for mpm next-id): the header (flags, masters, next object ID), the FormIDs of the records,
 the navmesh index (NAVI), and the doors of the navmeshes (NAVM's NVNM).
 Format: https://en.uesp.net/wiki/Skyrim_Mod:Mod_File_Format
 
@@ -203,6 +203,32 @@ def light_max(info: PluginInfo) -> int:
     return last - first + 1
 
 
+FIX = "To set it to the newest record + 1: py mpm.py next-id <plugin> --apply"
+
+
+def wanted_next_id(info: PluginInfo) -> int:
+    """The next object ID the header should have: the newest own record + 1 (what the CK itself writes
+    when it makes a record), or 0x800 when the plugin has no records of its own yet."""
+    return max(info.own_ids, default=LIGHT_FIRST - 1) + 1
+
+
+def with_next_id(data: bytes, object_id: int) -> bytes:
+    """The plugin's bytes with the header's next object ID (the last 4 bytes of HEDR) set to object_id.
+    Nothing else changes: same size, same records. The top byte of the old value is kept."""
+    if len(data) < 24 or data[:4] != b"TES4":
+        raise ValueError("not a Skyrim plugin (no TES4 header)")
+    end = 24 + struct.unpack_from("<I", data, 4)[0]
+    i = 24
+    while i + 6 <= end:                 # the header's subrecords: signature, size, data
+        sig, size = data[i:i + 4], struct.unpack_from("<H", data, i + 4)[0]
+        if sig == b"HEDR" and size >= 12:
+            at = i + 6 + 8              # HEDR: version (4 bytes), record count (4), next object ID (4)
+            old = struct.unpack_from("<I", data, at)[0]
+            return data[:at] + struct.pack("<I", (old & 0xFF000000) | (object_id & 0xFFFFFF)) + data[at + 4:]
+        i += 6 + size
+    raise ValueError("the header has no HEDR")
+
+
 def problems(info: PluginInfo) -> list:
     """(level, text) pairs: 'error' blocks a release, 'warning' is worth a look."""
     found = []
@@ -217,7 +243,8 @@ def problems(info: PluginInfo) -> list:
         # made; past it, the CK has already handed out an ID outside the range at least once (it once went to 0x1010).
         if (info.next_id & 0xFFFFFF) > last + 1:
             found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, past the light "
-                                     f"range: the next record the CK makes will be outside {span}"))
+                                     f"range: the next record the CK makes will be outside {span}. "
+                                     f"{FIX}"))
     elif len(info.own_ids) <= LIGHT_MAX:
         found.append(("warning", f"{len(info.own_ids)} new record(s): it could be a light plugin (ESL flag)"))
     # The header should name an ID after the newest record (the CK writes the highest + 1). xEdit skips
@@ -226,7 +253,7 @@ def problems(info: PluginInfo) -> list:
     if newest is not None and (info.next_id & 0xFFFFFF) <= newest:
         found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, behind the newest "
                                  f"record (0x{newest:06X}): a new record the Creation Kit makes might reuse a "
-                                 f"used ID. Set it to 0x{newest + 1:06X} (xEdit: File Header > HEDR)"))
+                                 f"used ID. {FIX}"))
     found += _navmesh_problems(info)
     return found
 

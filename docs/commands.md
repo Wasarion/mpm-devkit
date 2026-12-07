@@ -286,6 +286,22 @@ It searches only Bethesda's archives (`Skyrim - *.bsa`, Update, the DLCs, Creati
 
 What comes out is Bethesda's: for reference on your PC only, never committed or released.
 
+## `next-id`
+
+```
+py mpm.py next-id "<mods repo>\main-quest\mod\Moth Priest - Main Quest.esp"            # shows what it would set
+py mpm.py next-id "<mods repo>\main-quest\mod\Moth Priest - Main Quest.esp" --apply    # sets it
+```
+
+A plugin's header (HEDR) names the object ID the Creation Kit gives the next new record. The CK resets it when it saves (in Main Quest B2 to 0x350B, past the light range 0x800–0xFFF), so the next record it made would be out of range. `release --check` warns about it; `next-id` sets it to the newest of the plugin's own records + 1 (0x800 when it has none yet). Only those 4 bytes change.
+
+- Only shows what it would do, until `--apply`.
+- `--apply` first copies the plugin to `backups\` next to `mpm.py` (the folder it names), writes the new bytes next to the plugin, reads them back, and only then replaces the plugin.
+- `--out FILE` writes the changed plugin there instead and leaves the plugin alone. A file already there is only replaced with `--force`.
+- It refuses a plugin that isn't ours (`own_plugins`), and runs while the game or the CK is open.
+
+Fix it where the CK will read it next: the `[WIP]` mod in MO2 (before the next CK round), and the repo's copy after `pull`.
+
 ## `xedit`
 
 ```

@@ -36,6 +36,10 @@ Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through S
 - {"bye": true} closes the dialogue. A line's "then:" stage is set when the line ends; with the game
   in the background a line may only end when the dialogue closes, so check stages after "bye".
 The topic order in the menu changes between conversations: steps find a topic by its text.
+- {"greet": "{solvig}", "says": "You came."} goes to someone, talks to them and listens: they must say
+  that (part of their line; case, spaces and their name before it don't count). "said": false: they
+  mustn't. It reads the HUD's subtitle, where the game shows what is said, also with the dialogue menu
+  open. Someone with no topics opens no dialogue: they only say their greeting (probed 7 Dec).
 
 A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
 text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
@@ -72,13 +76,19 @@ COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
 NEVER = {("game", "save"), ("game", "delete"), ("recordings", "delete")}
 SAVE_COMMANDS = {"save", "savegame", "qs", "quicksave", "autosave"}
-KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye")
+KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet")
 
 # the dialogue menu, as SKSE's UI functions see it
 DIALOGUE = "Dialogue Menu"
 TOPICS = "_root.DialogueMenu_mc.TopicListHolder.List_mc"
 STATE = "_root.DialogueMenu_mc.eMenuState"     # 1: the topic list is shown
 LIST_SHOWN = 1
+# What someone says shows in the HUD's subtitle, "Solvig: You came...", also while the dialogue menu is
+# open (Jonna, 7 Dec; the dialogue menu's own SubtitleText stayed blank). The game's subtitle settings
+# must be on.
+HUD = "HUD Menu"
+HUD_SUBTITLE = "_root.HUDMovieBaseInstance.SubtitleText.text"
+GREET_KEYS = {"greet", "says", "said"}
 OWNER = "mpm-test"          # DevBench's owner for the keys we press
 TALK_WAIT = 15.0            # seconds for the dialogue to open and show its topics
 ACTIVATE_WAIT = 4.0         # seconds before asking someone again to talk
@@ -86,6 +96,7 @@ ACTIVATE_WAIT = 4.0         # seconds before asking someone again to talk
 # book line took about 20 s (6 Dec), and a goodbye before its end skips its "then:" stage (its fragment
 # then runs late, in the next test).
 LINE_WAIT = 60.0
+GREET_WAIT = 15.0           # seconds to listen for a greeting
 PICK_WAIT = 2.0             # seconds for the menu to take a pick (leave its topic list)
 PICK_TRIES = 3
 MENU_POLL = 0.1
@@ -173,6 +184,18 @@ def _check_step(test: str, step) -> None:
         if kind == "topic" and not isinstance(step.get("offered"), bool):
             _bad(f"test '{test}': a \"topic\" step says \"offered\": true or false")
         return
+    if kind == "greet":
+        unknown = sorted(set(step) - GREET_KEYS)
+        if unknown:
+            _bad(f"test '{test}': a \"greet\" step doesn't know " + ", ".join(f'"{k}"' for k in unknown) +
+                 "; it has \"says\" and \"said\"")
+        if not isinstance(step["greet"], str) or not step["greet"].strip():
+            _bad(f"test '{test}': \"greet\" needs someone to talk to")
+        if not isinstance(step.get("says"), str) or not step["says"].strip():
+            _bad(f"test '{test}': a \"greet\" step says what they should say, like \"says\": \"You came.\"")
+        if "said" in step and not isinstance(step["said"], bool):
+            _bad(f"test '{test}': \"said\" is true or false (false: they must not say it)")
+        return
     if kind == "bye":
         if step["bye"] is not True:
             _bad(f"test '{test}': \"bye\" is true (it closes the dialogue)")
@@ -237,7 +260,8 @@ def load_tests(folder: str) -> list:
                 _bad(f"test '{name}': {object_id!r} isn't an object ID like \"0x804\"")
         for step in test["steps"]:
             _check_step(name, step)
-            for text in [*_strings_in(step.get("args", {})), *([step["talk"]] if "talk" in step else [])]:
+            named = [step[k] for k in ("talk", "greet") if isinstance(step.get(k), str)]
+            for text in [*_strings_in(step.get("args", {})), *named]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
                         _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
@@ -369,8 +393,8 @@ def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
 
 
 # --- dialogue ----------------------------------------------------------------------------------------------
-def _ui(db: DevBench, function: str, path: str):
-    answer = db.tool("papyrus", {"action": "call", "script": "UI", "function": function, "args": [DIALOGUE, path]})
+def _ui(db: DevBench, function: str, path: str, menu: str = DIALOGUE):
+    answer = db.tool("papyrus", {"action": "call", "script": "UI", "function": function, "args": [menu, path]})
     return answer.get("returned")
 
 
@@ -405,20 +429,28 @@ def bye(db: DevBench) -> None:
             raise Failed("the dialogue didn't close")
 
 
-def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
-    """Goes to `ref` and opens the dialogue with them, as the player does. Returns the topics offered.
-    Someone with nothing to say opens no dialogue at all (Luna, who has no vanilla topics, at a stage
-    before her lines, 6 Dec): with may_say_nothing that returns None instead of failing."""
+def _go_to(db: DevBench, ref: str) -> None:
     bye(db)
     target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
     db.tool("console", {"command": f"player.moveto {target}", "capture": True})
     time.sleep(MOVE_PAUSE)
+
+
+def _activate(db: DevBench, ref: str) -> None:
+    db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "Activate",
+                        "self": {"form": ref}, "args": [{"form": "0x14"}, False]})
+
+
+def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
+    """Goes to `ref` and opens the dialogue with them, as the player does. Returns the topics offered.
+    Someone with nothing to say opens no dialogue at all (Luna, who has no vanilla topics, at a stage
+    before her lines, 6 Dec): with may_say_nothing that returns None instead of failing."""
+    _go_to(db, ref)
     # Just after a goodbye someone may still be finishing their farewell and not talk yet (seen in
     # the game on 5 Dec): ask again every ACTIVATE_WAIT seconds, for TALK_WAIT seconds in all.
     deadline = time.time() + TALK_WAIT
     while True:
-        db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "Activate",
-                            "self": {"form": ref}, "args": [{"form": "0x14"}, False]})
+        _activate(db, ref)
         if _until(lambda: _dialogue_open(db), min(ACTIVATE_WAIT, max(deadline - time.time(), 0))):
             break
         if time.time() >= deadline:
@@ -428,6 +460,51 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
     if not _until(lambda: _ui(db, "GetInt", STATE) == LIST_SHOWN, max(deadline - time.time(), ACTIVATE_WAIT)):
         raise Failed(f"the dialogue with {ref} opened, but never showed its topics")
     return topics(db)
+
+
+def _plain(text: str) -> str:
+    """A line as the test compares it: no speaker's name before it, spaces and case alike."""
+    text = re.sub(r"<[^>]*>", "", text or "")       # a subtitle may come as HTML
+    name, colon, rest = text.partition(": ")
+    if colon and len(name) <= 40 and "." not in name:
+        text = rest
+    return " ".join(text.split()).lower()
+
+
+def subtitle(db: DevBench) -> str:
+    """What is shown as said right now (blank when nothing is)."""
+    text = _ui(db, "GetString", HUD_SUBTITLE, HUD)
+    return text.strip() if isinstance(text, str) else ""
+
+
+def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
+    """Goes to `ref`, talks to them as the player does and listens to what they say, for GREET_WAIT
+    seconds. Seen in the game on 7 Dec, with Solvig (no topics, a silent greeting):
+    - Someone with no topics opens no dialogue: activating them only makes them say their greeting,
+      in the HUD's subtitle.
+    - A silent line (no voice file) shows for about half a second (0.47 to 0.53 s for a 140-letter
+      line), so the subtitles are read again at once: a read takes about 20 ms.
+    - Some activations are ignored (she was busy with an idle), and the first one just after the
+      player is moved next to her may give a startled "Oh." instead: so it asks again every
+      ACTIVATE_WAIT seconds, while no dialogue is open, until the line is heard."""
+    _go_to(db, ref)
+    want, heard = _plain(says), []
+    deadline = time.time() + GREET_WAIT
+    asked = 0.0
+    while time.time() < deadline:
+        if time.time() - asked >= ACTIVATE_WAIT and not _dialogue_open(db):
+            _activate(db, ref)
+            asked = time.time()
+        text = subtitle(db)
+        if text and text not in heard:
+            heard.append(text)
+        if said and any(want in _plain(t) for t in heard):
+            break
+    found = any(want in _plain(t) for t in heard)
+    what = ("; heard: " + " / ".join(f"'{t}'" for t in heard)) if heard else "; heard nothing"
+    if found != said:
+        raise Failed(f"{ref} didn't say '{says}'{what}" if said else f"{ref} said '{says}', and shouldn't have")
+    return f"{ref} " + ("said" if said else "didn't say") + f" '{says}'  ok{what if not said else ''}"
 
 
 def _offered(names: list) -> str:
@@ -481,6 +558,8 @@ def _dialogue_step(db: DevBench, step: dict, forms: dict, after=None) -> str:
     if "pick" in step:
         pick(db, step["pick"])
         return f"pick '{step['pick']}'"
+    if "greet" in step:
+        return greet(db, _fill(step["greet"], forms), step["says"], step.get("said", True))
     bye(db)
     return "bye (the dialogue closed)"
 
@@ -537,6 +616,9 @@ def _what(step: dict, forms: dict) -> str:
         return f"'{step['topic']}' " + ("offered?" if step["offered"] else "not offered?")
     if "pick" in step:
         return f"pick '{step['pick']}'"
+    if "greet" in step:
+        return f"greet {_fill(step['greet'], forms)}: " + ("says" if step.get("said", True) else "doesn't say") + \
+            f" '{step['says']}'?"
     return "bye"
 
 
@@ -594,7 +676,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
     except Failed as e:
         print(f"  FAILED: {e}")
         record.fail(str(e))
-        if any(k in step for step in test["steps"] for k in ("talk", "pick")):
+        if any(k in step for step in test["steps"] for k in ("talk", "pick", "greet")):
             try:
                 bye(db)         # don't leave the next test in the middle of a conversation
             except Failed:

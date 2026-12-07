@@ -368,13 +368,14 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - A failed step ends its test; the next test still runs. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
 - Each run keeps a `results.json` next to its screenshots (`builds\<mod>\tests\<when>\`), written again after every step: each test, its steps, why one failed, its screenshots. `studio` and `corner` read it, so they show a run while it's going. See `mpm/testrun.py`.
 
-**Dialogue.** Four more kinds of step talk to people, the way the player does:
+**Dialogue.** Five more kinds of step talk to people, the way the player does:
 
 ```json
 {"talk": "{jonna}"}                                            go to her and open the dialogue
 {"topic": "Have you seen any moths tonight?", "offered": true}  the topic is in the list (false: it isn't)
 {"pick": "Have you seen any moths tonight?"}                    choose it, and wait for her line to end
 {"bye": true}                                                   close the dialogue
+{"greet": "{solvig}", "says": "You came."}                      talk to her: she must say that
 ```
 
 The kit reads the dialogue menu's list through SKSE (`UI.GetString`), finds a topic by its text (the order changes from one conversation to the next), moves the selection to it with the arrow keys and presses E only when the selected entry is that text, so it never picks another topic by mistake (that could rent a room or open a shop). A line's `then:` stage is set when the line ends; check stages after `bye`.
@@ -385,11 +386,17 @@ A mod with dialogue written as text (see [dialogue.md](dialogue.md)) gets **a te
 {"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
 ```
 
-(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. The stages tried are the ones the text uses, and 0. A line that needs "stage done", a greeting, and a line after a `once` line get no test yet (resetting the quest makes a `once` line sayable again, so it would always come first: write that test by hand, picking the topic twice); `--list` says which lines got none and why.
+(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. A greeting's line is tested the same way with `greet`: not said at the first stage, said (its first response) at the second. The stages tried are the ones the text uses, and 0; a line that needs `stage done 30` gets 30 set on the way. A line after a `once` line gets no test (resetting the quest makes a `once` line sayable again, so it would always come first: write that test by hand, picking the topic twice), nor does a whisper or dream; `--list` says which lines got none and why.
+
+`greet` goes to the person (`player.moveto`), activates them as the player does, and reads the HUD's subtitle, where the game shows what is said ("Solvig: You came. …"), also while the dialogue menu is open. The game's subtitles must be on in its settings. What was seen in the game (7 Dec):
+- Someone with no topics of their own opens no dialogue at all: activating them only makes them say their greeting.
+- A line without a voice file shows for only about half a second (0.47 to 0.53 s for Solvig's 140-letter greeting). `greet` reads the subtitle again at once, about every 20 ms, so it isn't missed.
+- Some activations are ignored (she was busy with an idle), and the first one just after the player lands next to her can give a startled "Oh." instead. `greet` asks again every 4 seconds, for up to 15, until the line is heard; when it fails it says everything it heard.
+- Where the line's conditions are false, people say the game's own greetings ("Yes?", "Need something?").
 
 What the game does, for tests you write by hand:
 - A `once` line is said once; picking the topic again gives the next line. A `goodbye` line closes the dialogue by itself.
-- The topic list shows while a greeting is still being said, so a test of a greeting waits a few seconds (`{"tool": "wait", "args": {"ms": 4000}}`) before `bye`: a goodbye cuts the greeting short, and its `then:` stage is never set.
+- The topic list shows while a greeting is still being said, so a test of a greeting with a `then:` stage waits a few seconds (`{"tool": "wait", "args": {"ms": 6000}}`) before `bye`: a goodbye cuts the greeting short, and its `then:` stage is never set. The tests made from the text do this.
 - Someone with nothing to say opens no dialogue at all (an NPC of our own with no vanilla topics, before the stage of their first line). So when a `talk` is followed by a check that a topic is *not* offered, no dialogue counts as "not offered". Any other step after it still fails with "no dialogue opened".
 - A long line must end before the goodbye, or its `then:` stage is set too late, in the next test. A `pick` waits up to 60 s for its line to end (a short line returns as soon as it ends).
 

@@ -139,7 +139,7 @@ class State(unittest.TestCase):
         self.assertEqual({r["voice"] for t in d["topics"] for x in t["lines"] for r in x["responses"]}, {"no id"})
 
     def test_tests_and_their_last_result(self):
-        a_mod(self.repo, speakers={"Jonna": "01AA62:Skyrim.esm", "Luna": "MPM_MQ_LunaRef"})
+        a_mod(self.repo, speakers={"Jonna": "01AA62:Skyrim.esm"})
         run = testrun.Record(os.path.join(self.builds, "probe", "tests", "20261205-220000"), "probe",
                              ["dialogue MPM_DP_JonnaMoths: Jonna (probe.md:11)"])
         run.start_test("dialogue MPM_DP_JonnaMoths: Jonna (probe.md:11)", steps=1)
@@ -152,7 +152,7 @@ class State(unittest.TestCase):
         self.assertIn("isn't offered", jonna["why"])
         luna = d["topics"][1]["lines"][0]["test"]
         self.assertEqual(luna["state"], "none")
-        self.assertIn("stage done", luna["why"])         # why no test was made
+        self.assertIn("no place in the game", luna["why"])     # why no test was made
         self.assertEqual(d["counts"]["tests"], 1)
         self.assertEqual(d["counts"]["failed"], 1)
 

@@ -79,9 +79,42 @@ def record(sig: bytes, formid: int, data: bytes = b"", flags: int = 0) -> bytes:
     return sig + struct.pack("<IIIIHH", len(data), flags, formid, 0, 44, 0) + data
 
 
-def group(label: bytes, body: bytes) -> bytes:
-    # type, size, label, group type (0 = top), stamp, version control, unknown: 24 bytes
-    return b"GRUP" + struct.pack("<I", 24 + len(body)) + label + struct.pack("<iHHI", 0, 0, 0, 0) + body
+def group(label: bytes, body: bytes, kind: int = 0) -> bytes:
+    # type, size, label, group type (0 = top, 6 = cell children, 8/9 = persistent/temporary children),
+    # stamp, version control, unknown: 24 bytes
+    return b"GRUP" + struct.pack("<I", 24 + len(body)) + label + struct.pack("<iHHI", kind, 0, 0, 0) + body
+
+
+TAMRIEL = 0x0000003C   # Skyrim.esm's main worldspace
+
+
+def nvnm(cell=0, doors=(), worldspace=0) -> bytes:
+    """A navmesh's geometry (NVNM) with no vertices or triangles, only door triangles: one per door
+    reference (full FormIDs). worldspace=0 is an interior: then the parent is the cell.
+    Layout from xEdit 4.1.5's wbDefinitionsTES5.pas."""
+    body = struct.pack("<IIII", 12, 0, worldspace, cell)   # version, CRC, worldspace, cell (or grid)
+    body += struct.pack("<III", 0, 0, 0)                     # vertices, triangles, edge links: none
+    body += struct.pack("<I", len(doors))
+    body += b"".join(struct.pack("<hII", 0, 0, d) for d in doors)   # triangle, door type, door reference
+    body += struct.pack("<I", 0)                             # cover triangles: none
+    body += struct.pack("<I8f", 0, 0, 0, 0, 0, 0, 0, 0, 0)   # grid divisor, distances, bounds; no grid
+    return subrecord(b"NVNM", body)
+
+
+def interior_cell(cell, refs=(), navmeshes=None, compressed=False) -> bytes:
+    """An interior cell (CELL, DATA flag 0x1) and its children group (type 6) with a temporary children
+    group (type 9): the references (REFR, full FormIDs) in refs, and navmeshes {FormID: door references}
+    whose NVNM names this cell as parent, as the Creation Kit stores them."""
+    navm = b""
+    for formid, doors in (navmeshes or {}).items():
+        body, flags = nvnm(cell, doors), 0
+        if compressed:
+            body, flags = struct.pack("<I", len(body)) + zlib.compress(body), 0x40000
+        navm += record(b"NAVM", formid, body, flags)
+    temp = b"".join(record(b"REFR", r) for r in refs) + navm
+    label = struct.pack("<I", cell)
+    return (record(b"CELL", cell, subrecord(b"DATA", b"\x01\x00"))
+            + group(label, group(label, temp, kind=9), kind=6))
 
 
 def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,), other=(),
@@ -103,10 +136,26 @@ def plugin(masters=("Skyrim.esm",), light=False, master=False, own_ids=(0x800,),
     return head + group(b"MISC", recs) + extra
 
 
-def navmesh_groups(navmeshes=(), index=None, deleted=(), compressed=False, gen_cell=()) -> bytes:
+def nvmi(formid, cell=None, doors=()) -> bytes:
+    """One navmesh index entry (NVMI), laid out as xEdit 4.1.5's wbDefinitionsTES5.pas: the navmesh, 4 bytes,
+    X Y Z, a flag, merged-to and preferred-merges lists (empty), linked doors, 'is island' (no), and the
+    pathing cell. cell=None: an exterior navmesh in Tamriel; else an interior one in that cell."""
+    body = struct.pack("<I4s3fI", formid, b"\0" * 4, 0, 0, 0, 0)
+    body += struct.pack("<II", 0, 0)
+    body += struct.pack("<I", len(doors)) + b"".join(struct.pack("<4sI", b"\0" * 4, d) for d in doors)
+    body += b"\0"                                              # not an island
+    if cell is None:
+        body += struct.pack("<IIhh", 0, TAMRIEL, 0, 0)          # CRC, worldspace, grid Y, grid X
+    else:
+        body += struct.pack("<III", 0, 0, cell)                 # CRC, no worldspace, cell
+    return subrecord(b"NVMI", body)
+
+
+def navmesh_groups(navmeshes=(), index=None, deleted=(), compressed=False, gen_cell=(), index_doors=None) -> bytes:
     """Navmeshes (full FormIDs) and the navmesh index (NAVI) listing the FormIDs in index.
     index=None leaves the NAVI out. Laid out as Skyrim SE's NAVI: NVER, then one NVMI per
-    navmesh whose first 4 bytes are the navmesh's FormID (xEdit 4.1.5, wbDefinitionsTES5.pas)."""
+    navmesh whose first 4 bytes are the navmesh's FormID (xEdit 4.1.5, wbDefinitionsTES5.pas).
+    index_doors: {navmesh FormID: (cell, door references)} for interior entries with linked doors."""
     navm = b"".join(record(b"NAVM", f) for f in navmeshes)
     navm += b"".join(record(b"NAVM", f, flags=0x20) for f in deleted)   # 0x20: deleted
     navm += b"".join(record(b"NAVM", f, flags=0x80000000) for f in gen_cell)   # never indexed
@@ -114,7 +163,8 @@ def navmesh_groups(navmeshes=(), index=None, deleted=(), compressed=False, gen_c
     if index is not None:
         body = subrecord(b"NVER", struct.pack("<I", 12))
         for f in index:
-            body += subrecord(b"NVMI", struct.pack("<I4s3fI", f, b"\0" * 4, 0, 0, 0, 0) + b"\0" * 21)
+            cell, doors = (index_doors or {}).get(f, (None, ()))
+            body += nvmi(f, cell, doors)
         flags = 0
         if compressed:
             body, flags = struct.pack("<I", len(body)) + zlib.compress(body), 0x40000

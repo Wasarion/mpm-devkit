@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import plugin  # noqa: E402
-from helpers import plugin as make_plugin, navmesh_groups  # noqa: E402
+from helpers import plugin as make_plugin, navmesh_groups, interior_cell  # noqa: E402
 
 
 class PluginHeader(unittest.TestCase):
@@ -159,6 +159,73 @@ class Navmeshes(unittest.TestCase):
 
     def test_no_navmeshes_no_index_is_fine(self):
         self.assertEqual(self.check(), [])
+
+    def test_deleted_master_navmesh_is_an_error(self):
+        # B2: the CK's "Cut Selected Object" deleted two Skyrim.esm navmeshes
+        found = self.check(deleted=(0x0010483F, 0x00104840))
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn("0010483F", found[0][1])
+        self.assertIn("00104840", found[0][1])
+        self.assertIn("Skyrim.esm", found[0][1])
+
+    def test_changed_master_navmesh_is_fine(self):
+        self.assertEqual(self.check(navmeshes=(0x0010483F,)), [])
+
+
+CELL, DOOR, NAVM = OWN | 0x810, OWN | 0x811, OWN | 0x812
+JORGENS_DOOR = 0x0001737C   # a door in Jorgen and Lami's house (Skyrim.esm), another cell
+
+
+class InteriorNavmeshDoors(unittest.TestCase):
+    """B2: a cell duplicated from Jorgen and Lami's house kept that house's door in its navmesh,
+    so Solvig could not leave hers. A door triangle's door must be a door in the navmesh's own cell."""
+
+    def check(self, cells, index_doors=None, index=(NAVM,)):
+        extra = b"".join(cells) + navmesh_groups(index=index, index_doors=index_doors)
+        info = plugin.read(make_plugin(light=True, extra=extra))
+        return [(level, text) for level, text in plugin.problems(info) if "navmesh" in text]
+
+    def test_door_in_the_same_cell_is_fine(self):
+        cells = [interior_cell(CELL, refs=(DOOR,), navmeshes={NAVM: (DOOR,)})]
+        self.assertEqual(self.check(cells, index_doors={NAVM: (CELL, (DOOR,))}), [])
+
+    def test_door_of_another_cell_is_an_error(self):
+        cells = [interior_cell(CELL, refs=(DOOR,), navmeshes={NAVM: (JORGENS_DOOR,)})]
+        found = self.check(cells)
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn(f"{NAVM:08X}", found[0][1])
+        self.assertIn("0001737C", found[0][1])
+
+    def test_compressed_navmesh_is_read_too(self):
+        cells = [interior_cell(CELL, refs=(DOOR,), navmeshes={NAVM: (JORGENS_DOOR,)}, compressed=True)]
+        self.assertEqual([level for level, _ in self.check(cells)], ["error"])
+
+    def test_door_the_plugin_puts_in_another_cell_is_an_error(self):
+        other_door = OWN | 0x821
+        cells = [interior_cell(CELL, refs=(DOOR,), navmeshes={NAVM: (other_door,)}),
+                 interior_cell(OWN | 0x820, refs=(other_door,))]
+        found = self.check(cells)
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn(f"{other_door:08X}", found[0][1])
+
+    def test_index_entry_with_a_door_of_another_cell_is_an_error(self):
+        cells = [interior_cell(CELL, refs=(DOOR,), navmeshes={NAVM: (DOOR,)})]
+        found = self.check(cells, index_doors={NAVM: (CELL, (JORGENS_DOOR,))})
+        self.assertEqual([level for level, _ in found], ["error"])
+        self.assertIn("0001737C", found[0][1])
+        self.assertIn("NAVI", found[0][1])
+
+    def test_navmesh_in_a_master_cell_with_a_master_door_is_not_known(self):
+        # the plugin adds a navmesh to a Skyrim.esm cell: its doors are Skyrim.esm's, which we can't see
+        master_cell = 0x00016BD5
+        cells = [interior_cell(master_cell, navmeshes={NAVM: (JORGENS_DOOR,)})]
+        self.assertEqual(self.check(cells, index_doors={NAVM: (master_cell, (JORGENS_DOOR,))}), [])
+
+    def test_navmesh_in_a_master_cell_with_our_door_from_another_cell_is_an_error(self):
+        master_cell, other_door = 0x00016BD5, OWN | 0x821
+        cells = [interior_cell(master_cell, navmeshes={NAVM: (other_door,)}),
+                 interior_cell(OWN | 0x820, refs=(other_door,))]
+        self.assertEqual([level for level, _ in self.check(cells)], ["error"])
 
 
 if __name__ == "__main__":

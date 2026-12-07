@@ -389,7 +389,7 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - work files: Thumbs.db, .psd, .bak and similar;
 - a path into a Windows user folder (`C:\Users\…`), or one of your private words (see [settings.md](settings.md)), in any file;
 - a compiled script (.pex) that still holds a full source path, a user name or a PC name;
-- a light plugin with records outside the light range: 0x800–0xFFF, or 0x000–0xFFF when the header's version is 1.71 (the Creation Kit of game 1.6.1130 and later writes it; its *Compact Active File Form IDs* moves records there). Records below 0x800 are then a warning: the mod needs game 1.6.1130 or newer, so say so on the mod page;
+- a light plugin with records outside the light range: 0x800–0xFFF, or 0x000–0xFFF when the header's version is 1.71 (the Creation Kit of game 1.6.1130 and later writes it; its *Compact Active File Form IDs* moves records there). Our mods assume the latest game, so records below 0x800 are fine;
 - a navmesh the plugin adds that is missing from the navmesh index (NAVI), or a navmesh index without the plugin's navmeshes at all: the game can crash entering that cell.
 
 **Warnings:**

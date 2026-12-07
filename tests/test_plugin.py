@@ -84,11 +84,10 @@ class LightRangeOfHeader171(unittest.TestCase):
         self.assertEqual(plugin.light_max(plugin.read(make_plugin(version=1.7))), 2048)    # for mpm studio
         self.assertEqual(plugin.light_max(plugin.read(make_plugin(version=1.71))), 4096)
 
-    def test_low_ids_with_a_171_header_are_no_error(self):
-        found = plugin.problems(plugin.read(make_plugin(light=True, version=1.71, own_ids=(0x001, 0x803),
-                                                        next_id=0x804)))
-        self.assertEqual([level for level, _ in found], ["warning"])
-        self.assertIn("1.6.1130", found[0][1])     # the mod needs that game version or newer
+    def test_low_ids_with_a_171_header_are_fine(self):
+        # our mods assume the latest game, so nothing to say about older versions
+        self.assertEqual(plugin.problems(plugin.read(make_plugin(light=True, version=1.71, own_ids=(0x001, 0x803),
+                                                                 next_id=0x804))), [])
 
     def test_low_ids_with_an_older_header_are_an_error(self):
         found = plugin.problems(plugin.read(make_plugin(light=True, version=1.7, own_ids=(0x001,), next_id=0x002)))

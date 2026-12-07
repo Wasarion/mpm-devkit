@@ -36,10 +36,8 @@ Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through S
 - {"bye": true} closes the dialogue. A line's "then:" stage is set when the line ends; with the game
   in the background a line may only end when the dialogue closes, so check stages after "bye".
 The topic order in the menu changes between conversations: steps find a topic by its text.
-- {"greet": "{solvig}", "says": "You came."} goes to someone, talks to them and listens: they must say
-  that (part of their line; case, spaces and their name before it don't count). "said": false: they
-  mustn't. It reads the HUD's subtitle, where the game shows what is said, also with the dialogue menu
-  open. Someone with no topics opens no dialogue: they only say their greeting (probed 7 Dec).
+- {"greet": "{solvig}", "says": "You came."} talks to someone and reads the subtitle: they must say
+  that ("said": false: they mustn't).
 
 Time and place steps (probed in the game on 7 Dec, with Solvig's day):
 - {"time": "19:00"} passes game time forward to the next 19:00 (at 20:00 that's tomorrow's): whole
@@ -524,32 +522,23 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
 
 
 def _plain(text: str) -> str:
-    """A line as the test compares it: no speaker's name before it, spaces and case alike."""
-    text = re.sub(r"<[^>]*>", "", text or "")       # a subtitle may come as HTML
-    name, colon, rest = text.partition(": ")
-    if colon and len(name) <= 40 and "." not in name:
-        text = rest
-    return " ".join(text.split()).lower()
+    """A line as the test compares it: case and spaces don't count."""
+    return " ".join((text or "").split()).lower()
 
 
 def subtitle(db: DevBench) -> str:
-    """What is shown as said right now (blank when nothing is)."""
+    """What is shown as said right now, like "Solvig: You came." (blank when nothing is)."""
     text = _ui(db, "GetString", HUD_SUBTITLE, HUD)
     return text.strip() if isinstance(text, str) else ""
 
 
 def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
-    """Goes to `ref`, talks to them as the player does and listens to what they say, for GREET_WAIT
-    seconds. Seen in the game on 7 Dec, with Solvig (no topics, a silent greeting):
-    - Someone with no topics opens no dialogue: activating them only makes them say their greeting,
-      in the HUD's subtitle.
-    - A silent line (no voice file) shows for about half a second (0.47 to 0.53 s for a 140-letter
-      line), so the subtitles are read again at once: a read takes about 20 ms.
-    - Some activations are ignored (she was busy with an idle), and the first one just after the
-      player is moved next to her may give a startled "Oh." instead: so it asks again every
-      ACTIVATE_WAIT seconds, while no dialogue is open, until the line is heard."""
+    """Goes to `ref`, talks to them as the player does and reads the subtitle for GREET_WAIT seconds.
+    Someone with no topics opens no dialogue: they only say their greeting (Solvig, 7 Dec). Not every
+    activation is answered, so it asks again every ACTIVATE_WAIT seconds until the line is heard.
+    A line without a voice file shows for only half a second: give it a voice (a stand-in will do)."""
     _go_to(db, ref)
-    want, heard = _plain(says), []
+    heard = []
     deadline = time.time() + GREET_WAIT
     asked = 0.0
     while time.time() < deadline:
@@ -559,13 +548,14 @@ def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
         text = subtitle(db)
         if text and text not in heard:
             heard.append(text)
-        if said and any(want in _plain(t) for t in heard):
+        if said and any(_plain(says) in _plain(t) for t in heard):
             break
-    found = any(want in _plain(t) for t in heard)
+        time.sleep(MENU_POLL)
+    found = any(_plain(says) in _plain(t) for t in heard)
     what = ("; heard: " + " / ".join(f"'{t}'" for t in heard)) if heard else "; heard nothing"
     if found != said:
         raise Failed(f"{ref} didn't say '{says}'{what}" if said else f"{ref} said '{says}', and shouldn't have")
-    return f"{ref} " + ("said" if said else "didn't say") + f" '{says}'  ok{what if not said else ''}"
+    return f"{ref} " + ("said" if said else "didn't say") + f" '{says}'  ok"
 
 
 def _offered(names: list) -> str:

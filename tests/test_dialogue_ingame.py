@@ -315,16 +315,11 @@ class FromText(unittest.TestCase):
         # not offered at stage 0 (the first stage that makes it false)
         self.assertEqual(first[:2], ["resetquest MPM_DP_Quest", "startquest MPM_DP_Quest"])
 
-    def test_a_stage_done_is_set_on_the_way(self):
+    def test_lines_it_cant_make_a_test_for(self):
         text = TEXT.replace("when: stage 20", "when: stage done 10")
         tests, notes = dialogue_tests.make(self.dialogues(text), {"Jonna": "MPM_DP_JonnaRef"})
-        self.assertEqual(notes, [])
-        consoles = [s["args"]["command"] for s in tests[0]["steps"] if s.get("tool") == "console"]
-        # not offered at stage 0 (10 isn't done); offered once 10 is set
-        self.assertEqual(consoles, ["resetquest MPM_DP_Quest", "startquest MPM_DP_Quest",
-                                    "resetquest MPM_DP_Quest", "startquest MPM_DP_Quest", "setstage MPM_DP_Quest 10"])
-
-    def test_lines_it_cant_make_a_test_for(self):
+        self.assertEqual(tests, [])
+        self.assertIn("stage done", notes[0])
         tests, notes = dialogue_tests.make(self.dialogues(), {})
         self.assertEqual(tests, [])
         self.assertIn("Jonna", notes[0])

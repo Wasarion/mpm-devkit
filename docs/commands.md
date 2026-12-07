@@ -387,12 +387,12 @@ A mod with dialogue written as text (see [dialogue.md](dialogue.md)) gets **a te
 {"dialogue": {"speakers": {"Jonna": "01AA62:Skyrim.esm"}}}
 ```
 
-(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. A greeting's line is tested the same way with `greet`: not said at the first stage, said (its first response) at the second. The stages tried are the ones the text uses, and 0; a line that needs `stage done 30` gets 30 set on the way. A line after a `once` line gets no test (resetting the quest makes a `once` line sayable again, so it would always come first: write that test by hand, picking the topic twice), nor does a whisper or dream; `--list` says which lines got none and why.
+(a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. A greeting's line is tested the same way with `greet`: not said at the first stage, said (its first response) at the second. The stages tried are the ones the text uses, and 0. A line that needs "stage done", and a line after a `once` line, get no test (resetting the quest makes a `once` line sayable again, so it would always come first): write those tests by hand. Nor does a whisper or dream; `--list` says which lines got none and why.
 
-`greet` goes to the person (`player.moveto`), activates them as the player does, and reads the HUD's subtitle, where the game shows what is said ("Solvig: You came. …"), also while the dialogue menu is open. The game's subtitles must be on in its settings. What was seen in the game (7 Dec):
-- Someone with no topics of their own opens no dialogue at all: activating them only makes them say their greeting.
-- A line without a voice file shows for only about half a second (0.47 to 0.53 s for Solvig's 140-letter greeting). `greet` reads the subtitle again at once, about every 20 ms, so it isn't missed.
-- Some activations are ignored (she was busy with an idle), and the first one just after the player lands next to her can give a startled "Oh." instead. `greet` asks again every 4 seconds, for up to 15, until the line is heard; when it fails it says everything it heard.
+`greet` goes to the person, talks to them as the player does and reads the subtitle (the game's subtitles must be on). Seen in the game (7 Dec):
+- Someone with no topics of their own opens no dialogue: they only say their greeting.
+- A line without a voice file shows for only half a second. Give it a voice, as a finished mod has: a stand-in (`dialogue stand-in`) will do.
+- Not every "talk" is answered, so `greet` asks again every 4 seconds, for up to 15.
 - Where the line's conditions are false, people say the game's own greetings ("Yes?", "Need something?").
 
 What the game does, for tests you write by hand:

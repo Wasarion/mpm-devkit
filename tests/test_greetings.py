@@ -206,30 +206,11 @@ class FromText(unittest.TestCase):
         for s in luna["steps"]:
             ingame._check_step(luna["name"], s)
 
-    def test_a_stage_done_is_set_on_the_way(self):
-        # Solvig's line needs stage 30 done and the quest below 32: set 30, and be at 30
+    def test_a_stage_done_line_is_left_to_a_test_written_by_hand(self):
+        # Solvig's greeting needs stage 30 done: the made tests can't set that, a note says so
         tests, notes = self.make()
-        solvig = self.greeting_test(tests, "Solvig")
-        consoles = [s["args"]["command"] for s in solvig["steps"] if s.get("tool") == "console"]
-        self.assertEqual(consoles[-1], "setstage MPM_MQ_Quest 30")
-        greets = [s for s in solvig["steps"] if "greet" in s]
-        self.assertEqual(greets[-1], {"greet": "MPM_MQ_SolvigRef", "says": "You came. She said you would. She'll be at the mill when the saw stops."})
-        self.assertEqual(greets[0].get("said"), False)      # at stage 0, 30 isn't done
-
-    def test_a_stage_done_after_the_stage_it_is_at(self):
-        text = TEXT.replace("when: stage done 30, stage < 32", "when: stage done 32, stage >= 40") + \
-            "\n## MPM_MQ_Later\n> Player: Later?\n\nLuna: Later.\nwhen: stage 32\n"
-        tests, _ = self.make(text)
-        consoles = [s["args"]["command"] for s in self.greeting_test(tests, "Solvig")["steps"] if s.get("tool") == "console"]
-        self.assertEqual(consoles[-2:], ["setstage MPM_MQ_Quest 32", "setstage MPM_MQ_Quest 40"])
-
-    def test_a_stage_not_done(self):
-        text = TEXT.replace("when: stage done 30, stage < 32", "when: stage not done 40")
-        tests, _ = self.make(text)
-        steps = self.greeting_test(tests, "Solvig")["steps"]
-        consoles = [s["args"]["command"] for s in steps if s.get("tool") == "console"]
-        self.assertIn("setstage MPM_MQ_Quest 40", consoles)            # where it isn't said
-        self.assertNotIn("setstage MPM_MQ_Quest 40", consoles[consoles.index("resetquest MPM_MQ_Quest", 1):])
+        self.assertFalse([t for t in tests if t["name"].startswith("greeting MPM_MQ_LunaHellos: Solvig")])
+        self.assertTrue(any("luna.md:13" in n and "stage done" in n for n in notes), notes)
 
     def test_topics_get_their_tests_as_before(self):
         tests, _ = self.make()

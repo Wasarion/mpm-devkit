@@ -1,0 +1,253 @@
+"""mpm test's "time" and "where" steps: pass game time to an hour, then check where someone is
+(their cell, how far from a reference, sitting or asleep), against a pretend DevBench."""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import ingame  # noqa: E402
+from helpers import write  # noqa: E402
+from test_ingame import FakeDevBench  # noqa: E402
+
+LUNA, LOGS = "MPM_LunaRef", "MPM_MillLogPileRef"
+
+
+class FakeTown:
+    """The clock and Luna, behind FakeDevBench's game and papyrus tools. Luna sits on the mill's log
+    pile from 18:00 and sleeps at home from midnight to 6:00; elsewhere she stands about the mill."""
+
+    def __init__(self, fake: FakeDevBench):
+        self.hour = 12.0
+        self.jumps = []             # each advanceTime's hours
+        self.waits = []             # each wait's hours (the game's own Wait)
+        self.days_broken = False    # an advanceTime past midnight: the game's day count stops (seen 7 Dec)
+        self.refuse_wait = ""       # why the game won't wait (combat, trespassing...)
+        self.walk_reads = 0         # how many reads before she gets where her schedule says
+        fake.answers.update(game=self.game, papyrus=self.papyrus, inspect=self.inspect, wait=self.wait)
+
+    def inspect(self, body):
+        if body.get("kind") == "scene":
+            return 200, {"gameHour": self.hour, "daysPassed": 10.5}
+        return 404, {"error": "no such kind in the fake"}
+
+    def game(self, body):
+        if body.get("action") == "advanceTime":
+            hours = body["hours"]
+            self.jumps.append(hours)
+            if not 0 <= self.hour + hours < 24:
+                self.days_broken = True
+            self.hour = (self.hour + hours) % 24
+            return 200, {"gameHour": self.hour, "daysPassed": 10.5, "day": 3, "month": 7, "year": 201}
+        return 404, {"error": "no such action in the fake"}
+
+    def wait(self, body):
+        hours = body.get("hours")
+        if not isinstance(hours, int) or hours < 1:     # as DevBench answers
+            return 400, {"error": "'hours' must be a positive integer of GAME-time hours"}
+        if self.refuse_wait:
+            return 200, {"completed": False, "reason": self.refuse_wait}
+        self.waits.append(hours)
+        self.hour = (self.hour + hours) % 24
+        return 200, {"completed": True, "hours": hours}
+
+    def _settled(self):
+        if self.walk_reads:
+            self.walk_reads -= 1
+            return False
+        return True
+
+    def where(self):
+        if 0 <= self.hour < 6:
+            return "MPM_LunaHouse", 5000.0, 0, 3
+        if self.hour >= 18 and self._settled():
+            return "MPM_MillExterior", 40.0, 3, 0
+        return "MPM_MillExterior", 900.0, 0, 0
+
+    def papyrus(self, body):
+        fn = body.get("function")
+        if fn == "GetCurrentGameTime":     # lags a frame behind a jump in the game: the kit mustn't use it
+            return 200, {"called": True, "returned": 10.0}
+        if fn == "GetFormFromFile":
+            return 200, {"called": True, "returned": {"formId": "0xFE0A1801"}}
+        if body.get("self") != {"form": LUNA}:
+            return 404, {"error": "no such reference in the fake"}
+        cell, distance, sit, sleep = self.where()
+        if fn == "GetParentCell":
+            return 200, {"called": True, "returned": {"formId": "0x0A000D62", "formType": "Cell", "editorId": cell, "name": ""}}
+        if fn == "GetDistance":
+            if body.get("args") != [{"form": LOGS}]:
+                return 404, {"error": "no such reference in the fake"}
+            return 200, {"called": True, "returned": distance}
+        if fn == "GetSitState":
+            return 200, {"called": True, "returned": sit}
+        if fn == "GetSleepState":
+            return 200, {"called": True, "returned": sleep}
+        if fn == "GetCurrentPackage":
+            return 200, {"called": True, "returned": {"formId": "0x0001CB15", "formType": "79", "editorId": ""}}
+        return 404, {"error": f"no {fn} in the fake"}
+
+
+class Steps(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeDevBench()
+        self.addCleanup(self.fake.close)
+        self.town = FakeTown(self.fake)
+        self.db = ingame.DevBench(self.fake.url)
+        patcher = mock.patch.multiple(ingame, MENU_POLL=0.01, WHERE_POLL=0.01, TIME_SETTLE=0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.out = tempfile.mkdtemp(prefix="mpm-out-")
+
+    def run_steps(self, steps, forms=None):
+        test = {"name": "t", "steps": steps}
+        if forms:
+            test["forms"] = forms
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            ok = ingame.run_test(self.db, test, self.out, self.out)
+        return ok, buf.getvalue()
+
+    # --- time ------------------------------------------------------------------------------------
+    def passed(self):
+        return sum(self.town.waits) + sum(self.town.jumps)
+
+    def test_time_passes_to_the_hour(self):
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.town.waits, [7])      # the game's own Wait: it keeps the day count right
+        self.assertAlmostEqual(self.town.hour, 19)
+        self.assertIn("19:00", text)
+
+    def test_time_passes_in_waits_of_twelve_hours_or_less(self):
+        self.town.hour = 19.0
+        ok, text = self.run_steps([{"time": "18:00"}])     # the next 18:00 is tomorrow: 23 hours on
+        self.assertTrue(ok, text)
+        self.assertTrue(all(0 < w <= 12 for w in self.town.waits), self.town.waits)
+        self.assertEqual(sum(self.town.waits), 23)
+        self.assertAlmostEqual(self.town.hour, 18)
+
+    def test_minutes_never_jump_past_midnight(self):
+        # DevBench's advanceTime past midnight stops the game's day count; the Wait doesn't.
+        for now, when in [(19.0, "18:30"), (23.75, "0:15"), (23.9, "23:30"), (12.25, "12:00"), (0.5, "23:50"), (22.0, "1:20")]:
+            with self.subTest(now=now, when=when):
+                self.town.hour, self.town.waits, self.town.jumps = now, [], []
+                ok, text = self.run_steps([{"time": when}])
+                self.assertTrue(ok, text)
+                h, m = when.split(":")
+                self.assertAlmostEqual(self.town.hour, int(h) + int(m) / 60, places=3)
+                self.assertFalse(self.town.days_broken, (self.town.waits, self.town.jumps))
+                self.assertTrue(all(0 < w <= 12 for w in self.town.waits), self.town.waits)
+
+    def test_time_never_goes_back(self):
+        self.town.hour = 19.0
+        ok, text = self.run_steps([{"time": "1:00"}])
+        self.assertTrue(ok, text)
+        self.assertAlmostEqual(self.passed(), 6)
+
+    def test_time_already_there_passes_none(self):
+        self.town.hour = 19.0
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.town.waits + self.town.jumps, [])
+
+    def test_the_game_wont_wait(self):
+        self.town.refuse_wait = "you cannot wait with enemies nearby"
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertFalse(ok, text)
+        self.assertIn("enemies nearby", text)
+
+    # --- where -----------------------------------------------------------------------------------
+    def test_luna_sits_at_the_mill_in_the_evening_and_sleeps_after_midnight(self):
+        ok, text = self.run_steps([
+            {"time": "19:00"},
+            {"where": LUNA, "cell": "MPM_MillExterior", "near": LOGS, "within": 100, "sitting": True},
+            {"time": "1:00"},
+            {"where": LUNA, "cell": "MPM_LunaHouse", "asleep": True},
+        ])
+        self.assertTrue(ok, text)
+        self.assertIn("sitting", text)
+        self.assertIn("asleep", text)
+
+    def test_where_waits_for_her_to_get_there(self):
+        self.town.hour, self.town.walk_reads = 19.0, 5
+        ok, text = self.run_steps([{"where": LUNA, "near": LOGS, "within": 100, "sitting": True, "wait": 5}])
+        self.assertTrue(ok, text)
+
+    def test_where_fails_and_says_where_she_is(self):
+        self.town.hour = 14.0
+        ok, text = self.run_steps([{"where": LUNA, "cell": "MPM_MillExterior", "near": LOGS, "within": 100,
+                                    "sitting": True, "wait": 0.05}])
+        self.assertFalse(ok, text)
+        self.assertIn("MPM_MillExterior", text)
+        self.assertIn("900", text)          # how far she is
+        self.assertIn("not sitting", text)
+
+    def test_someone_in_another_cell_is_not_any_distance_away(self):
+        # the game's GetDistance gives the largest float for a reference in another cell or worldspace
+        self.town.hour = 2.0
+        self.town.where = lambda: ("MPM_LunaHouse", 3.4028234663852886e38, 0, 3)
+        ok, text = self.run_steps([{"where": LUNA, "near": LOGS, "within": 100, "wait": 0.05}])
+        self.assertFalse(ok, text)
+        self.assertIn("not in the same space as", text)
+        self.assertNotIn("340282", text)
+
+    def test_a_failure_names_their_package(self):
+        self.town.hour = 14.0
+        ok, text = self.run_steps([{"where": LUNA, "sitting": True, "wait": 0.05}])
+        self.assertFalse(ok, text)
+        self.assertIn("package 0x0001CB15", text)
+
+    def test_the_wrong_cell_fails(self):
+        self.town.hour = 2.0
+        ok, text = self.run_steps([{"where": LUNA, "cell": "MPM_MillExterior", "wait": 0.05}])
+        self.assertFalse(ok, text)
+        self.assertIn("MPM_LunaHouse", text)
+
+    def test_awake_and_standing_can_be_checked_too(self):
+        self.town.hour = 14.0
+        ok, text = self.run_steps([{"where": LUNA, "sitting": False, "asleep": False}])
+        self.assertTrue(ok, text)
+
+    def test_forms_fill_in(self):
+        self.town.hour = 19.0
+        ok, text = self.run_steps([{"where": "{luna}", "near": LOGS, "within": 100}],
+                                  forms={"luna": ["Moth Priest - Main Quest.esp", "0xA01"]})
+        self.assertFalse(ok, text)      # the fake only knows Luna by her editor ID: the form ID was used
+        self.assertIn("0xFE0A1801", text)
+
+
+class Checks(unittest.TestCase):
+    def load(self, steps):
+        mod = tempfile.mkdtemp(prefix="mpm-mod-")
+        write(os.path.join(mod, "mod.json"), '{"tests": [{"name": "t", "steps": %s}]}' % steps)
+        return ingame.load_tests(mod)
+
+    def test_good_steps_load(self):
+        tests = self.load('[{"time": "19:00"}, {"where": "MPM_LunaRef", "cell": "X", "near": "Y", "within": 100,'
+                          ' "sitting": true, "asleep": false, "wait": 60}]')
+        self.assertEqual(len(tests[0]["steps"]), 2)
+
+    def test_bad_steps_are_refused(self):
+        for steps, why in [
+            ('[{"time": "7pm"}]', "like \"19:00\""),
+            ('[{"time": "25:00"}]', "like \"19:00\""),
+            ('[{"where": "MPM_LunaRef"}]', "what to check"),
+            ('[{"where": "MPM_LunaRef", "near": "Y"}]', "\"within\""),
+            ('[{"where": "MPM_LunaRef", "within": 100}]', "\"near\""),
+            ('[{"where": "MPM_LunaRef", "sitting": "yes"}]', "true or false"),
+            ('[{"where": "MPM_LunaRef", "cell": "X", "wait": -1}]', "\"wait\""),
+            ('[{"where": "MPM_LunaRef", "cell": "X", "colour": "red"}]', "colour"),
+            ('[{"where": "{luna}", "cell": "X"}]', "{luna}"),
+        ]:
+            with self.subTest(steps=steps):
+                with self.assertRaises(ingame.Refused) as e:
+                    self.load(steps)
+                self.assertIn(why, str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

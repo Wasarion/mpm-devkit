@@ -130,18 +130,18 @@ class Steps(unittest.TestCase):
         self.assertEqual(sum(self.town.waits), 23)
         self.assertAlmostEqual(self.town.hour, 18)
 
-    def test_minutes_never_jump_past_midnight(self):
-        # DevBench's advanceTime past midnight stops the game's day count; the Wait doesn't.
-        for now, when in [(19.0, "18:30"), (23.75, "0:15"), (23.9, "23:30"), (12.25, "12:00"), (0.5, "23:50"), (22.0, "1:20")]:
+    def test_time_waits_whole_hours_as_a_player_does(self):
+        # The game's Wait passes whole hours: at 18:37, waiting till 19 o'clock gives 19:37. Nothing else
+        # moves the clock (DevBench's advanceTime past midnight stopped the game's day count, 7 Dec).
+        for now, when, waits in [(18 + 37 / 60, "19:00", [1]), (23.5, "1:00", [2]), (12.25, "12:00", []),
+                                 (0.5, "23:00", [12, 11])]:
             with self.subTest(now=now, when=when):
                 self.town.hour, self.town.waits, self.town.jumps = now, [], []
                 ok, text = self.run_steps([{"time": when}])
                 self.assertTrue(ok, text)
-                h, m = when.split(":")
-                self.assertAlmostEqual(self.town.hour, int(h) + int(m) / 60, places=3)
-                self.assertFalse(self.town.days_broken, (self.town.waits, self.town.jumps))
-                self.assertTrue(all(0 < w <= 12 for w in self.town.waits), self.town.waits)
-
+                self.assertEqual(self.town.waits, waits)
+                self.assertEqual(self.town.jumps, [])
+                self.assertEqual(int(self.town.hour), int(when.split(":")[0]))
     def test_time_never_goes_back(self):
         self.town.hour = 19.0
         ok, text = self.run_steps([{"time": "1:00"}])
@@ -235,6 +235,7 @@ class Checks(unittest.TestCase):
         for steps, why in [
             ('[{"time": "7pm"}]', "like \"19:00\""),
             ('[{"time": "25:00"}]', "like \"19:00\""),
+            ('[{"time": "19:30"}]', "whole hours"),
             ('[{"where": "MPM_LunaRef"}]', "what to check"),
             ('[{"where": "MPM_LunaRef", "near": "Y"}]', "\"within\""),
             ('[{"where": "MPM_LunaRef", "within": 100}]', "\"near\""),

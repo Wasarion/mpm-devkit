@@ -42,9 +42,8 @@ The topic order in the menu changes between conversations: steps find a topic by
   open. Someone with no topics opens no dialogue: they only say their greeting (probed 7 Dec).
 
 Time and place steps (probed in the game on 7 Dec, with Solvig's day):
-- {"time": "19:00"} passes game time forward to the next 19:00 (at 20:00 that's tomorrow's): whole
-  hours with the game's own Wait (DevBench's wait, 12 hours or less at a time), the minutes with
-  DevBench's game advanceTime, never past midnight (past midnight it stops the game's day count).
+- {"time": "19:00"} waits with the game's own Wait until the clock reads 19 (at 18:37: one hour, to
+  19:37; at 20:00: till tomorrow's), whole hours, 12 or less at a time, as a player does.
   Someone near the player changes package at once (Solvig woke and went out to the marsh); walking
   there takes real time, so check with "where", which waits. Someone in a cell that isn't loaded may
   keep their old package until the player comes near: go near them before passing time.
@@ -52,9 +51,8 @@ Time and place steps (probed in the game on 7 Dec, with Solvig's day):
   "asleep": false, "wait": 90} checks where someone is: their cell (editor ID), how far from a
   reference (in game units), whether they sit (Actor.GetSitState 3) or sleep (GetSleepState 3). Any of
   these, at least one. It looks again every second for "wait" seconds (default 30): they may be walking.
-  Sitting and sleeping only read true for someone loaded: the player must be near them (player.moveto).
-  A player.moveto into a house in the evening or at night is trespassing (Solvig's, at 19:47 and at
-  midnight): the owner attacks and the hold adds a bounty. The console's tdetect stops that.
+  Sitting and sleeping only read true for someone loaded: the player must be near them, where a
+  player could stand (a player.moveto into someone's house at night is trespassing, as in the game).
 
 A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
 text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
@@ -121,8 +119,7 @@ MOVE_PAUSE = 1.5            # after going to someone, for the game to place the 
 # time and place
 CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
 MOST_HOURS = 12             # time passes in waits of at most this many hours
-HALF_MINUTE = 1 / 120       # in hours
-TIME_SETTLE = 2.0           # seconds after the clock jumps, for the game to catch up
+TIME_SETTLE = 2.0           # seconds after a wait, for the game to catch up
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
 WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
@@ -225,6 +222,8 @@ def _check_step(test: str, step) -> None:
     if kind == "time":
         if not isinstance(step["time"], str) or not CLOCK.match(step["time"]):
             _bad(f"test '{test}': \"time\" is the hour to pass time to, like \"19:00\"")
+        if CLOCK.match(step["time"]).group(2) != "00":
+            _bad(f"test '{test}': time passes in whole hours, like the game's Wait: \"19:00\", not \"{step['time']}\"")
         return
     if kind == "where":
         _check_where(test, step)
@@ -631,45 +630,28 @@ def _clock(hour: float) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def _jump(db: DevBench, hours: float) -> None:
-    db.tool("game", {"action": "advanceTime", "hours": round(hours, 4)})
-
-
 def pass_time(db: DevBench, when: str) -> str:
-    """Passes game time forward to the next `when` ("19:00"). Time never goes back: at 20:00, "19:00"
-    is tomorrow's. Whole hours pass with the game's own Wait (DevBench's wait, MOST_HOURS at a time),
-    the minutes with DevBench's game advanceTime, but never past midnight: an advanceTime past midnight
-    stops the game's day count (GameDaysPassed kept its whole days while the calendar went on, 7 Dec)."""
-    h, m = CLOCK.match(when).groups()
-    target = int(h) + int(m) / 60
-    # The scene's gameHour, not Utility.GetCurrentGameTime: that one only sees a jump a frame later (7 Dec).
+    """Waits, as a player does with the game's Wait, until the clock reads `when`'s hour ("19:00"):
+    whole hours, MOST_HOURS at a time. At 18:37 that's one hour, to 19:37. Time never goes back:
+    at 20:00, "19:00" is tomorrow's."""
+    target = int(CLOCK.match(when).group(1))
+    # The scene's gameHour, not Utility.GetCurrentGameTime: that one only sees a change a frame later (7 Dec).
     now = db.tool("inspect", {"kind": "scene"}).get("gameHour")
     if not isinstance(now, (int, float)):
         raise Failed("couldn't read the game's clock (inspect scene has no gameHour)")
-    left = (target - now) % 24
-    if left > 24 - HALF_MINUTE:     # already there
-        left = 0
-    if left < HALF_MINUTE:
+    hours = (target - int(round(now * 60) // 60)) % 24
+    if not hours:
         return f"time is {_clock(now)} already"
-    hours, minutes = int(left), left - int(left)
-    back = 0.0
-    if minutes > HALF_MINUTE:
-        if now + minutes < 24:
-            _jump(db, minutes)      # the minutes first: that doesn't reach midnight
-        else:                       # one hour more, then back by what's too much (that can't cross midnight)
-            hours, back = hours + 1, 1 - minutes
-    while hours:
-        step = min(MOST_HOURS, hours)
+    left = hours
+    while left:
+        step = min(MOST_HOURS, left)
         answer = db.tool("wait", {"hours": step})
         if answer.get("completed") is False:
             raise Failed(f"the game wouldn't wait: {answer.get('reason') or 'no reason given'}")
-        hours -= step
-    if back:
-        _jump(db, -back)
+        left -= step
     time.sleep(TIME_SETTLE)
-    hour = db.tool("inspect", {"kind": "scene"}).get("gameHour", target)
-    return f"time {_clock(now)} -> {_clock(hour)} ({left:.1f} hours passed)"
-
+    hour = db.tool("inspect", {"kind": "scene"}).get("gameHour", now)
+    return f"time {_clock(now)} -> {_clock(hour)} (waited {hours} hours)"
 
 def _member(db: DevBench, script: str, function: str, ref: str, *args):
     call = {"action": "call", "script": script, "function": function, "self": {"form": ref}}

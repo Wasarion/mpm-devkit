@@ -22,3 +22,7 @@ The MPM dev kit is Wasarion's (Mercury71, SilentSilo45 on Nexus) set of command-
 ## Plans
 
 The plan for this kit is the project doc "t36 - MPM dev kit" in Wasarion's Step Guide project (a copy is in `H:\Modding\Documents\Moth Priest\Plans\` on his PC). What comes next is in its "Roadmap" section (and the ideas added under it); what's done is noted there with each PR. Read it before picking the next task, and add each merged PR to it.
+
+## CK knowledge
+
+Before any Creation Kit work (quests, dialogue, packages, navmesh, Papyrus), read Wasarion's CK knowledge base: `0 Start here.md` in `H:\Modding\Documents\Moth Priest\CK Knowledge\` on his PC. It has our rules, the traps that cost us time, a checklist for after each CK session, and one file per topic. It is written in our own words from the saved CK wiki pages and stays on the PC, not in this repo. Add each new CK lesson to it.

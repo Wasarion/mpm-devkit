@@ -25,6 +25,11 @@ FLAG_COMPRESSED = 0x40000   # the record's data is zlib, after a 4-byte uncompre
 FLAG_NAVMESH_GEN_CELL = 0x80000000
 LIGHT_FIRST, LIGHT_LAST = 0x800, 0xFFF     # the object IDs a light plugin may use
 LIGHT_MAX = LIGHT_LAST - LIGHT_FIRST + 1     # 2048 new records
+# A header of version 1.71 (the Creation Kit of game 1.6.1130 and later writes it) lets a light plugin
+# start at 0x000 too: 4096 records. The game before 1.6.1130 can't load such records, so a plugin that
+# uses them needs game 1.6.1130 or newer. (The CK's "Compact Active File Form IDs" moves records there.)
+LIGHT_FIRST_171 = 0x000
+GAME_FOR_171 = "1.6.1130"
 
 
 @dataclass
@@ -32,6 +37,7 @@ class PluginInfo:
     master: bool
     light: bool
     masters: list
+    version: float = 1.7                           # header (HEDR) version: 1.7, or 1.71 from newer CKs
     own_ids: list = field(default_factory=list)   # object IDs (low 24 bits) of the plugin's own new records
     overrides: int = 0                             # records that change a master's record
     next_id: int = 0                               # header (HEDR): the object ID the CK gives the next new record
@@ -85,15 +91,15 @@ def read(data: bytes) -> PluginInfo:
     if len(data) < 24 or data[:4] != b"TES4":
         raise ValueError("not a Skyrim plugin (no TES4 header)")
     size, flags = struct.unpack_from("<II", data, 4)
-    masters, next_id = [], 0
+    masters, next_id, version = [], 0, 1.7
     end = 24 + size
     for sig, sub in subrecords(data[24:end]):
         if sig == b"MAST":
             masters.append(sub.split(b"\0", 1)[0].decode("cp1252"))
         elif sig == b"HEDR" and len(sub) >= 12:
-            next_id = struct.unpack_from("<I", sub, 8)[0]   # version (float), record count, next object ID
+            version, _, next_id = struct.unpack_from("<fiI", sub)   # version, record count, next object ID
     info = PluginInfo(master=bool(flags & FLAG_MASTER), light=bool(flags & FLAG_LIGHT), masters=masters,
-                      next_id=next_id)
+                      version=version, next_id=next_id)
     mine = len(masters)
     for offset, sig, rec_flags, formid in _records(data, end, len(data)):
         own = formid >> 24 >= mine
@@ -112,19 +118,38 @@ def read(data: bytes) -> PluginInfo:
     return info
 
 
+def light_range(info: PluginInfo) -> tuple:
+    """(first, last): the object IDs a light plugin with this header may use."""
+    if round(info.version, 2) >= 1.71:    # the header stores a float: 1.71 reads as 1.7100000381
+        return LIGHT_FIRST_171, LIGHT_LAST
+    return LIGHT_FIRST, LIGHT_LAST
+
+
+def light_max(info: PluginInfo) -> int:
+    """How many new records a light plugin with this header may have: 2048, or 4096 with a 1.71 header."""
+    first, last = light_range(info)
+    return last - first + 1
+
+
 def problems(info: PluginInfo) -> list:
     """(level, text) pairs: 'error' blocks a release, 'warning' is worth a look."""
     found = []
     if info.light:
-        outside = sorted(i for i in info.own_ids if not LIGHT_FIRST <= i <= LIGHT_LAST)
+        first, last = light_range(info)
+        span = f"0x{first:03X}-0x{last:03X}"
+        outside = sorted(i for i in info.own_ids if not first <= i <= last)
         if outside:
             shown = ", ".join(f"0x{i:06X}" for i in outside[:5]) + (" …" if len(outside) > 5 else "")
-            found.append(("error", f"light plugin with {len(outside)} record(s) outside 0x800-0xFFF: {shown}"))
+            found.append(("error", f"light plugin with {len(outside)} record(s) outside {span}: {shown}"))
+        low = sorted(i for i in info.own_ids if first <= i < LIGHT_FIRST)
+        if low:
+            found.append(("warning", f"{len(low)} record(s) below 0x800 (allowed by the 1.71 header): the mod "
+                                     f"needs game {GAME_FOR_171} or newer. Say so on the mod page"))
         # The CK gives the next new record this ID. 0x1000 (just after the range) is fine until a record is
         # made; past it, the CK has already handed out an ID outside the range at least once (it once went to 0x1010).
-        if (info.next_id & 0xFFFFFF) > LIGHT_LAST + 1:
+        if (info.next_id & 0xFFFFFF) > last + 1:
             found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, past the light "
-                                     "range: the next record the CK makes will be outside 0x800-0xFFF"))
+                                     f"range: the next record the CK makes will be outside {span}"))
     elif len(info.own_ids) <= LIGHT_MAX:
         found.append(("warning", f"{len(info.own_ids)} new record(s): it could be a light plugin (ESL flag)"))
     # The header should name an ID after the newest record (the CK writes the highest + 1). xEdit skips

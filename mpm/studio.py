@@ -85,7 +85,7 @@ def _plugins(folder: str) -> list:
             continue
         found.append({"name": name, "light": info.light, "master": info.master, "masters": info.masters,
                       "new": len(info.own_ids), "overrides": info.overrides,
-                      "next_id": f"0x{info.next_id:X}", "light_max": plugin.LIGHT_MAX})
+                      "next_id": f"0x{info.next_id:X}", "light_max": plugin.light_max(info)})
     return found
 
 

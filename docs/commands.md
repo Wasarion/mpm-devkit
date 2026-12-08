@@ -271,6 +271,22 @@ py mpm.py voice "Follower recordings" --plugin "Moth Priest - Follower.esp" --ou
 
 For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the lip sync from the audio and the text (LipGenerator), compresses the audio (xWMAEncode), and packs both into the `.fuz` the game plays. The files land in `Sound\Voice\<plugin>\<voice type>\` in the mod. `--with-wav-lip` also keeps the `.wav` and `.lip`, which the Creation Kit uses. The tools come with the Creation Kit (`<game>\Tools\LipGen`) and run in a scratch folder that is removed afterwards. Nothing is overwritten without `--force`. `--language` is LipGenerator's language (default `USEnglish`) and `--bitrate` the audio's (default 48000).
 
+## `stand-in`
+
+```
+py mpm.py stand-in main-quest --list        # every line in the plugin, its voice type and file name, and what is skipped
+py mpm.py stand-in main-quest               # Windows' own voice speaks each line not recorded yet
+```
+
+Stand-in voices for a plugin built in the Creation Kit. It reads the lines from the plugin's Spriggit text (`<mod>/source/spriggit/<plugin>/`, written by `mpm spriggit save`), so it needs no dialogue text: since 7 Dec the Main Quest's lines are made in the CK. The `.wav` files and `lines.csv` go to `builds\<mod>\voice-plugin\`; then `mpm voice` makes the game's voice files from them (the command it prints has the paths), and **the game must be restarted** to find new loose files.
+
+Each line's voice type comes from who says it, the first of:
+1. the line's Speaker (a scene line can name one: Velenne's lines in the dusk scene);
+2. one GetIsID condition that must be true: the NPC it names (Luna's motto; Urag, Farengar and Lami);
+3. the scene that says the line's topic: its actor's quest alias, filled by a forced reference or a unique actor (Luna's lines in the dusk scene).
+
+Then that NPC's voice type. Our NPCs and voice types come from the plugin's text; a vanilla one is read from its master in the game's `Data` folder. A line with no single speaker, like the town's line that anyone in Morthal says, is skipped and listed with the reason (it needs a file per voice type; that's for when the voices are decided). A recording is never replaced, and a stand-in is only spoken again when its text changed (or with `--force`). `--plugin` picks the plugin when a mod has several; `--out` puts the files elsewhere.
+
 ## `spriggit`
 
 ```

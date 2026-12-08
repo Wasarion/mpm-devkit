@@ -58,7 +58,7 @@ The check at the start of a modding session. It looks, and changes nothing:
 - **Mods**: each mod against its `[WIP]` mod in MO2: in sync, to deploy, edited in MO2 (to pull), files only in MO2, and our files left in MO2's overwrite folder.
 - **Programs**: which of our programs are open.
 - **Kit**: whether this copy of the kit matches GitHub's `main`, file by file. It needs `"kit_repo"` in `mpm.local.json`: your clone of mpm-devkit.
-- **In game**: SKSE in the game folder, and DevBench on in Mod Dev, which `mpm test` needs. With the game open, it also checks that DevBench answers. For each mod with a `"test_save"` in its mod.json, it reads that save and warns when the save isn't there or needs a plugin that's off in Mod Dev: loading it would stop at the game's missing-content question (answer No).
+- **In game**: SKSE in the game folder, and DevBench on in Mod Dev, which `mpm test` needs. With the game open, it also checks that DevBench answers. For each mod with a `"test_save"` in its mod.json (and each test's own `"save"`), it reads that save and warns when the save isn't there or needs a plugin that's off in Mod Dev: loading it would stop at the game's missing-content question (answer No).
 - **Python**: the add-ons (Pillow, numpy...) that the mods' build scripts import, and whether they're installed. If one is missing, it gives the `pip install` line.
 
 `--fetch` runs `git fetch` in the mods repo and the kit clone first. That asks GitHub what's new and changes none of your files, so "commits not pulled yet" and the kit check are up to date. The Claude session-start hook in moth-priest-mods runs `ready --fetch` when a Claude session opens there, and opens the corner window.
@@ -347,6 +347,29 @@ It sets `bEnableLogging`, `bEnableTrace` and `bLoadDebugInformation` in a `[Papy
 
 # Testing and releasing
 
+## `test-save`
+
+```
+py mpm.py test-save main-quest --list                     # the mod's test saves, and whether each is made
+py mpm.py test-save main-quest MPM_C-Glade                # show what it would do
+py mpm.py test-save main-quest MPM_C-Glade --apply        # make it: load, run the steps, save
+```
+
+Makes the test saves a mod's mod.json lists, so its tests can start near their place instead of walking there from one save (plan t44, C1). It is the only time the kit saves the game, and only like this:
+
+```json
+{"test_saves": {
+   "MPM_C-Glade": {"from": "Save9_...", "note": "stage 39 done, by the Ancestor Glade, noon",
+                   "steps": [{"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 39", "capture": true}},
+                             {"tool": "console", "args": {"command": "player.moveto MPM_MQ_GladeMarker", "capture": true}}]}}}
+```
+
+- Only the saves the mod lists. Their names start with `MPM_` (then letters, digits, `-` and `_`), so they can never be the game's own Save, Quicksave or Autosave slots.
+- Only in a new slot: a name that is a save already is refused, before the game is asked anything. An old save is never written over; to make one again, delete it yourself in the game first.
+- Only with MO2 on Mod Dev, and only with `--apply`.
+- It loads `"from"` (default: the mod's `"test_save"`), runs the steps (the same steps as a test's; like a test's, they can't save), and saves only when every step passed. Then it waits for the file to appear in Mod Dev's saves folder.
+- `ready` warns about a listed save that isn't made yet, with the command that makes it.
+
 ## `test`
 
 ```
@@ -376,6 +399,7 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
 - A failed step ends its test; the next test still runs.
 - `"test_save": "<a save's name>"` next to `"tests"` makes each test load that save first (from the Mod Dev profile's saves), then turn the controls on (`epc`). So every test finds the quest as the save has it: in a new game made with `coc` (8 Dec), our Run Once quest didn't start again after a test's `resetquest`, and every test after the first failed. The save is never changed. A save that needs a plugin that is off now stops at the game's "missing content" question: the kit answers No (never Yes, which opens the game's mod shop) and the test fails and says so. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
+- `"save": "<a save's name>"` on one test makes that test start from its own save instead (a test at the Ancestor Glade needn't walk there from Morthal first).
 - Each run keeps a `results.json` next to its screenshots (`builds\<mod>\tests\<when>\`), written again after every step: each test, its steps, why one failed, its screenshots. `studio` and `corner` read it, so they show a run while it's going. See `mpm/testrun.py`.
 
 **Dialogue.** Five more kinds of step talk to people, the way the player does:

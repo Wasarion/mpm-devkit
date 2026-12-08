@@ -73,6 +73,25 @@ A quest's stage table in the same folder (dialogue/stages.md, mpm/stages.py) get
 with an objective or an end, with nothing in mod.json: the objective shows, the earlier ones are
 done, the quest completes or fails (mpm/dialogue_tests.py, stage_tests).
 
+Steps that wait for the game (8 Dec, from B5 and B6; the game moves on by itself, so a fixed pause is
+either too short or too long):
+- {"stage": "MPM_MQ_Quest", "done": 35, "wait": 120} waits up to "wait" seconds (default 30) until the
+  quest's stage 35 is done. "is": false checks it stays not done for all of "wait" (default: one look).
+  A quest is its editor ID, a form ID or an alias from "forms".
+- {"scene": "MPM_MQ_DuskScene", "plays": false, "actions": [1, 2, 3], "wait": 300} waits until the
+  scene is (true) or isn't (false) playing and the actions (their numbers in the CK) are done; either of
+  "plays" and "actions", or both. A scene that doesn't get there says which actions are done, the stage
+  and what was said meanwhile: that is how B5's stall (Luna sitting, 8 Dec) was found.
+- {"listen": true} starts writing down every subtitle shown, from then to the end of the test (also
+  while other steps run: Luna and Solvig say their lines while the player walks up, B6, 8 Dec). They
+  are kept as heard.txt with the test's results.
+- {"heard": "Mother wrote down", "wait": 30} passes once that was said since "listen" (case and spaces
+  don't count); it waits up to "wait" seconds (default 15) for it. "said": false: it mustn't be said
+  within "wait" (default: what was heard so far).
+- {"activate": "{luna}"} goes to someone and activates them once as the player (Papyrus Activate, which
+  works where DevBench's E key didn't, 7 Dec); "go": false activates from where the player stands.
+  Unlike "talk" and "greet" it doesn't wait for a menu or a line: use "heard", "stage" or "scene" after it.
+
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
 its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
@@ -83,6 +102,7 @@ import ntpath
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -98,7 +118,8 @@ COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
 NEVER = {("game", "save"), ("game", "delete"), ("recordings", "delete")}
 SAVE_COMMANDS = {"save", "savegame", "qs", "quicksave", "autosave"}
-KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet", "time", "where")
+KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet", "time", "where",
+         "stage", "scene", "listen", "heard", "activate")
 
 # the dialogue menu, as SKSE's UI functions see it
 DIALOGUE = "Dialogue Menu"
@@ -132,6 +153,16 @@ TIME_SETTLE = 2.0           # seconds after a wait, for the game to catch up
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
 WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
+
+# waiting for the game
+WAIT_POLL = 1.0             # seconds between looks in a "stage" or "scene" step
+LISTEN_POLL = 0.25          # seconds between looks at the subtitle while listening (a silent line shows ~0.5 s)
+STAGE_WAIT = 30.0           # a "stage" step's default "wait"
+HEARD_WAIT = 15.0           # a "heard" step's default "wait"
+STAGE_KEYS = {"stage", "done", "is", "wait"}
+SCENE_KEYS = {"scene", "plays", "actions", "wait"}
+HEARD_KEYS = {"heard", "said", "wait"}
+ACTIVATE_KEYS = {"activate", "go"}
 SITTING, ASLEEP = 3, 3      # Actor.GetSitState / GetSleepState: 3 = sitting / sleeping
 ELSEWHERE = 1e30            # GetDistance to a reference in another cell: the largest float (3.4e38)
 
@@ -237,6 +268,9 @@ def _check_step(test: str, step) -> None:
     if kind == "where":
         _check_where(test, step)
         return
+    if kind in ("stage", "scene", "listen", "heard", "activate"):
+        _check_waiting(test, kind, step)
+        return
     if kind == "bye":
         if step["bye"] is not True:
             _bad(f"test '{test}': \"bye\" is true (it closes the dialogue)")
@@ -290,6 +324,65 @@ def _check_where(test: str, step: dict) -> None:
         _bad(f"test '{test}': \"wait\" is how many seconds to wait for them to get there, like 60")
 
 
+def _check_waiting(test: str, kind: str, step: dict) -> None:
+    """The steps that wait for the game: stage, scene, listen, heard, activate."""
+    def seconds_ok():
+        w = step.get("wait", 0)
+        return isinstance(w, (int, float)) and not isinstance(w, bool) and w >= 0
+    def known(keys, says):
+        unknown = sorted(set(step) - keys)
+        if unknown:
+            _bad(f"test '{test}': a \"{kind}\" step doesn't know " + ", ".join(f'"{k}"' for k in unknown) + f"; it has {says}")
+    def named(what):
+        if not isinstance(step[kind], str) or not step[kind].strip():
+            _bad(f"test '{test}': \"{kind}\" needs {what}")
+    if not seconds_ok():
+        _bad(f"test '{test}': \"wait\" is how many seconds to wait, like 60")
+    if kind == "listen":
+        known({"listen"}, '"listen": true only')
+        if step["listen"] is not True:
+            _bad(f"test '{test}': \"listen\" is true (it writes down what is said from then on)")
+    elif kind == "stage":
+        known(STAGE_KEYS, '"done", "is" and "wait"')
+        named("a quest: its editor ID, a form ID or an alias from \"forms\"")
+        done = step.get("done")
+        if not isinstance(done, int) or isinstance(done, bool) or done < 0:
+            _bad(f"test '{test}': a \"stage\" step says which stage, like \"done\": 35")
+        if "is" in step and not isinstance(step["is"], bool):
+            _bad(f"test '{test}': \"is\" is true or false (false: the stage must not be done)")
+    elif kind == "scene":
+        known(SCENE_KEYS, '"plays", "actions" and "wait"')
+        named("a scene: its editor ID, a form ID or an alias from \"forms\"")
+        if "plays" not in step and "actions" not in step:
+            _bad(f"test '{test}': a \"scene\" step says \"plays\" (true or false), \"actions\" (a list), or both")
+        if "plays" in step and not isinstance(step["plays"], bool):
+            _bad(f"test '{test}': \"plays\" is true or false")
+        acts = step.get("actions", [1])
+        if not isinstance(acts, list) or not acts or not all(isinstance(a, int) and not isinstance(a, bool) and a >= 1 for a in acts):
+            _bad(f"test '{test}': \"actions\" is a list of the scene's action numbers, from 1, like [1, 2, 3]")
+    elif kind == "heard":
+        known(HEARD_KEYS, '"said" and "wait"')
+        named("the words to listen for, like \"She's gone\"")
+        if "said" in step and not isinstance(step["said"], bool):
+            _bad(f"test '{test}': \"said\" is true or false (false: it mustn't be said)")
+    elif kind == "activate":
+        known(ACTIVATE_KEYS, '"go"')
+        named("someone: a form ID, an alias from \"forms\", or a reference's editor ID")
+        if "go" in step and not isinstance(step["go"], bool):
+            _bad(f"test '{test}': \"go\" is true or false (false: activate from where the player stands)")
+
+
+def _check_test_steps(test: str, steps: list) -> None:
+    """Every step of one test, and their order: "heard" only after "listen"."""
+    listening = False
+    for step in steps:
+        _check_step(test, step)
+        if "listen" in step:
+            listening = True
+        if "heard" in step and not listening:
+            _bad(f"test '{test}': a \"heard\" step needs a \"listen\" step before it (from where to listen)")
+
+
 def load_tests(folder: str) -> list:
     path = os.path.join(folder, RECIPE)
     if not os.path.isfile(path):
@@ -332,9 +425,10 @@ def load_tests(folder: str) -> list:
                 int(object_id, 16)
             except ValueError:
                 _bad(f"test '{name}': {object_id!r} isn't an object ID like \"0x804\"")
+        _check_test_steps(name, test["steps"])
         for step in test["steps"]:
-            _check_step(name, step)
-            named = [step[k] for k in ("talk", "greet", "where", "near") if isinstance(step.get(k), str)]
+            named = [step[k] for k in ("talk", "greet", "where", "near", "stage", "scene", "activate")
+                     if isinstance(step.get(k), str)]
             for text in [*_strings_in(step.get("args", {})), *named]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
@@ -729,6 +823,142 @@ def where(db: DevBench, step: dict, forms: dict) -> str:
         time.sleep(WHERE_POLL)
 
 
+# --- waiting for the game --------------------------------------------------------------------------------
+class Listener:
+    """Writes down every subtitle shown, from "listen" to the end of the test, in a thread of its own
+    with its own DevBench client (a second client polling alongside a test run worked on 8 Dec)."""
+
+    def __init__(self, url: str):
+        self.db = DevBench(url, timeout=10)
+        self.lines = []             # (seconds since listen, text)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._t0 = time.monotonic()
+        self._thread = threading.Thread(target=self._run, name="mpm-listen", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        last = ""
+        while not self._stop.is_set():
+            try:
+                text = subtitle(self.db)
+            except (Failed, OSError, ValueError):
+                text = ""
+            if text and text != last:
+                with self._lock:
+                    self.lines.append((time.monotonic() - self._t0, text))
+            last = text
+            self._stop.wait(LISTEN_POLL)
+
+    def heard(self) -> list:
+        with self._lock:
+            return [t for _, t in self.lines]
+
+    def stop(self, out_dir: str = "") -> None:
+        self._stop.set()
+        self._thread.join(5)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, "heard.txt"), "w", encoding="utf-8") as f:
+                for at, text in self.lines:
+                    f.write(f"{at:7.1f} s  {text}\n")
+
+
+def _heard_text(lines: list) -> str:
+    return ("; heard: " + " / ".join(f"'{t}'" for t in lines[-8:])) if lines else "; heard nothing"
+
+
+def _note_subtitle(db: DevBench, seen: list) -> None:
+    try:
+        text = subtitle(db)
+    except Failed:
+        return
+    if text and (not seen or seen[-1] != text):
+        seen.append(text)
+
+
+def _stage_done(db: DevBench, quest: str, stage: int) -> bool:
+    return _member(db, "Quest", "GetStageDone", quest, stage) is True
+
+
+def wait_stage(db: DevBench, step: dict, forms: dict) -> str:
+    quest, stage = _fill(step["stage"], forms), step["done"]
+    want = step.get("is", True)
+    deadline = time.time() + step.get("wait", STAGE_WAIT if want else 0)
+    seen = []
+    while True:
+        done = _stage_done(db, quest, stage)
+        if want and done:
+            return f"{quest} stage {stage} is done  ok"
+        if not want and done:
+            raise Failed(f"{quest} stage {stage} is done, and shouldn't be{_heard_text(seen)}")
+        if time.time() >= deadline:
+            if not want:
+                return f"{quest} stage {stage} isn't done  ok"
+            at = _member(db, "Quest", "GetStage", quest)
+            raise Failed(f"{quest} stage {stage} isn't done after {step.get('wait', STAGE_WAIT):g} s "
+                         f"(the quest is at stage {at}){_heard_text(seen)}")
+        _note_subtitle(db, seen)
+        time.sleep(WAIT_POLL)
+
+
+def wait_scene(db: DevBench, step: dict, forms: dict) -> str:
+    scene = _fill(step["scene"], forms)
+    acts = step.get("actions", [])
+    deadline = time.time() + step.get("wait", 0)
+    seen, ever = [], False
+    while True:
+        playing = _member(db, "Scene", "IsPlaying", scene) is True
+        ever |= playing
+        done = [a for a in acts if _member(db, "Scene", "IsActionComplete", scene, a) is True]
+        if ("plays" not in step or playing == step["plays"]) and len(done) == len(acts):
+            what = [] if "plays" not in step else ["playing" if playing else "not playing"]
+            if acts:
+                what.append("actions " + ", ".join(map(str, acts)) + " done")
+            return f"{scene}: " + ", ".join(what) + "  ok"
+        if time.time() >= deadline:
+            if step.get("plays") is True and not playing:
+                state = "didn't start"
+            elif playing:
+                state = "still playing"
+            else:
+                state = "not playing" + ("" if ever else " (never seen playing)")
+            parts = [f"{scene} {state} after {step.get('wait', 0):g} s"]
+            if acts:
+                parts.append("actions done: " + (", ".join(map(str, done)) or "none"))
+                missing = [a for a in acts if a not in done]
+                if missing:
+                    parts.append("not done: " + ", ".join(map(str, missing)))
+            raise Failed("; ".join(parts) + _heard_text(seen))
+        _note_subtitle(db, seen)
+        time.sleep(WAIT_POLL)
+
+
+def wait_heard(step: dict, listener: Listener) -> str:
+    want, said = _plain(step["heard"]), step.get("said", True)
+    deadline = time.time() + step.get("wait", HEARD_WAIT if said else 0)
+    while True:
+        lines = listener.heard()
+        found = any(want in _plain(t) for t in lines)
+        if found and said:
+            return f"heard '{step['heard']}'  ok"
+        if found and not said:
+            raise Failed(f"'{step['heard']}' was said, and shouldn't have been{_heard_text(lines)}")
+        if time.time() >= deadline:
+            if not said:
+                return f"didn't hear '{step['heard']}'  ok"
+            raise Failed(f"didn't hear '{step['heard']}' within {step.get('wait', HEARD_WAIT):g} s{_heard_text(lines)}")
+        time.sleep(LISTEN_POLL)
+
+
+def activate(db: DevBench, step: dict, forms: dict) -> str:
+    ref = _fill(step["activate"], forms)
+    if step.get("go", True):
+        _go_to(db, ref)
+    _activate(db, ref)
+    return f"activated {ref}" + ("" if step.get("go", True) else " (from where the player stands)")
+
+
 # --- running ---------------------------------------------------------------------------------------------
 def check_live_profile(link) -> None:
     """While MO2 runs with its Moth Priest plugin, the profile it has open now must be Mod Dev
@@ -789,6 +1019,16 @@ def _what(step: dict, forms: dict) -> str:
         return f"pass time to {step['time']}"
     if "where" in step:
         return f"where is {_fill(step['where'], forms)}?"
+    if "stage" in step:
+        return f"{_fill(step['stage'], forms)} stage {step['done']} " + ("done?" if step.get("is", True) else "not done?")
+    if "scene" in step:
+        return f"scene {_fill(step['scene'], forms)}?"
+    if "listen" in step:
+        return "listen to what is said"
+    if "heard" in step:
+        return f"heard '{step['heard']}'?" if step.get("said", True) else f"not heard '{step['heard']}'?"
+    if "activate" in step:
+        return f"activate {_fill(step['activate'], forms)}"
     return "bye"
 
 
@@ -834,6 +1074,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
     record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0)
                       + (1 if test.get("save") else 0))
     forms = {}
+    listener = None
     try:
         if test.get("save"):
             record.step(f"load the test save {test['save']}")
@@ -860,6 +1101,22 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 record.shot(kept)
                 record.ok()
                 continue
+            if any(k in step for k in ("stage", "scene", "listen", "heard", "activate")):
+                if "listen" in step:
+                    if listener is None:
+                        listener = Listener(db.url)
+                    shown = "listening: what is said is written down from now on"
+                elif "heard" in step:
+                    shown = wait_heard(step, listener)
+                elif "stage" in step:
+                    shown = wait_stage(db, step, forms)
+                elif "scene" in step:
+                    shown = wait_scene(db, step, forms)
+                else:
+                    shown = activate(db, step, forms)
+                print(f"  {number}. {shown}")
+                record.ok(shown)
+                continue
             if "time" in step or "where" in step:
                 shown = pass_time(db, step["time"]) if "time" in step else where(db, step, forms)
                 print(f"  {number}. {shown}")
@@ -883,6 +1140,9 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 checked.append(shown)
             record.ok(_what(step, forms) + "".join(f"\n  ok {c}" for c in checked))
     except Failed as e:
+        if listener is not None:
+            listener.stop(out_dir)
+            listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
         if any(k in step for step in test["steps"] for k in ("talk", "pick", "greet")):
@@ -891,6 +1151,9 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             except Failed:
                 pass
         return False
+    finally:
+        if listener is not None:
+            listener.stop(out_dir)
     print("  passed")
     record.passed()
     return True

@@ -315,7 +315,11 @@ class Tests(unittest.TestCase):
         code, text = self.run_cli("moth")
         self.assertEqual(code, 1, text)
         self.assertIn("missing content", text)
-        self.assertNotIn("readBook", json.dumps([b for n, b in self.fake.calls if n == "menu"]))
+        menus = [b for n, b in self.fake.calls if n == "menu"]
+        self.assertNotIn("readBook", json.dumps(menus))
+        # Wasarion's rule: always No; Yes opens the game's mod shop (Creations), which we never use
+        self.assertIn({"action": "accept", "index": 1}, menus)
+        self.assertNotIn({"action": "accept", "index": 0}, menus)
 
     def test_a_test_save_that_never_loads(self):
         self.with_save_answers()

@@ -57,6 +57,7 @@ profile, and each test loads it first, then turns the player's controls on (epc)
 the quest as the save has it: in a new game made with coc (8 Dec), our Run Once quest didn't start
 again after a test's resetquest, and every test after the first failed. The save itself is never changed.
 A save made while a plugin was on that is off now stops at the game's "missing content" question:
+the kit answers No (never Yes: that opens the game's mod shop, Creations, which we never use), and
 the test fails and says so (turn the plugin back on in Mod Dev, or make a new test save).
 
     {"test_save": "Save9_00000000_1_...", "tests": [...]}
@@ -811,6 +812,9 @@ def load_save(db: DevBench, name: str) -> str:
         if answer.get("messageBoxOpen"):
             box = db.tool("menu", {"action": "describe"})
             text = " ".join((box.get("bodyText") or "a question").split())
+            buttons = box.get("buttons") or []
+            if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
+                db.tool("menu", {"action": "accept", "index": buttons.index("No")})
             raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
                          f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
         if "Loading Menu" not in menus and "Main Menu" not in menus                 and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):

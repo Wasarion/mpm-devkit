@@ -115,6 +115,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
 | compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |
+| check a texture: size, format, video memory, other mods' copies | `py mpm.py dds <textures or folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | test a mod in the running game | `py mpm.py test <mod>` |
@@ -183,6 +184,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`build`](docs/commands.md#build) | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
 | [`compile`](docs/commands.md#compile) | Compiles Papyrus scripts (.psc to .pex) with the Creation Kit's compiler, and takes your user name, PC name and paths out of them | on the PC with the Creation Kit |
 | [`textures`](docs/commands.md#textures) | Turns pictures (PNG...) into game textures (.dds) with texconv | on the PC with xEdit (texconv comes with it) |
+| [`dds`](docs/commands.md#dds) | The facts about textures (.dds): size, format, mipmaps, video memory, and copies of the same path in MO2's mods | anywhere; the copies on the PC with MO2 |
 | [`pack`](docs/commands.md#pack) | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | [`dialogue`](docs/commands.md#dialogue) | Reads a quest's dialogue and its stages written as text, checks them, builds them into the plugin (with Spriggit), lists the lines to record, and speaks stand-in voices for them | check anywhere; build where Spriggit is installed |
 | [`voice`](docs/commands.md#voice) | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the Creation Kit |

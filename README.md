@@ -112,6 +112,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see the kit's state while I work | the Moth window; `py mpm.py studio` |
 | see what ran and how it went | `py mpm.py journal` |
 | check a mod before a release | `py mpm.py release <mod> --check` |
+| look for Bethesda's known bug patterns in a quest | `py mpm.py lint <mod>` |
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
 | compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |
@@ -203,6 +204,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 |---|---|---|
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
+| [`lint`](docs/commands.md#lint) | Looks for Bethesda's known bug patterns (the ones USSEP fixes) in a mod's plugin text and scripts: properties never filled, stages and fragments that don't exist, updates nothing registers or stops | where the plugin's Spriggit text is |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 
 ## Settings

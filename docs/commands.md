@@ -439,6 +439,36 @@ Luna at the mill in the evening, and in bed after midnight:
 
 (The editor IDs of the log pile and Luna's house are made up here: use the ones the Creation Kit has.)
 
+**Waiting for the game.** The game moves on by itself: a line ends, a scene goes to its next action, a fragment sets a stage. A fixed pause is either too short or wastes time, so these steps wait only as long as needed:
+
+```json
+{"stage": "MPM_MQ_Quest", "done": 35, "wait": 120}                       wait until stage 35 is done
+{"stage": "MPM_MQ_Quest", "done": 38, "is": false}                       stage 38 isn't done
+{"scene": "MPM_MQ_DuskScene", "plays": false, "actions": [1, 2, 3], "wait": 300}   the scene has played to its end
+{"listen": true}                                                          write down what is said from now on
+{"heard": "Mother wrote down", "wait": 30}                                that was said since "listen"
+{"activate": "MPM_MQ_LunaRef"}                                            go to Luna and activate her once
+```
+
+- `stage` takes a quest (its editor ID, a form ID or an alias from `"forms"`) and waits up to `"wait"` seconds (default 30). When it fails it says which stage the quest is at and what was said meanwhile. `"is": false` checks the stage stays not done for all of `"wait"` (default: one look).
+- `scene` waits until the scene is (`"plays": true`) or isn't (`false`) playing and the `"actions"` (their numbers in the CK) are done; give either or both. To check a scene played through: `"plays": true`, then `"plays": false` with its actions. When it fails it says which actions are done, which aren't, and what was said: that is how B5's stall was found (8 Dec: Velenne spoke, Luna, sitting, never did).
+- `listen` writes down every subtitle shown from then to the end of the test, also while other steps run, in a second connection to DevBench. Someone may say their line while the player walks up to them (Luna and Solvig in B6, 8 Dec), before a `greet` starts listening. The lines are kept with the test's results as `heard.txt`.
+- `heard` passes once those words were said since `listen` (case and spaces don't count), waiting up to `"wait"` seconds (default 15). `"said": false`: they mustn't be said. A `heard` without a `listen` before it is refused.
+- `activate` goes to someone and activates them once as the player, with Papyrus `Activate` (DevBench's E key never opened a conversation, 7 Dec); `"go": false` activates from where the player stands. It doesn't wait for anything: follow it with `heard`, `stage` or `scene`.
+
+Supper at Solvig's, with these steps:
+
+```json
+{"name": "Supper",
+ "steps": [
+   {"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 35", "capture": true}},
+   {"listen": true},
+   {"activate": "MPM_MQ_SolvigRef"},
+   {"heard": "Eat. Whatever she told you", "wait": 30},
+   {"stage": "MPM_MQ_Quest", "done": 39, "wait": 60}
+ ]}
+```
+
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
 ## `release`

@@ -10,7 +10,9 @@ It looks, and changes nothing:
                and our files left in MO2's overwrite folder
     Programs   which of our programs are open
     Kit        whether this copy of the kit matches GitHub's main (with "kit_repo" set)
-    In game    SKSE, and DevBench on in Mod Dev (for `mpm test`); with the game open, whether it answers
+    In game    SKSE, and DevBench on in Mod Dev (for `mpm test`); with the game open, whether it answers;
+               each mod's test save ("test_save" in its mod.json): there, and every plugin it needs on
+               in Mod Dev (else loading it stops at the game's missing-content question)
     Python     the add-ons (Pillow, numpy...) the mods' build scripts import, installed or not
 `mpm ready --fetch` asks GitHub first (git fetch: only what GitHub has is fetched, nothing here
 changes), so "not pulled yet" and the kit check are up to date. The Claude session-start hook
@@ -19,12 +21,14 @@ Each check is ok, info, warn (worth a look) or bad (blocks modding). The corner 
 (`mpm corner`) shows the same checks.
 """
 import ast
+import configparser
 import importlib.util
+import json
 import os
 import sys
 from dataclasses import dataclass
 
-from . import build, config, doctor, mo2live, mo2sync, papyrus_log, release, xedit
+from . import build, config, doctor, mo2live, mo2sync, papyrus_log, release, savegame, xedit
 from . import ingame as ingame_mod
 from .programs import running   # which of our programs are open (tests patch ready.running)
 
@@ -260,6 +264,74 @@ def ingame(cfg, m, game_open: bool, health) -> list:
     return out
 
 
+def _my_games_saves() -> str:
+    return os.path.join(os.environ.get("USERPROFILE", os.path.expanduser("~")), "Documents", "My Games",
+                        "Skyrim Special Edition", "Saves")
+
+
+def saves_folder(m, my_games=None) -> str:
+    """Where the game keeps Mod Dev's saves: the profile's own folder with MO2's "local saves" on, else My Games."""
+    profile = os.path.join(m.instance_dir, "profiles", mo2sync.PROFILE)
+    ini = configparser.ConfigParser(interpolation=None)
+    try:
+        ini.read(os.path.join(profile, "settings.ini"), encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError):
+        pass
+    if ini.get("General", "LocalSaves", fallback="false").strip().lower() == "true":
+        return os.path.join(profile, "saves")
+    return my_games or _my_games_saves()
+
+
+def plugins_on(m, game_dir: str) -> set:
+    """The plugins the game loads in Mod Dev, lower case: ticked in plugins.txt, the base game's, the Creation Club's."""
+    on = set(xedit.OFFICIAL)
+    for path in (os.path.join(game_dir or "", "Skyrim.ccc"),
+                 os.path.join(m.instance_dir, "profiles", mo2sync.PROFILE, "plugins.txt")):
+        try:
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                lines = [line.strip() for line in f]
+        except OSError:
+            continue
+        ccc = path.endswith(".ccc")
+        on |= {(line if ccc else line[1:]).lower() for line in lines if line and (ccc or line.startswith("*"))}
+    return on
+
+
+def test_saves(repo: str, m, game_dir: str, my_games=None) -> list:
+    """Each mod's test save: found, and every plugin it needs on in Mod Dev."""
+    out = []
+    folder = saves_folder(m, my_games)
+    on = None
+    for name in mod_folders(repo) if repo and os.path.isdir(repo) else []:
+        try:
+            with open(os.path.join(repo, name, build.RECIPE), encoding="utf-8") as f:
+                save = json.load(f).get("test_save")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if not isinstance(save, str) or not save.strip():
+            continue
+        path = os.path.join(folder, save if save.lower().endswith(".ess") else save + ".ess")
+        if not os.path.isfile(path):
+            out.append(Check("In game", "warn", f"{name}: its test save {save} isn't in {mo2sync.PROFILE}'s saves "
+                                                "(mpm test can't start from it)"))
+            continue
+        try:
+            needed = savegame.plugins(path)
+        except (OSError, savegame.Unreadable) as e:
+            out.append(Check("In game", "warn", f"{name}: its test save {save} can't be read ({e})"))
+            continue
+        if on is None:
+            on = plugins_on(m, game_dir)
+        off = [p for p in needed if p.lower() not in on]
+        if off:
+            out.append(Check("In game", "warn", f"{name}: its test save needs {', '.join(off)}, not on in "
+                                                f"{mo2sync.PROFILE}: turn it on, or loading stops at the game's "
+                                                "missing-content question"))
+        else:
+            out.append(Check("In game", "ok", f"{name}: every plugin its test save needs is on"))
+    return out
+
+
 # --- Python add-ons for the builds -----------------------------------------------------------------
 PIP_NAMES = {"PIL": "Pillow", "yaml": "PyYAML", "cv2": "opencv-python", "skimage": "scikit-image"}
 
@@ -337,6 +409,7 @@ def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:
         game_open = False
     return (setup(cfg, m) + _mo2(m) + mo2_live(cfg.mo2, full) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
             + kit_copy(config.KIT_DIR, cfg.kit_repo) + ingame(cfg, m, game_open, health)
+            + test_saves(cfg.mods_repo or "", m, cfg.game_dir)
             + addons(cfg.mods_repo or ""))
 
 

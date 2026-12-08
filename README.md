@@ -91,7 +91,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | The kit | the kit's folder: `mpm.py`, and the code in `mpm\` |
 | Your settings | `mpm.local.json`, in the kit's folder |
 | What every run did | `journal\` in the kit's folder: `journal.jsonl` (one line a run) and `runs\` (all each run printed). Or `py mpm.py journal`, or the studio's Journal |
-| What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record, and their stand-in voices); also `vanilla-reference\` (`mpm vanilla`) and `crashes\` (the details of an error the kit didn't expect) |
+| What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record, and their stand-in voices), `voice-plugin\` (stand-ins for lines built in the CK, `mpm stand-in`); also `vanilla-reference\` (`mpm vanilla`) and `crashes\` (the details of an error the kit didn't expect) |
 | Release zips | `out\` in your moth-priest-mods clone (`release` without `--check`; `--out` puts them elsewhere) |
 | Files `deploy` replaced in MO2 | `backups\` in the kit's folder |
 | The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
@@ -123,6 +123,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
 | have a voice whisper in the player's head, or a dream on a black screen, at a stage | a `(whisper)` or `(dream)` topic in the dialogue text ([how](docs/dialogue.md#whispers-and-dreams)) |
 | hear a quest before its lines are recorded | `py mpm.py dialogue stand-in <mod>`, then `py mpm.py voice` |
+| hear a quest built in the Creation Kit before its lines are recorded | `py mpm.py stand-in <mod>`, then `py mpm.py voice`, then restart the game |
 | write a quest's stages, journal, objectives and their markers, start (from a book, the night, sleep or days) and aliases | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |
 | run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
@@ -188,6 +189,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`dds`](docs/commands.md#dds) | The facts about textures (.dds): size, format, mipmaps, video memory, and copies of the same path in MO2's mods | anywhere; the copies on the PC with MO2 |
 | [`pack`](docs/commands.md#pack) | Packs a mod's loose files into one archive (BSA) named after its plugin, and checks it | anywhere |
 | [`dialogue`](docs/commands.md#dialogue) | Reads a quest's dialogue and its stages written as text, checks them, builds them into the plugin (with Spriggit), lists the lines to record, and speaks stand-in voices for them | check anywhere; build where Spriggit is installed |
+| [`stand-in`](docs/commands.md#stand-in) | Stand-in voices for every line in a plugin built in the Creation Kit, read from its Spriggit text, each in its speaker's voice type | where the plugin's Spriggit text is; Windows' own speech |
 | [`voice`](docs/commands.md#voice) | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the Creation Kit |
 | [`spriggit`](docs/commands.md#spriggit) | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | [`vanilla`](docs/commands.md#vanilla) | Finds files in the game's own archives and copies them out for reference | on the PC with the game |

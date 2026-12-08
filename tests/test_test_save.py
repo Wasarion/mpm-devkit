@@ -115,6 +115,19 @@ class Saves(unittest.TestCase):
                         max(i for i, n in enumerate(names) if n == "game"))     # saved after the steps
         self.assertTrue(os.path.isfile(os.path.join(self.saves, GLADE + ".ess")))
 
+    def test_the_game_keeps_running_in_the_background_while_it_is_made(self):
+        self.recipe(saves={GLADE: GLADE_RECIPE})
+        made = self.game
+        self.fake.answers["game"] = lambda body: (200, {"alwaysActive": False}) \
+            if body.get("action") == "getAlwaysActive" else made(body)
+        code, text = self.run_cli("test-save", "main-quest", GLADE, "--apply")
+        self.assertEqual(code, 0, text)
+        actions = [(b.get("action"), b.get("enabled")) for n, b in self.fake.calls if n == "game"]
+        on, save, off = (actions.index(("setAlwaysActive", True)), actions.index(("save", None)),
+                         actions.index(("setAlwaysActive", False)))
+        self.assertLess(on, save)
+        self.assertLess(save, off)
+
     def test_an_existing_save_is_never_overwritten(self):
         self.recipe(saves={GLADE: GLADE_RECIPE})
         write(os.path.join(self.saves, GLADE + ".ess"), b"the old one")

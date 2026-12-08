@@ -277,10 +277,10 @@ class Tests(unittest.TestCase):
         self.recipe([MOTHS, BOOK], test_save="Save9_test")
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
-        loads = [b for n, b in self.fake.calls if n == "game"]
+        loads = [b for n, b in self.fake.calls if n == "game" and b.get("action") == "load"]
         self.assertEqual(loads, [{"action": "load", "name": "Save9_test"}] * 2)
-        names = self.fake.tools_called()
-        self.assertLess(names.index("game"), names.index("wait"))         # before the test's own steps
+        names = [n if b.get("action") != "load" else "load" for n, b in self.fake.calls]
+        self.assertLess(names.index("load"), names.index("wait"))         # before the test's own steps
         consoles = [b["command"] for n, b in self.fake.calls if n == "console"]
         self.assertIn("epc", consoles)                                     # controls on after the load
         self.assertIn("Save9_test", text)
@@ -289,8 +289,7 @@ class Tests(unittest.TestCase):
         self.with_save_answers()
         self.fake.state = {"playerLoaded": False}
         loaded = []
-        self.fake.answers["game"] = lambda body: (loaded.append(1), self.fake.state.update(playerLoaded=True),
-                                                  (200, {"queued": True}))[-1]
+        self.fake.answers["game"] = lambda body: (404, {"error": "unknown"}) if body.get("action") != "load" else             (loaded.append(1), self.fake.state.update(playerLoaded=True), (200, {"queued": True}))[-1]
         self.recipe([BOOK], test_save="Save9_test")
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
@@ -299,7 +298,7 @@ class Tests(unittest.TestCase):
     def test_no_test_save_loads_nothing(self):
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
-        self.assertNotIn("game", self.fake.tools_called())
+        self.assertNotIn("load", [b.get("action") for n, b in self.fake.calls if n == "game"])
 
     def test_a_test_save_that_asks_a_question(self):
         # a save made with a plugin that is off now stops at the game's "missing content" question

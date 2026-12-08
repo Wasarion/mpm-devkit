@@ -111,6 +111,7 @@ saves the game or deletes a save (recipes that would are refused), and changes n
 its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
 the errors from our mods.
 """
+import contextlib
 import json
 import ntpath
 import os
@@ -1036,6 +1037,30 @@ def ready(db: DevBench, m, needs_loaded: bool = True) -> None:
     state = db.tool("inspect", {"kind": "state"})
     if needs_loaded and not state.get("playerLoaded"):
         raise Refused("the game is running, but no save is loaded: load a save (or a test save) first.")
+
+
+@contextlib.contextmanager
+def keep_running(db: DevBench):
+    """While the tests run, the game keeps running when its window is in the background (DevBench's
+    setAlwaysActive, the game's [General] bAlwaysActive, set live: Skyrim.ini isn't changed). Without it the
+    game pauses whenever another window is in front, and lines and waits stall. Put back afterwards, even
+    when a test fails. A DevBench without it (before 1.39) still runs the tests, with a note."""
+    try:
+        was = db.tool("game", {"action": "getAlwaysActive"}).get("alwaysActive")
+        if was is False:
+            db.tool("game", {"action": "setAlwaysActive", "enabled": True})
+            print("The game keeps running in the background during the tests (put back afterwards).")
+    except Failed:
+        was = None
+        print("This DevBench can't keep the game running in the background: keep the game's window in front.")
+    try:
+        yield
+    finally:
+        if was is False:
+            try:
+                db.tool("game", {"action": "setAlwaysActive", "enabled": False})
+            except Failed as e:
+                print(f"Couldn't put back the game's pause in the background ({e}); restarting the game does.")
 
 
 def _short(options: dict) -> str:

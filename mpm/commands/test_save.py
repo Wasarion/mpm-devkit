@@ -62,7 +62,8 @@ def run(args, cfg) -> int:
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=False)
         out = os.path.join(build.builds_dir(cfg), mod, "test-saves", time.strftime("%Y%m%d-%H%M%S"))
-        made = ingame.make_save(db, args.name, recipe, where, out, ingame.screenshot_dir(cfg, m))
+        with ingame.keep_running(db):
+            made = ingame.make_save(db, args.name, recipe, where, out, ingame.screenshot_dir(cfg, m))
         print(f"Made the test save {args.name}: {made}")
         return 0
     except mo2sync.Refused as e:

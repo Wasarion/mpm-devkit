@@ -216,6 +216,14 @@ Turns each picture into a `.dds` with the same name and all its mipmaps, with Mi
 
 In a recipe: `{"name": "textures", "mpm": ["textures", "{work}/tablet_d.png", "--out", "{out}/textures/x"], "outputs": ["textures/x/tablet_d.dds"]}`.
 
+## `dds`
+
+```
+py mpm.py dds "<MO2 mods>\[WIP] Moth Priest - Duskwing Moth\textures"
+```
+
+The facts about textures, from their headers: size, format, mipmaps, cube map or array, and the video memory each takes. For a texture in a `textures` folder it also lists MO2's mods with a file at the same game path, and whether that copy is byte for byte the same (a different copy wins or loses by MO2's mod order). A folder means every `.dds` in it. It reads only and changes nothing. Idea from t39 (houseCARL): the pixel statistics and PNG previews are not in it yet.
+
 ## `pack`
 
 ```

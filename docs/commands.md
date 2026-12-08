@@ -512,6 +512,22 @@ Supper at Solvig's, with these steps:
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
+## `lint`
+
+```
+py mpm.py lint main-quest            # Bethesda's known bug patterns in the mod's plugin and scripts
+py mpm.py lint main-quest --hints    # and the hints (safer ways), not only how many
+py mpm.py lint --text "<a plugin's Spriggit text>" --scripts "<a folder of .psc>"   # any plugin, e.g. a vanilla quest
+```
+
+Looks for the mistakes the Unofficial Patch (USSEP) had to fix in vanilla quests (we read its fixes to Laid to Rest and to Serana's quests on 8 Dec), in a mod's plugin text (`<mod>/source/spriggit/<plugin>/`, from `mpm spriggit save`) and its script sources (`<mod>/mod/Source/Scripts/`). It also reads the game's own sources (`Data\Source\Scripts`) for the vanilla scripts the plugin attaches. Read only.
+
+- **Problems** (wrong for sure; the command then ends with 1): a script property never filled (None in the game; a property the script checks against `None` is meant to be optional and is left alone), a fragment the plugin runs that its script doesn't have, `SetStage`, `GetStageDone` or `GetStage ==` with a stage the quest doesn't have, a stage number in a vanilla script's properties (`StageToSet`) the quest doesn't have, `x == 1` alone on a line (a comparison where `=` was meant), `(self as Form) as SomeScript`.
+- **Warnings** (very likely wrong): `Event OnUpdate` in a script that never registers itself, `GetRef().RegisterForUpdate` (registers the reference, not the alias), a repeating `RegisterForUpdate` nothing stops, `Delete()` without `Disable()`, `Clear()` on an alias that isn't Optional, an objective that doesn't exist, an empty property of a vanilla script.
+- **Hints**: `TryToEnable`/`TryToMoveTo`/`TryToEvaluatePackage` instead of `GetRef().…` on an alias that may be empty; an OR on the last condition.
+
+Tried on vanilla Laid to Rest, it finds the bugs USSEP fixed or still lists (the mob counter `MobArrived == 1`, `CurrentFollowerFaction` never filled, the OnUpdate scripts nothing registers). The patterns, and where each came from, are in the CK knowledge base ("8 Lessons from other quest mods").
+
 ## `release`
 
 ```

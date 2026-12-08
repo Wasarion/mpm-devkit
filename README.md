@@ -32,7 +32,7 @@ The Moth Priest plugin for MO2 ([moth-priest](https://github.com/Wasarion/moth-p
 - **git and GitHub stay yours.** The kit never commits or pushes: you see the change and commit it yourself.
 - **Your settings stay on your PC.** `mpm.local.json` is ignored by git, so it's never uploaded.
 - **Every run is written down** in the journal (`py mpm.py journal`), so you can always see what ran and what came of it.
-- **`test` never saves the game**, so what a test changes stays in that game session.
+- **`test` never saves the game**, so what a test changes stays in that game session. The one exception is `test-save`, which makes the test saves a mod lists, once each, in new slots only (never over an old save).
 
 ## Start here
 
@@ -119,6 +119,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | test a mod in the running game | `py mpm.py test <mod>` |
+| make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
 | have a voice whisper in the player's head, or a dream on a black screen, at a stage | a `(whisper)` or `(dream)` topic in the dialogue text ([how](docs/dialogue.md#whispers-and-dreams)) |
 | hear a quest before its lines are recorded | `py mpm.py dialogue stand-in <mod>`, then `py mpm.py voice` |
@@ -199,6 +200,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | Command | What it does | Runs where |
 |---|---|---|
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
+| [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 
 ## Settings

@@ -298,37 +298,47 @@ def plugins_on(m, game_dir: str) -> set:
 
 
 def test_saves(repo: str, m, game_dir: str, my_games=None) -> list:
-    """Each mod's test save: found, and every plugin it needs on in Mod Dev."""
+    """Each mod's test saves (its "test_save" and each test's own "save"): found, and every plugin
+    each needs on in Mod Dev. One the mod lists to make ("test_saves") and that isn't made yet says
+    how to make it."""
     out = []
     folder = saves_folder(m, my_games)
     on = None
     for name in mod_folders(repo) if repo and os.path.isdir(repo) else []:
         try:
             with open(os.path.join(repo, name, build.RECIPE), encoding="utf-8") as f:
-                save = json.load(f).get("test_save")
-        except (OSError, ValueError, AttributeError):
+                data = json.load(f)
+        except (OSError, ValueError):
             continue
-        if not isinstance(save, str) or not save.strip():
+        if not isinstance(data, dict):
             continue
-        path = os.path.join(folder, save if save.lower().endswith(".ess") else save + ".ess")
-        if not os.path.isfile(path):
-            out.append(Check("In game", "warn", f"{name}: its test save {save} isn't in {mo2sync.PROFILE}'s saves "
-                                                "(mpm test can't start from it)"))
-            continue
-        try:
-            needed = savegame.plugins(path)
-        except (OSError, savegame.Unreadable) as e:
-            out.append(Check("In game", "warn", f"{name}: its test save {save} can't be read ({e})"))
-            continue
-        if on is None:
-            on = plugins_on(m, game_dir)
-        off = [p for p in needed if p.lower() not in on]
-        if off:
-            out.append(Check("In game", "warn", f"{name}: its test save needs {', '.join(off)}, not on in "
-                                                f"{mo2sync.PROFILE}: turn it on, or loading stops at the game's "
-                                                "missing-content question"))
-        else:
-            out.append(Check("In game", "ok", f"{name}: every plugin its test save needs is on"))
+        wanted = []
+        for save in [data.get("test_save")] + [t.get("save") for t in data.get("tests") or [] if isinstance(t, dict)]:
+            if isinstance(save, str) and save.strip() and save not in wanted:
+                wanted.append(save)
+        to_make = data.get("test_saves") if isinstance(data.get("test_saves"), dict) else {}
+        for save in wanted:
+            path = os.path.join(folder, save if save.lower().endswith(".ess") else save + ".ess")
+            if not os.path.isfile(path):
+                how = (f": make it with py mpm.py test-save {name} {save} --apply" if save in to_make
+                       else " (mpm test can't start from it)")
+                out.append(Check("In game", "warn", f"{name}: its test save {save} isn't in {mo2sync.PROFILE}'s saves{how}"))
+                continue
+            try:
+                needed = savegame.plugins(path)
+            except (OSError, savegame.Unreadable) as e:
+                out.append(Check("In game", "warn", f"{name}: its test save {save} can't be read ({e})"))
+                continue
+            if on is None:
+                on = plugins_on(m, game_dir)
+            off = [p for p in needed if p.lower() not in on]
+            label = "its test save" if len(wanted) == 1 else f"its test save {save}"
+            if off:
+                out.append(Check("In game", "warn", f"{name}: {label} needs {', '.join(off)}, not on in "
+                                                    f"{mo2sync.PROFILE}: turn it on, or loading stops at the game's "
+                                                    "missing-content question"))
+            else:
+                out.append(Check("In game", "ok", f"{name}: every plugin {label} needs is on"))
     return out
 
 

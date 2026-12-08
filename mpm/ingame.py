@@ -62,6 +62,20 @@ the test fails and says so (turn the plugin back on in Mod Dev, or make a new te
 
     {"test_save": "Save9_00000000_1_...", "tests": [...]}
 
+A test may start from a save of its own instead ("save": "MPM_C-Glade" on the test), for a test that
+would otherwise spend minutes getting to its place (plan t44, C1).
+
+Making test saves (mpm test-save, 8 Dec): the one time the kit saves the game, and only the saves a
+mod's mod.json lists, each once, in a new slot:
+
+    {"test_saves": {"MPM_C-Glade": {"from": "Save9_...", "note": "stage 39 done, by the Glade, noon",
+                                    "steps": [...the same steps as a test's...]}}}
+
+It loads "from" (default: the mod's "test_save"), runs the steps (a failed one saves nothing), then
+saves under the name. Names start with MPM_ (letters, digits, - and _ after it), so they never meet the
+game's own Save, Quicksave and Autosave slots, and a name that is already a save is refused: an old
+save is never written over. The steps themselves can't save, as in any test.
+
 A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
 text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
 
@@ -113,6 +127,9 @@ from .build import RECIPE      # mod.json: the tests are in it too
 DEFAULT_URL = config.DEFAULT_DEVBENCH
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
 SAVE_LOAD_SECONDS = 120.0   # how long a test save may take to load
+SAVE_WRITE_WAIT = 60.0      # how long a new test save may take to appear on disk
+SAVE_NAME = re.compile(r"^MPM_[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+SAVE_RECIPE_KEYS = {"from", "note", "steps"}
 IMAGES = (".png", ".bmp", ".jpg", ".jpeg", ".dds")
 COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
@@ -412,6 +429,8 @@ def load_tests(folder: str) -> list:
         if name in names:
             _bad(f"two tests are called '{name}'")
         names.add(name)
+        if "save" in test and (not isinstance(test["save"], str) or not test["save"].strip()):
+            _bad(f"test '{name}': \"save\" is the name of a save in the Mod Dev profile to start from, like \"MPM_C-Glade\"")
         if save and isinstance(test, dict):
             test.setdefault("save", save)
         if not isinstance(test.get("steps"), list):
@@ -434,6 +453,37 @@ def load_tests(folder: str) -> list:
                     if alias not in forms:
                         _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
     return tests
+
+
+def load_test_saves(folder: str) -> dict:
+    """The test saves a mod's mod.json lists to make ("test_saves"), checked: {name: recipe}, each
+    recipe with its "from" (default: the mod's "test_save"), "note" and "steps"."""
+    path = os.path.join(folder, RECIPE)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError:
+        raise Refused(f"{os.path.basename(folder)} has no {RECIPE}") from None
+    except ValueError as e:
+        _bad(f"isn't valid JSON ({e})")
+    saves = data.get("test_saves", {}) if isinstance(data, dict) else None
+    if not isinstance(saves, dict):
+        _bad("\"test_saves\" is {\"MPM_<name>\": {\"from\": ..., \"note\": ..., \"steps\": [...]}}")
+    out = {}
+    for name, recipe in saves.items():
+        if not SAVE_NAME.match(name):
+            _bad(f"the test save name {name!r} must be MPM_ and then letters, digits, - or _ (like \"MPM_C-Glade\"), "
+                 "so it never meets the game's own Save, Quicksave and Autosave slots")
+        if not isinstance(recipe, dict) or set(recipe) - SAVE_RECIPE_KEYS or not isinstance(recipe.get("steps"), list):
+            _bad(f"test save {name}: it has \"steps\" (a list, as a test's), and may have \"from\" and \"note\"")
+        start = recipe.get("from", data.get("test_save"))
+        if not isinstance(start, str) or not start.strip():
+            _bad(f"test save {name}: \"from\" names the save to start from (or the mod has a \"test_save\")")
+        if "note" in recipe and not isinstance(recipe["note"], str):
+            _bad(f"test save {name}: \"note\" is text: what the save is for")
+        _check_test_steps(f"test save {name}", recipe["steps"])
+        out[name] = {"from": start, "note": recipe.get("note", ""), "steps": recipe["steps"]}
+    return out
 
 
 def _dialogue_tests(folder: str, settings) -> list:
@@ -1065,6 +1115,32 @@ def load_save(db: DevBench, name: str) -> str:
                          f"is it a save of the {mo2sync.PROFILE} profile?)")
     db.tool("console", {"command": "epc", "capture": True})
     return f"loaded the test save {name}"
+
+
+def save_file(folder: str, name: str) -> str:
+    return os.path.join(folder, name + ".ess")
+
+
+def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir: str, shots: str) -> str:
+    """Loads the recipe's "from", runs its steps and saves the game under `name`, in a new slot only.
+    The one place the kit saves the game (mpm test-save)."""
+    if not SAVE_NAME.match(name):
+        raise Refused(f"{name!r} isn't a test save name (MPM_...)")
+    if os.path.exists(save_file(saves_folder, name)):
+        raise Refused(f"{name} is a save already ({save_file(saves_folder, name)}): an old save is never written over")
+    test = {"name": f"make {name}", "save": recipe["from"], "steps": recipe["steps"]}
+    if not run_test(db, test, out_dir, shots):
+        raise Failed(f"a step failed, so {name} was not saved")
+    if os.path.exists(save_file(saves_folder, name)):      # looked at again, just before saving
+        raise Refused(f"{name} appeared while the steps ran: not saved over it")
+    db.tool("game", {"action": "save", "name": name})
+    deadline = time.monotonic() + SAVE_WRITE_WAIT
+    while not os.path.isfile(save_file(saves_folder, name)):
+        if time.monotonic() > deadline:
+            raise Failed(f"the game was asked to save {name}, but it didn't appear in {saves_folder} "
+                         f"within {SAVE_WRITE_WAIT:.0f} s")
+        time.sleep(0.5)
+    return save_file(saves_folder, name)
 
 
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:

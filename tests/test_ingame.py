@@ -95,8 +95,8 @@ class Tests(unittest.TestCase):
         self.log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
         write(self.log, "[12/05/2026 - 08:00:00PM] Papyrus log opened (PC)\n")
 
-    def recipe(self, tests, build=None):
-        data = {"tests": tests}
+    def recipe(self, tests, build=None, **more):
+        data = {"tests": tests, **more}
         if build:
             data["build"] = build
         with open(os.path.join(self.moth, "mod.json"), "w", encoding="utf-8") as f:
@@ -261,6 +261,79 @@ class Tests(unittest.TestCase):
         self.assertNotIn("someone else", text)
 
     # --- recipes -----------------------------------------------------------------------------------
+    # --- starting each test from a save ----------------------------------------------------------
+    def with_save_answers(self, menus=None):
+        """The game loads a save and comes back to the world; menus is what menu list answers meanwhile."""
+        self.fake.answers["game"] = lambda body: (200, {"queued": True})
+        self.fake.answers["console"] = lambda body: (200, {"queued": True})
+        menus = list(menus or [])
+        self.fake.answers["menu"] = lambda body: (200, menus.pop(0) if menus and body.get("action") == "list"
+                                                   else {"messageBoxOpen": False, "openMenus": ["HUD Menu"]})
+
+    def test_each_test_starts_from_the_test_save(self):
+        # In a new game made with coc, our Run Once quest didn't start again after resetquest
+        # (8 Dec): each test loads the same save first, so every test finds the quest as the save has it.
+        self.with_save_answers()
+        self.recipe([MOTHS, BOOK], test_save="Save9_test")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        loads = [b for n, b in self.fake.calls if n == "game"]
+        self.assertEqual(loads, [{"action": "load", "name": "Save9_test"}] * 2)
+        names = self.fake.tools_called()
+        self.assertLess(names.index("game"), names.index("wait"))         # before the test's own steps
+        consoles = [b["command"] for n, b in self.fake.calls if n == "console"]
+        self.assertIn("epc", consoles)                                     # controls on after the load
+        self.assertIn("Save9_test", text)
+
+    def test_with_a_test_save_the_game_may_be_at_its_main_menu(self):
+        self.with_save_answers()
+        self.fake.state = {"playerLoaded": False}
+        loaded = []
+        self.fake.answers["game"] = lambda body: (loaded.append(1), self.fake.state.update(playerLoaded=True),
+                                                  (200, {"queued": True}))[-1]
+        self.recipe([BOOK], test_save="Save9_test")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(loaded, [1])
+
+    def test_no_test_save_loads_nothing(self):
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("game", self.fake.tools_called())
+
+    def test_a_test_save_that_asks_a_question(self):
+        # a save made with a plugin that is off now stops at the game's "missing content" question
+        self.with_save_answers()
+
+        def menu(body):
+            if body.get("action") == "describe":
+                return 200, {"messageBoxOpen": True, "bodyText": "This save relies on missing content.\n\nTest.esp",
+                             "buttons": ["Yes", "No"]}
+            return 200, {"messageBoxOpen": True, "openMenus": ["Main Menu", "MessageBoxMenu"]}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("missing content", text)
+        self.assertNotIn("readBook", json.dumps([b for n, b in self.fake.calls if n == "menu"]))
+
+    def test_a_test_save_that_never_loads(self):
+        self.with_save_answers()
+        self.fake.answers["menu"] = lambda body: (200, {"messageBoxOpen": False, "openMenus": ["Main Menu"]})
+        self.recipe([BOOK], test_save="Save9_test")
+        with mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.5):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("main menu", text)
+
+    def test_a_test_save_must_be_a_name(self):
+        for bad in (3, "", ["Save9"]):
+            with self.subTest(bad=bad):
+                self.recipe([BOOK], test_save=bad)
+                code, text = self.run_cli("moth", "--list")
+                self.assertEqual(code, 2, text)
+                self.assertIn("test_save", text)
+
     def test_no_tests(self):
         self.recipe([], build=[{"name": "x", "run": ["x"]}])
         code, text = self.run_cli("moth")

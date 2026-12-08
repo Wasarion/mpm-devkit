@@ -37,7 +37,7 @@ def run(args, cfg) -> int:
         m = mo2sync.instance_mo2(cfg)
         db = ingame.DevBench(cfg.devbench)
         ingame.check_live_profile(mo2live.find(cfg.mo2))
-        ingame.ready(db, m)
+        ingame.ready(db, m, needs_loaded=not all(t.get("save") for t in chosen))
         shots = ingame.screenshot_dir(cfg, m)
         out = os.path.join(build.builds_dir(cfg), mod, "tests", time.strftime("%Y%m%d-%H%M%S"))
         log = papyrus_log.log_path()

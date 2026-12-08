@@ -52,6 +52,16 @@ Time and place steps (probed in the game on 7 Dec, with Solvig's day):
   Sitting and sleeping only read true for someone loaded: the player must be near them, where a
   player could stand (a player.moveto into someone's house at night is trespassing, as in the game).
 
+Starting each test from a save (8 Dec): "test_save" in mod.json names a save in the Mod Dev
+profile, and each test loads it first, then turns the player's controls on (epc). So every test finds
+the quest as the save has it: in a new game made with coc (8 Dec), our Run Once quest didn't start
+again after a test's resetquest, and every test after the first failed. The save itself is never changed.
+A save made while a plugin was on that is off now stops at the game's "missing content" question:
+the kit answers No (never Yes: that opens the game's mod shop, Creations, which we never use), and
+the test fails and says so (turn the plugin back on in Mod Dev, or make a new test save).
+
+    {"test_save": "Save9_00000000_1_...", "tests": [...]}
+
 A mod with dialogue written as text (mpm/dialogue.py) also gets a test per line, made from the
 text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
 
@@ -82,6 +92,7 @@ from .build import RECIPE      # mod.json: the tests are in it too
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
+SAVE_LOAD_SECONDS = 120.0   # how long a test save may take to load
 IMAGES = (".png", ".bmp", ".jpg", ".jpeg", ".dds")
 COMPARE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$")
 FORM = re.compile(r"\{(\w+)\}")
@@ -297,6 +308,9 @@ def load_tests(folder: str) -> list:
         tests = tests + _stage_tests(folder)
     if not isinstance(tests, list) or not tests:
         _bad("has no \"tests\" yet: a list of tests, each with a \"name\" and \"steps\"")
+    save = data.get("test_save") if isinstance(data, dict) else None
+    if save is not None and (not isinstance(save, str) or not save.strip()):
+        _bad("\"test_save\" is the name of a save in the Mod Dev profile, like \"Save9_00000000_1_...\"")
     names = set()
     for test in tests:
         if not isinstance(test, dict) or not isinstance(test.get("name"), str) or not test["name"]:
@@ -305,6 +319,8 @@ def load_tests(folder: str) -> list:
         if name in names:
             _bad(f"two tests are called '{name}'")
         names.add(name)
+        if save and isinstance(test, dict):
+            test.setdefault("save", save)
         if not isinstance(test.get("steps"), list):
             _bad(f"test '{name}' needs \"steps\": a list")
         forms = test.get("forms", {})
@@ -729,15 +745,16 @@ def check_live_profile(link) -> None:
                       f"Switch MO2 to {mo2sync.PROFILE}, start the game from it and load a save.")
 
 
-def ready(db: DevBench, m) -> None:
-    """Refuses unless MO2 has Mod Dev open and the game, with DevBench, has a save loaded."""
+def ready(db: DevBench, m, needs_loaded: bool = True) -> None:
+    """Refuses unless MO2 has Mod Dev open and the game, with DevBench, has a save loaded
+    (needs_loaded False: every test loads its own test save, so the main menu will do)."""
     selected = m.selected_profile() if m else None
     if selected != mo2sync.PROFILE:
         raise Refused(f"MO2 has the '{selected}' profile open: tests run in {mo2sync.PROFILE} only. "
                       f"Switch MO2 to {mo2sync.PROFILE}, start the game from it and load a save.")
     db.health()
     state = db.tool("inspect", {"kind": "state"})
-    if not state.get("playerLoaded"):
+    if needs_loaded and not state.get("playerLoaded"):
         raise Refused("the game is running, but no save is loaded: load a save (or a test save) first.")
 
 
@@ -782,13 +799,47 @@ def folder_name(name: str) -> str:
     return re.sub(r'[/\\*?"<>|]', "-", name).rstrip(". ")
 
 
+def load_save(db: DevBench, name: str) -> str:
+    """Loads a test save and waits until the player stands in the world with controls on.
+    Fails when the game stops at a question (a plugin the save needs is off) or stays at its main menu."""
+    db.tool("game", {"action": "load", "name": name})
+    end = time.monotonic() + SAVE_LOAD_SECONDS
+    menus = []
+    while True:
+        time.sleep(min(2.0, SAVE_LOAD_SECONDS / 4))
+        answer = db.tool("menu", {"action": "list"})
+        menus = answer.get("openMenus") or []
+        if answer.get("messageBoxOpen"):
+            box = db.tool("menu", {"action": "describe"})
+            text = " ".join((box.get("bodyText") or "a question").split())
+            buttons = box.get("buttons") or []
+            if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
+                db.tool("menu", {"action": "accept", "index": buttons.index("No")})
+            raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
+                         f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
+        if "Loading Menu" not in menus and "Main Menu" not in menus                 and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):
+            break
+        if time.monotonic() > end:
+            where = "at its main menu" if "Main Menu" in menus else "still loading"
+            raise Failed(f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s (the game is {where}: "
+                         f"is it a save of the {mo2sync.PROFILE} profile?)")
+    db.tool("console", {"command": "epc", "capture": True})
+    return f"loaded the test save {name}"
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
     record = record or _NoRecord()
-    record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0))
+    record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0)
+                      + (1 if test.get("save") else 0))
     forms = {}
     try:
+        if test.get("save"):
+            record.step(f"load the test save {test['save']}")
+            shown = load_save(db, test["save"])
+            print(f"  0. {shown}")
+            record.ok(shown)
         if test.get("forms"):
             record.step("find " + ", ".join(test["forms"]))
         for alias, (plugin, object_id) in test.get("forms", {}).items():

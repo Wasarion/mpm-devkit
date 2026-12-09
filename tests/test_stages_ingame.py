@@ -164,6 +164,24 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(text.strip().splitlines()[-1].startswith("4 passed, 0 failed"), text)
 
+    def test_a_quest_built_in_the_ck_can_turn_them_off(self):
+        # "stage_tests": false in mod.json: the quest is built in the Creation Kit, and stages.md is only
+        # its draft (main-quest since 7 Dec), so tests made from it test the draft, not the plugin
+        with open(os.path.join(self.repo, "main-quest", "mod.json"), "w", encoding="utf-8") as f:
+            json.dump({"build": [], "stage_tests": False,
+                       "tests": [{"name": "its own", "steps": [{"tool": "console", "args": {"command": "tgm"}}]}]}, f)
+        code, text = self.run_cli("main-quest", "--list")
+        self.assertEqual(code, 0, text)
+        self.assertIn("main-quest: 1 test(s)", text)
+        self.assertNotIn("objective 20 shows", text)
+
+    def test_the_switch_must_be_true_or_false(self):
+        with open(os.path.join(self.repo, "main-quest", "mod.json"), "w", encoding="utf-8") as f:
+            json.dump({"build": [], "stage_tests": "no"}, f)
+        code, text = self.run_cli("main-quest", "--list")
+        self.assertEqual(code, 2, text)
+        self.assertIn("stage_tests", text)
+
     def test_a_quest_without_its_fragments_fails(self):
         self.quest.fragments = False
         code, text = self.run_cli("main-quest")

@@ -320,6 +320,48 @@ class Tests(unittest.TestCase):
         self.assertIn({"action": "accept", "index": 1}, menus)
         self.assertNotIn({"action": "accept", "index": 0}, menus)
 
+    def test_the_achievements_question_is_answered_yes(self):
+        # 9 Dec: a test save made by mpm test-save stops at "Creations are currently loaded. Note:
+        # Achievements are disabled. Do you wish to continue loading this save?". Yes only goes on
+        # loading (No cancels it); Wasarion: "Change the rule", for this question only
+        self.with_save_answers()
+        state = {"open": True}
+
+        def menu(body):
+            if body.get("action") == "accept":
+                state["open"] = False
+                return 200, {"accepted": True}
+            if body.get("action") == "describe":
+                return 200, {"messageBoxOpen": True, "buttons": ["Yes", "No"], "bodyText":
+                             "Creations are currently loaded. Note: Achievements are disabled. "
+                             "Do you wish to continue loading this save?"}
+            if state["open"]:
+                return 200, {"messageBoxOpen": True, "openMenus": ["Loading Menu", "MessageBoxMenu"]}
+            return 200, {"messageBoxOpen": False, "openMenus": ["HUD Menu"]}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        menus = [b for n, b in self.fake.calls if n == "menu"]
+        self.assertIn({"action": "accept", "index": 0}, menus)        # Yes
+        self.assertNotIn({"action": "accept", "index": 1}, menus)
+
+    def test_a_question_that_only_looks_like_it_is_still_no(self):
+        # the missing-content question stays No, even if it mentions achievements
+        self.with_save_answers()
+
+        def menu(body):
+            if body.get("action") == "describe":
+                return 200, {"messageBoxOpen": True, "buttons": ["Yes", "No"], "bodyText":
+                             "This save relies on missing content. Achievements are disabled. Continue?"}
+            return 200, {"messageBoxOpen": True, "openMenus": ["Main Menu", "MessageBoxMenu"]}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        menus = [b for n, b in self.fake.calls if n == "menu"]
+        self.assertNotIn({"action": "accept", "index": 0}, menus)
+
     def test_a_test_save_that_never_loads(self):
         self.with_save_answers()
         self.fake.answers["menu"] = lambda body: (200, {"messageBoxOpen": False, "openMenus": ["Main Menu"]})

@@ -59,6 +59,9 @@ again after a test's resetquest, and every test after the first failed. The save
 A save made while a plugin was on that is off now stops at the game's "missing content" question:
 the kit answers No (never Yes: that opens the game's mod shop, Creations, which we never use), and
 the test fails and says so (turn the plugin back on in Mod Dev, or make a new test save).
+The one question it answers Yes is "Creations are currently loaded. Note: Achievements are disabled.
+Do you wish to continue loading this save?" (seen 9 Dec on a save mpm test-save made): Yes only goes on
+loading, No would cancel it (Wasarion: "Change the rule", for this question only).
 
     {"test_save": "Save9_00000000_1_...", "tests": [...]}
 
@@ -1119,6 +1122,15 @@ def folder_name(name: str) -> str:
     return re.sub(r'[/\\*?"<>|]', "-", name).rstrip(". ")
 
 
+def is_achievements_question(text: str) -> bool:
+    """The game's "Creations are currently loaded. Note: Achievements are disabled. Do you wish to
+    continue loading this save?": Yes only goes on loading (No cancels it), so the kit answers Yes to
+    this one question (Wasarion, 9 Dec). Any question about missing content stays No."""
+    low = " ".join(text.lower().split())
+    return ("achievements are disabled" in low and "continue loading this save" in low
+            and "missing" not in low)
+
+
 def load_save(db: DevBench, name: str) -> str:
     """Loads a test save and waits until the player stands in the world with controls on.
     Fails when the game stops at a question (a plugin the save needs is off) or stays at its main menu."""
@@ -1133,6 +1145,9 @@ def load_save(db: DevBench, name: str) -> str:
             box = db.tool("menu", {"action": "describe"})
             text = " ".join((box.get("bodyText") or "a question").split())
             buttons = box.get("buttons") or []
+            if is_achievements_question(text) and "Yes" in buttons:
+                db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
+                continue
             if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
                 db.tool("menu", {"action": "accept", "index": buttons.index("No")})
             raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "

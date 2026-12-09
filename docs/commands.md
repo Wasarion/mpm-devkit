@@ -283,7 +283,7 @@ Stand-in voices for a plugin built in the Creation Kit. It reads the lines from 
 Each line's voice type comes from who says it, the first of:
 1. the line's Speaker (a scene line can name one: Velenne's lines in the dusk scene);
 2. one GetIsID condition that must be true: the NPC it names (Luna's motto; Urag, Farengar and Lami);
-3. the scene that says the line's topic: its actor's quest alias, filled by a forced reference or a unique actor (Luna's lines in the dusk scene).
+3. the scene that says the line's topic: its actor's quest alias, filled by a forced reference or a unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Brother Ulpius in the ambush scene).
 
 Then that NPC's voice type. Our NPCs and voice types come from the plugin's text; a vanilla one is read from its master in the game's `Data` folder. A line with no single speaker, like the town's line that anyone in Morthal says, is skipped and listed with the reason (it needs a file per voice type; that's for when the voices are decided). A recording is never replaced, and a stand-in is only spoken again when its text changed (or with `--force`). `--plugin` picks the plugin when a mod has several; `--out` puts the files elsewhere.
 

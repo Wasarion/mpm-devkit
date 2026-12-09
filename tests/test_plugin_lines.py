@@ -119,6 +119,21 @@ class Lines(unittest.TestCase):
         self.assertEqual(x.speaker, "MPM_MQ_Luna")
         self.assertEqual(x.file, "MPM_MQ_Quest__000000AE_1")
 
+    def test_a_scene_line_said_by_an_actor_the_quest_creates(self):
+        # Ulpius (C6): his alias is filled by "Create Reference to Object", which names his NPC, not a placed one
+        self.f.put("Quests/MPM_MQ_Ambush - 0000E0_x.yaml",
+                   f"FormKey: {fk(0xE0)}\nEditorID: MPM_MQ_Ambush\nAliases:\n- ID: 13\n  Name: Ulpius\n"
+                   f"  CreateReferenceToObject:\n    Object: {fk(0xD7)}\n    AliasID: 14\n    Create: In\n  VoiceTypes: Null\n")
+        self.f.put("Npcs/MPM_MQ_Ulpius - 0000D7_x.yaml",
+                   f"FormKey: {fk(0xD7)}\nEditorID: MPM_MQ_Ulpius\nVoice: 013AE0:Skyrim.esm\n")
+        self.f.put("Scenes/MPM_MQ_AmbushScene - 0000E3_x.yaml",
+                   f"FormKey: {fk(0xE3)}\nEditorID: MPM_MQ_AmbushScene\nActions:\n- Name: ''\n  ActorID: 13\n"
+                   f"  Topic: {fk(0xE4)}\nQuest: {fk(0xE0)}\n")
+        self.f.topic(0xE4, None, f"FormKey: {fk(0xE5)}\nResponses:\n" + response(1, "Stand aside.") + "Speaker: Null\n", info=0xE5)
+        lines, _ = plugin_lines.lines(self.f.text, self.f.data)
+        said = [(x.speaker, x.voice_type) for x in lines if x.text == "Stand aside."]
+        self.assertEqual(said, [("MPM_MQ_Ulpius", "MaleOrc")])         # 013AE0 in the made-up Skyrim.esm
+
     def test_a_line_with_a_getisid_condition(self):
         x = self.by_text["Moths fly at night: lay whispers in our dreams."]     # the quotes come off
         self.assertEqual(x.voice_type, "FemaleYoungEager")

@@ -9,7 +9,7 @@ Who says a line (the first that applies):
 1. its Speaker (a scene line can name one: Velenne's lines, B5);
 2. one GetIsID condition that must be true (== 1): the NPC it names (Luna's motto; a vanilla scholar);
 3. the scene that says its topic: the action's actor is a quest alias, filled by a forced reference or a
-   unique actor (Luna's lines in the dusk scene).
+   unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Ulpius, C6).
 A line with none of these (anyone in a faction, the town's line) has no single speaker: it's skipped,
 and says so. The speaker's voice type is their NPC's Voice. Records of our plugin come from its text;
 a vanilla NPC or voice type is read from its master in the game's Data folder (only the NPC_ and VTYP
@@ -191,6 +191,10 @@ class PluginText:
             for n, item in enumerate(_items(text, "Aliases")):
                 aid = _field(item, "ID")
                 fill = _field(item, "ForcedReference") or _field(item, "UniqueActor")
+                # "Create Reference to Object" names the NPC the quest creates on the line under it, as its Object
+                created = re.search(r"^CreateReferenceToObject:\n  Object: (.+)$", item, re.M)
+                if not fill and created:
+                    fill = created.group(1)
                 aliases[int(aid) if aid is not None else 0] = fill
             self.quests[top.get("FormKey")] = (top.get("EditorID", ""), aliases)
         for sub in ("Cells", "Worldspaces"):
@@ -296,7 +300,7 @@ def lines(folder: str, data_dir: str = "") -> tuple:
                     scene_quest, actor = text.scene_actor[topic_key]
                     fill = text.quests.get(scene_quest, ("", {}))[1].get(actor)
                     speaker = text.placed.get(fill, fill) if fill and fill != "Null" else None
-                    why = f"the scene's actor (alias {actor}) has no forced reference or unique actor"
+                    why = f"the scene's actor (alias {actor}) has no forced reference, unique actor or created reference"
                 else:
                     speaker = None
                     why = "no single speaker (no Speaker, no GetIsID, no scene): a line for many, e.g. a whole town"

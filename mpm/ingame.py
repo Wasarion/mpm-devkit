@@ -85,7 +85,8 @@ text (mpm/dialogue_tests.py), when its mod.json says where each speaker stands:
 
 A quest's stage table in the same folder (dialogue/stages.md, mpm/stages.py) gets a test per stage
 with an objective or an end, with nothing in mod.json: the objective shows, the earlier ones are
-done, the quest completes or fails (mpm/dialogue_tests.py, stage_tests).
+done, the quest completes or fails (mpm/dialogue_tests.py, stage_tests). "stage_tests": false in mod.json
+turns them off, for a quest built in the Creation Kit whose stages.md is only the draft it began from.
 
 Steps that wait for the game (8 Dec, from B5 and B6; the game moves on by itself, so a fixed pause is
 either too short or too long):
@@ -415,7 +416,11 @@ def load_tests(folder: str) -> list:
         if not isinstance(tests, list):
             _bad("\"tests\" is a list of tests, each with a \"name\" and \"steps\"")
         tests = tests + _dialogue_tests(folder, data["dialogue"])
-    if isinstance(tests, list):
+    switch = data.get("stage_tests", True) if isinstance(data, dict) else True
+    if not isinstance(switch, bool):
+        _bad("\"stage_tests\" is true or false (false: no tests made from dialogue/stages.md, for a quest "
+             "built in the Creation Kit whose stages.md is only its draft)")
+    if isinstance(tests, list) and switch:
         tests = tests + _stage_tests(folder)
     if not isinstance(tests, list) or not tests:
         _bad("has no \"tests\" yet: a list of tests, each with a \"name\" and \"steps\"")

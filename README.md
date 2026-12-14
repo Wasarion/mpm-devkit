@@ -203,6 +203,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | Command | What it does | Runs where |
 |---|---|---|
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
+| [`snapshot`](docs/commands.md#snapshot) | Takes a snapshot of our quests (stages, objectives, aliases), the player's items and magic effects in the running game, only reading; and says in plain words what changed between two. Tests can do it too | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
 | [`lint`](docs/commands.md#lint) | Looks for Bethesda's known bug patterns (the ones USSEP fixes) in a mod's plugin text and scripts: properties never filled, stages and fragments that don't exist, updates nothing registers or stops | where the plugin's Spriggit text is |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
@@ -236,5 +237,7 @@ The checks for the Creation Kit's quiet changes (added masters, the header's nex
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
 
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
+
+Game snapshots (`mpm snapshot`, the `snapshot` test step, `mpm/snapshot.py`) follow the ideas of `game_snapshot.py` in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): a snapshot before and after, refused while a save loads, and a comparison that ignores what always changes. Written again for the kit; no code was copied.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

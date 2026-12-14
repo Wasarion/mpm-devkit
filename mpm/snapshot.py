@@ -1,0 +1,393 @@
+"""Game snapshots: what our quests, the player's things and their magic effects are now, read from the
+running game through DevBench, and what changed between two of them, in plain words.
+
+A snapshot only reads (DevBench's inspect, menu list, Papyrus getters and the console's sqv). It never
+saves the game and changes nothing in it. A snapshot is refused, and nothing is written, while the game
+is loading or at its main menu, with no player loaded, or when a load starts while it is being taken:
+a half snapshot would say "nothing changed" where something did.
+
+What one holds (JSON, schema 1):
+    taken       "2026-12-14 21:30:00"
+    quests      per quest asked for (its editor ID, or a form ID):
+        running, completed   Quest.IsRunning / IsCompleted
+        stage                Quest.GetStage
+        stages_done          {"10": true, "58": false}: Quest.GetStageDone for each stage asked for
+        objectives           {"10": "completed", "20": "shown"}: from DevBench's journal (inspect quests),
+                             found by the quest's form ID (Form.GetFormID); only the objectives the journal has
+        aliases              {"Courier": "'Jonna' (0001AA62)", "Book": ""} ("" = empty), read from the console's
+                             sqv; None when its answer had no alias list the kit could read
+    items       the player's inventory (inspect inventory): {form ID: {"name", "count"}}
+    effects     the player's active magic effects (inspect effects): {"spell / effect": how many}
+
+Which readings were seen in the game: GetStage and GetStageDone (the "stage" test step, 8 Dec); IsRunning,
+IsCompleted and menu list's "Loading Menu" (the tests made from stages.md and loading test saves). Not yet:
+the inspect quests/inventory/effects answers (their fields are from DevBench's own description of the tool),
+GetFormID matched against the journal's form IDs, the layout of sqv's alias lines (read loosely here), and
+/api/health's "lastLifecycle".
+
+In a test (mod.json), a "snapshot" step takes one, and one with "since" compares it with an earlier one:
+    {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}}
+    ...the steps being tested...
+    {"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": true}
+"quests" is a list of quests, or each quest with the stages to check as done; "since" takes the same quests
+as the earlier snapshot. "changes" must each be found among the changes (whole words, case and ":" don't
+count); "only": true fails on any other change ("changes": [] with "only": true: nothing may change).
+
+The idea (a snapshot before and after, refusing one taken during a load, a diff that ignores what always
+changes, such as an effect's elapsed time) comes from game_snapshot.py in WingedGuardian's
+skyrim-ai-assistant-toolkit v4.5.0 (MIT License), https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit.
+This is our own code, written again for the kit's tests: no code was copied.
+"""
+import json
+import os
+import re
+import time
+
+SCHEMA = 1
+READ_TOOLS = {"inspect", "papyrus", "menu", "console"}
+READ_FUNCTIONS = {"GetStage", "GetStageDone", "IsRunning", "IsCompleted", "GetFormID"}
+NOT_LOADED_MENUS = ("Loading Menu", "Main Menu")
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$")
+STEP_KEYS = {"snapshot", "quests", "since", "changes", "only"}
+# the game's objective states (CommonLibSSE's QUEST_OBJECTIVE_STATE), when DevBench gives a number
+OBJECTIVE_STATES = {0: "dormant", 1: "shown", 2: "completed", 3: "completed", 4: "failed", 5: "failed"}
+EMPTY_ALIAS = re.compile(r"^\(?\s*(none|empty|null|<none>)?\s*\)?$", re.I)
+
+
+class Problem(Exception):
+    """A snapshot that can't be written, read or compared."""
+
+
+class NotReady(Problem):
+    """The game isn't in a state to read a whole snapshot from."""
+
+
+# --- reading the game ------------------------------------------------------------------------------------
+def _read(db, name: str, options: dict) -> dict:
+    """Every call a snapshot makes goes through here: only reading calls get through."""
+    if name not in READ_TOOLS or (name == "menu" and options.get("action") != "list") \
+            or (name == "console" and not options.get("command", "").startswith("sqv ")) \
+            or (name == "papyrus" and options.get("function") not in READ_FUNCTIONS):
+        raise Problem(f"a snapshot only reads; {name} {options} isn't reading")
+    answer = db.tool(name, options)
+    return answer if isinstance(answer, dict) else {}
+
+
+def _quest_call(db, quest: str, function: str, *args):
+    call = {"action": "call", "script": "Quest" if function != "GetFormID" else "Form", "function": function,
+            "self": {"form": quest}}
+    if args:
+        call["args"] = list(args)
+    return _read(db, "papyrus", call).get("returned")
+
+
+def _settled(db, when: str):
+    """Refuses while a load is going or no player is loaded; returns the game's pid, to compare."""
+    try:
+        health = db.health() or {}
+    except Exception:       # health() refuses when DevBench doesn't answer: the state below says so too
+        health = {}
+    if isinstance(health, dict) and health.get("lastLifecycle") == "preLoadGame":
+        raise NotReady(f"a save was loading {when} the snapshot: wait until it has loaded, then take it again")
+    menus = _read(db, "menu", {"action": "list"}).get("openMenus") or []
+    for menu in NOT_LOADED_MENUS:
+        if menu in menus:
+            where = "loading" if menu == "Loading Menu" else "at its main menu"
+            raise NotReady(f"the game was {where} {when} the snapshot: load a save and wait until it has loaded")
+    state = _read(db, "inspect", {"kind": "state"})
+    if not state.get("playerLoaded"):
+        raise NotReady(f"no save is loaded ({when} the snapshot): load one first")
+    return state.get("pid")
+
+
+def _as_int(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value, 16)       # form IDs are hex, with or without 0x
+        except ValueError:
+            return None
+    return None
+
+
+def _objective_state(state) -> str:
+    if isinstance(state, int) and not isinstance(state, bool):
+        return OBJECTIVE_STATES.get(state, f"state {state}")
+    text = str(state).lower()
+    if "fail" in text:
+        return "failed"
+    if "complet" in text:
+        return "completed"
+    if "display" in text or "shown" in text:
+        return "shown"
+    return text
+
+
+def parse_aliases(lines: list):
+    """The aliases in sqv's answer: {name: who fills it, "" if nobody}; None if it lists none the kit can read.
+    Read loosely: the lines after a heading with "alias" in it, each with the alias's 'name' and, after
+    "->", who fills it. (The exact layout of sqv in Skyrim SE hasn't been seen by the kit yet.)"""
+    found, inside, heading = {}, False, False
+    for line in lines or []:
+        text = str(line).strip()
+        if text.startswith("---"):
+            inside = "alias" in text.lower()
+            heading = heading or inside
+            continue
+        if not inside:
+            continue
+        m = re.match(r"^[^']*'([^']+)'\s*(?:->\s*(.*))?$", text)
+        if not m:
+            continue
+        who = (m.group(2) or "").strip()
+        found[m.group(1)] = "" if EMPTY_ALIAS.match(who) else who
+    return found if heading else None
+
+
+def _quest(db, quest: str, stages: list, journal: dict) -> dict:
+    form = _as_int(_quest_call(db, quest, "GetFormID"))
+    entry = journal.get(form) if form is not None else None
+    objectives = {}
+    for o in (entry or {}).get("objectives") or []:
+        index = o.get("index") if isinstance(o, dict) else None
+        if isinstance(index, int) and not isinstance(index, bool):
+            objectives[str(index)] = _objective_state(o.get("state"))
+    sqv = _read(db, "console", {"command": f"sqv {quest}", "capture": True}).get("lines") or []
+    return {"running": _quest_call(db, quest, "IsRunning") is True,
+            "completed": _quest_call(db, quest, "IsCompleted") is True,
+            "stage": _quest_call(db, quest, "GetStage"),
+            "stages_done": {str(s): _quest_call(db, quest, "GetStageDone", s) is True for s in stages},
+            "objectives": objectives,
+            "aliases": parse_aliases(sqv)}
+
+
+def _name(value) -> str:
+    if isinstance(value, dict):
+        return str(value.get("name") or value.get("editorId") or value.get("formId") or "?")
+    return str(value) if value not in (None, "") else "?"
+
+
+def take(db, quests: dict) -> dict:
+    """A snapshot of the quests ({quest: [stages to check as done]}), the player's items and effects.
+    Raises NotReady (and gives nothing back) when the game is loading, before or during it."""
+    pid = _settled(db, "at the start of")
+    journal = {}
+    for q in _read(db, "inspect", {"kind": "quests", "limit": 10000}).get("quests") or []:
+        if isinstance(q, dict) and _as_int(q.get("formId")) is not None:
+            journal[_as_int(q["formId"])] = q
+    snap = {"schema": SCHEMA, "taken": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "quests": {quest: _quest(db, quest, stages, journal) for quest, stages in quests.items()},
+            "items": {}, "effects": {}}
+    for item in _read(db, "inspect", {"kind": "inventory", "limit": 100000}).get("items") or []:
+        if isinstance(item, dict) and item.get("formId") is not None:
+            key = str(item["formId"])
+            had = snap["items"].get(key, {"name": _name(item.get("name") or key), "count": 0})
+            had["count"] += item.get("count") or 0
+            snap["items"][key] = had
+    for effect in _read(db, "inspect", {"kind": "effects"}).get("activeEffects") or []:
+        if isinstance(effect, dict):
+            key = f"{_name(effect.get('spell'))} / {_name(effect.get('effect'))}"
+            snap["effects"][key] = snap["effects"].get(key, 0) + 1
+    if _settled(db, "at the end of") != pid:
+        raise NotReady("the game DevBench answers for changed while the snapshot was taken: take it again")
+    return snap
+
+
+# --- comparing ---------------------------------------------------------------------------------------------
+def _quest_diff(name: str, a: dict, b: dict) -> list:
+    lines = []
+    say = lines.append
+    if a.get("running") != b.get("running"):
+        say(f"{name}: " + ("started" if b.get("running") else "stopped"))
+    if a.get("completed") != b.get("completed"):
+        say(f"{name}: " + ("completed" if b.get("completed") else "no longer completed"))
+    done_a, done_b = a.get("stages_done") or {}, b.get("stages_done") or {}
+    newly = {s for s in done_b if done_b[s] and not done_a.get(s)}
+    if a.get("stage") != b.get("stage"):
+        now = str(b.get("stage"))
+        if now in newly:
+            newly.discard(now)
+            say(f"{name}: stage {now} set and done (was at stage {a.get('stage')})")
+        else:
+            say(f"{name}: stage {now} set (was at stage {a.get('stage')})")
+    for s in sorted(newly, key=int):
+        say(f"{name}: stage {s} done")
+    for s in sorted((s for s in done_a if done_a[s] and done_b.get(s) is False), key=int):
+        say(f"{name}: stage {s} no longer done")
+    obj_a, obj_b = a.get("objectives") or {}, b.get("objectives") or {}
+    for i in sorted(set(obj_a) | set(obj_b), key=lambda x: int(x) if x.isdigit() else 0):
+        was, now = obj_a.get(i), obj_b.get(i)
+        if was == now:
+            continue
+        if now is None:
+            say(f"{name}: objective {i} gone (was {was})")
+        elif was is None:
+            say(f"{name}: objective {i} {now}")
+        else:
+            say(f"{name}: objective {i} {now} (was {was})")
+    al_a, al_b = a.get("aliases"), b.get("aliases")
+    if isinstance(al_a, dict) and isinstance(al_b, dict):
+        for alias in sorted(set(al_a) | set(al_b)):
+            was, now = al_a.get(alias, ""), al_b.get(alias, "")
+            if was == now:
+                continue
+            if not now:
+                say(f"{name}: alias {alias} cleared (was {was})")
+            elif not was:
+                say(f"{name}: alias {alias} filled: {now}")
+            else:
+                say(f"{name}: alias {alias} now {now} (was {was})")
+    return lines
+
+
+def diff(a: dict, b: dict) -> list:
+    """What changed from snapshot a to snapshot b, one plain line each; [] when nothing did."""
+    lines = []
+    qa, qb = a.get("quests") or {}, b.get("quests") or {}
+    for name in qa:
+        if name in qb:
+            lines += _quest_diff(name, qa[name], qb[name])
+        else:
+            lines.append(f"{name}: not in the later snapshot")
+    lines += [f"{name}: not in the earlier snapshot" for name in qb if name not in qa]
+    ia, ib = a.get("items") or {}, b.get("items") or {}
+    for key in sorted(set(ia) | set(ib), key=lambda k: (ib.get(k) or ia.get(k))["name"].lower()):
+        was, now = (ia.get(key) or {}).get("count", 0), (ib.get(key) or {}).get("count", 0)
+        name = (ib.get(key) or ia.get(key))["name"]
+        if was == now:
+            continue
+        if not was:
+            lines.append(f"item added: {name} x{now}")
+        elif not now:
+            lines.append(f"item gone: {name} (had {was})")
+        else:
+            lines.append(f"item {name}: {was} -> {now}")
+    ea, eb = a.get("effects") or {}, b.get("effects") or {}
+    for key in sorted(set(ea) | set(eb)):
+        was, now = ea.get(key, 0), eb.get(key, 0)
+        if now > was:
+            lines.append(f"effect added: {key}" + (f" (x{now - was})" if now - was > 1 else ""))
+        elif now < was:
+            lines.append(f"effect gone: {key}" + (f" (x{was - now})" if was - now > 1 else ""))
+    return lines
+
+
+def _plain(text: str) -> str:
+    return " ".join(str(text).lower().replace(":", " ").split())
+
+
+def _found(want: str, line: str) -> bool:
+    return re.search(r"(?<!\w)" + re.escape(_plain(want)) + r"(?!\w)", _plain(line)) is not None
+
+
+def unexpected(lines: list, changes: list, only: bool) -> list:
+    """What doesn't match: each expected change missing ("didn't change: ..."), and with only, each change
+    no expected one matches ("also changed: ..."). [] when the changes are as expected."""
+    problems = [f"didn't change: {want}" for want in changes if not any(_found(want, l) for l in lines)]
+    if only:
+        problems += [f"also changed: {l}" for l in lines if not any(_found(want, l) for want in changes)]
+    return problems
+
+
+# --- files -------------------------------------------------------------------------------------------------
+def save(snap: dict, path: str, force: bool = False) -> None:
+    if os.path.exists(path) and not force:
+        raise Problem(f"{path} is there already: give another name, or --force to write over it")
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    part = path + ".part"
+    with open(part, "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=1)
+    os.replace(part, path)      # never a half-written snapshot
+
+
+def load(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            snap = json.load(f)
+    except OSError:
+        raise Problem(f"there's no snapshot {path}")
+    except ValueError as e:
+        raise Problem(f"{path} isn't a snapshot ({e})")
+    if not isinstance(snap, dict) or snap.get("schema") != SCHEMA or \
+            not all(isinstance(snap.get(k), dict) for k in ("quests", "items", "effects")):
+        raise Problem(f"{path} isn't a whole snapshot (schema {SCHEMA} with quests, items and effects)")
+    return snap
+
+
+# --- the "snapshot" test step --------------------------------------------------------------------------------
+def quests_of(value) -> dict:
+    """A step's "quests" (a list of quests, or {quest: [stages]}) as {quest: [stages]}."""
+    if isinstance(value, list):
+        return {q: [] for q in value}
+    return {q: sorted(set(stages)) for q, stages in value.items()}
+
+
+def check_step(test: str, step: dict, bad) -> None:
+    """One "snapshot" step's own shape; bad(why) refuses."""
+    unknown = sorted(set(step) - STEP_KEYS)
+    if unknown:
+        bad(f"test '{test}': a \"snapshot\" step doesn't know " + ", ".join(f'"{k}"' for k in unknown) +
+            "; it has \"quests\", \"since\", \"changes\" and \"only\"")
+    if not isinstance(step["snapshot"], str) or not NAME.match(step["snapshot"]):
+        bad(f"test '{test}': a snapshot needs a plain name, like \"before\"")
+    quests = step.get("quests")
+    if "since" not in step and not quests:
+        bad(f"test '{test}': snapshot '{step['snapshot']}' says which quests to read: \"quests\": "
+            "[\"MPM_MQ_Quest\"], or with the stages to check, {\"MPM_MQ_Quest\": [10, 20]}")
+    if quests is not None:
+        good = (isinstance(quests, list) and quests and all(isinstance(q, str) and q.strip() for q in quests)) or \
+               (isinstance(quests, dict) and quests and all(
+                   isinstance(q, str) and q.strip() and isinstance(s, list) and
+                   all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in s)
+                   for q, s in quests.items()))
+        if not good:
+            bad(f"test '{test}': \"quests\" is a list of quests, or each quest with its stages, like "
+                "{\"MPM_MQ_Quest\": [10, 20, 58]}")
+    if "changes" in step and (not isinstance(step["changes"], list) or
+                              not all(isinstance(c, str) and c.strip() for c in step["changes"])):
+        bad(f"test '{test}': \"changes\" is a list of what must have changed, like [\"stage 58 set\"]")
+    if "only" in step and not isinstance(step["only"], bool):
+        bad(f"test '{test}': \"only\" is true or false (true: nothing else may change)")
+    if ("changes" in step or "only" in step) and "since" not in step:
+        bad(f"test '{test}': \"changes\" and \"only\" compare with an earlier snapshot: say which, "
+            "with \"since\": \"before\"")
+
+
+def check_order(test: str, steps: list, bad) -> None:
+    """Snapshot names are used once in a test, and "since" names one taken before it."""
+    taken = set()
+    for step in steps:
+        if not isinstance(step, dict) or "snapshot" not in step:
+            continue
+        if step["snapshot"] in taken:
+            bad(f"test '{test}': two snapshots are called '{step['snapshot']}'")
+        if "since" in step and step["since"] not in taken:
+            bad(f"test '{test}': snapshot '{step['snapshot']}' compares with '{step['since']}', "
+                "but no snapshot of that name is taken before it")
+        taken.add(step["snapshot"])
+
+
+def step(db, step: dict, taken: dict, out_dir: str) -> str:
+    """Runs a "snapshot" step (its forms already filled in): takes it, keeps it with the test's results
+    ("snapshot <name>.json", and "snapshot <name>.txt" for what changed), and checks the changes.
+    Raises Problem when the changes aren't as expected or the snapshot couldn't be taken."""
+    name = step["snapshot"]
+    earlier = taken.get(step.get("since")) if "since" in step else None
+    quests = quests_of(step["quests"]) if step.get("quests") else \
+        {q: sorted(int(s) for s in v.get("stages_done", {})) for q, v in earlier["quests"].items()}
+    snap = take(db, quests)
+    taken[name] = snap
+    save(snap, os.path.join(out_dir, f"snapshot {name}.json"), force=True)
+    if earlier is None:
+        return f"snapshot '{name}' taken"
+    lines = diff(earlier, snap)
+    with open(os.path.join(out_dir, f"snapshot {name}.txt"), "w", encoding="utf-8") as f:
+        f.write(f"Changes since '{step['since']}':\n" + ("".join(f"  {l}\n" for l in lines) or "  nothing\n"))
+    shown = f"snapshot '{name}' since '{step['since']}': " + ("; ".join(lines) or "nothing changed")
+    problems = unexpected(lines, step.get("changes", []), step.get("only", False))
+    if problems:
+        raise Problem(f"{shown}. Not as expected: " + "; ".join(problems))
+    return shown + "  ok" if "changes" in step or "only" in step else shown

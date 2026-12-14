@@ -113,6 +113,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see what ran and how it went | `py mpm.py journal` |
 | check a mod before a release | `py mpm.py release <mod> --check` |
 | look for Bethesda's known bug patterns in a quest | `py mpm.py lint <mod>` |
+| find out why a quest is stuck, won't start or shows no objective | `py mpm.py quest-doctor <mod>` (the game running, or not) |
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
 | compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |
@@ -207,6 +208,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`snapshot`](docs/commands.md#snapshot) | Takes a snapshot of our quests (stages, objectives, aliases), the player's items and magic effects in the running game, only reading; and says in plain words what changed between two. Tests can do it too | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
 | [`lint`](docs/commands.md#lint) | Looks for Bethesda's known bug patterns (the ones USSEP fixes) in a mod's plugin text and scripts: properties never filled, stages and fragments that don't exist, updates nothing registers or stops | where the plugin's Spriggit text is |
+| [`quest-doctor`](docs/commands.md#quest-doctor) | Why a quest is stuck, won't start or shows no objective: the plugin's stages, aliases and scenes against the running game (who fills each alias, which scene line waits, who sits or talks). Reads only | where the plugin's Spriggit text is; the game running from MO2's Mod Dev profile for the live part |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 
 ## Settings
@@ -244,5 +246,7 @@ The guard on the files a test changes (`mpm/testfiles.py`: back them up when a t
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
 
 Game snapshots (`mpm snapshot`, the `snapshot` test step, `mpm/snapshot.py`) follow the ideas of `game_snapshot.py` in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): a snapshot before and after, refused while a save loads, and a comparison that ignores what always changes. Written again for the kit; no code was copied.
+
+`mpm quest-doctor` follows the idea of the quest-doctor skill of [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) by WingedGuardian (v4.5.0, MIT License): compare what the plugin defines with what the running game reports. Only the idea is used; the code is our own, and nothing of the toolkit's GPL parts.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

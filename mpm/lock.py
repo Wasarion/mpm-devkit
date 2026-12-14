@@ -15,9 +15,12 @@ It says who holds the lock and who waits for it:
                  "since": 1765700100.0}]}
 
 The rules:
-- take: free (or already yours: then it only says you're still busy) -> it's yours. Someone else's ->
-  refused, naming them; with wait > 0 you join the queue and get it when it's your turn (first come,
-  first served). A waiter whose process has gone is dropped from the queue.
+- take: free (or already yours: then it only says you're still busy, also while others wait) -> it's
+  yours. Someone else's -> refused, naming them; with wait > 0 you join the queue and get it when it's
+  your turn (first come, first served). A waiter whose process has gone is dropped from the queue.
+- Yours means: your name, and not taken by another process that still runs. Two sessions can use one
+  name; the second is refused like anyone else. A name whose process has gone is all there is to go by.
+- A lock taken by hand (mpm lock take) follows the session's own program: see session_process().
 - release: only by its owner.
 - A lock its owner forgot is "stale", and anyone may release it, only when all of these hold:
   its process (pid, and the time it started, so a new program with the same number doesn't count)
@@ -26,10 +29,12 @@ The rules:
   take releases a stale lock on its own, by the same rules.
 - hold(): the kit's own launches (mpm xedit) take the lock with their own process, and release it
   when the program they guard has finished, also when the run fails.
+- The log is only for looking back: a log that can't be written never stops a take or a release.
 
 Two sessions writing at once: every change happens while holding lock.json.writing, a file made with
 os.O_CREAT | os.O_EXCL (only one maker can succeed, on Windows too); a writer that died leaves it,
-and after MUTEX_STALE_SECONDS it is removed. The new ledger is written to a file of its own and
+and after MUTEX_STALE_SECONDS it is removed (by one waiter at a time: see _clear_dead_writer). A
+writer waits MUTEX_PATIENCE_SECONDS for its turn. The new ledger is written to a file of its own and
 moved over lock.json with os.replace, so a reader sees the old or the new file, never half of one.
 Every take and release is added to lock-log.jsonl next to it, so you can see who had it when.
 
@@ -48,6 +53,8 @@ from contextlib import contextmanager
 
 QUIET_MINUTES = 30
 MUTEX_STALE_SECONDS = 30        # a lock.json.writing older than this was left by a writer that died
+MUTEX_PATIENCE_SECONDS = 45     # how long a writer waits for its turn: longer than the line above, so a
+                                # writer that died just before we came is waited out, not given up on
 RUNS = {                        # what a lock may guard, and the programs that mean it is still in use
     "game": ("SkyrimSE.exe", "skse64_loader.exe"),
     "ck": ("CreationKit.exe",),
@@ -55,7 +62,12 @@ RUNS = {                        # what a lock may guard, and the programs that m
 }
 LEDGER = "lock.json"
 MUTEX = LEDGER + ".writing"
+CLEARING = MUTEX + ".clearing"  # held while a dead writer's MUTEX is removed (see _clear_dead_writer)
 LOG = "lock-log.jsonl"
+# Programs that only start another one, or that end when their command has: never the session itself.
+# Names without ".exe", small letters; every python... (python3.12, pythonw) counts too.
+LAUNCHERS = ("py", "pyw", "bash", "sh", "dash", "zsh", "fish", "cmd", "powershell", "pwsh", "conhost",
+             "openconsole", "env", "sudo", "timeout")
 
 
 class Busy(Exception):
@@ -78,8 +90,9 @@ def folder(cfg=None) -> str:
 
 
 def default_owner(what: str) -> str:
-    """The owner name when none is given: MPM_LOCK_OWNER (a session's name), else e.g. 'mpm xedit'."""
-    return os.environ.get("MPM_LOCK_OWNER") or what
+    """The owner name when none is given: MPM_LOCK_OWNER (a session's name), else a name of this run's
+    own, e.g. 'mpm xedit (1234)' with mpm's process id, so two runs at once never share a name."""
+    return os.environ.get("MPM_LOCK_OWNER") or f"{what} ({os.getpid()})"
 
 
 # ---------------------------------------------------------------- processes
@@ -132,6 +145,98 @@ def _windows_started(pid: int):
         k.CloseHandle(handle)
 
 
+def processes() -> dict:
+    """{process id: (its parent's process id, its program's name)} for every process on this PC.
+    {} where that can't be read (only Windows and Linux are known)."""
+    if sys.platform == "win32":
+        return _windows_processes()
+    table = {}
+    try:
+        numbers = [name for name in os.listdir("/proc") if name.isdigit()]
+    except OSError:
+        return table
+    for number in numbers:
+        try:
+            with open(f"/proc/{number}/stat", encoding="ascii", errors="replace") as f:
+                name, rest = f.read().rsplit(")", 1)        # "1234 (bash) S 1200 ...": state, then the parent
+            table[int(number)] = (int(rest.split()[1]), name.split("(", 1)[1])
+        except (OSError, IndexError, ValueError):
+            pass                                            # it ended while we looked
+    return table
+
+
+def _windows_processes() -> dict:
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):                          # Windows' PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k.Process32FirstW.argtypes = k.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = k.CreateToolhelp32Snapshot(0x2, 0)           # TH32CS_SNAPPROCESS: a list of all processes
+    if not snapshot or snapshot == wintypes.HANDLE(-1).value:
+        return {}
+    table = {}
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = k.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            table[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
+            more = k.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        k.CloseHandle(snapshot)
+    return table
+
+
+def _is_launcher(name: str) -> bool:
+    name = name.lower().removesuffix(".exe")
+    return name in LAUNCHERS or name.startswith("python")
+
+
+def _started_later(one, other) -> bool:
+    """Did `one` start after `other`? Both as process_started() gives them; False if that can't be told."""
+    try:
+        return int(one.rsplit(":", 1)[-1]) > int(other.rsplit(":", 1)[-1])
+    except (AttributeError, ValueError):
+        return False
+
+
+def session_process(pid=None, table=None, started=process_started):
+    """The process a lock taken by hand follows: the session that typed `py mpm.py lock take`.
+
+    That isn't mpm's parent. Under `py mpm.py` the parent is py.exe, which ends with the command: a
+    lock that followed it would count as "its process has gone" at once. So walk up from this
+    process (pid: another one to start from), past the launchers and shells (LAUNCHERS), to the first
+    program that stays: claude.exe, a terminal... Returns its process id, or None if there is none.
+    Every command of one session ends up at the same process, so taking the lock again is recognised.
+    table (as processes() gives it) and started (as process_started) can be replaced by tests."""
+    table = processes() if table is None else table
+    pid = pid or os.getpid()
+    born, seen = started(pid), {pid}
+    while True:
+        parent = table.get(pid, (0, ""))[0]
+        if parent not in table or parent in seen:
+            return None
+        parent_born = started(parent)
+        # Windows keeps the parent's number after the parent has ended, and may give it to a new
+        # program: one that started after its "child" isn't the parent.
+        if parent_born is None or _started_later(parent_born, born):
+            return None
+        if not _is_launcher(table[parent][1]):
+            return parent
+        seen.add(parent)
+        pid, born = parent, parent_born
+
+
 def process_alive(pid, started) -> bool:
     """Is the process that was recorded still running? A different start time means the number was
     given to a new program: the recorded one has gone. Anything unclear counts as running."""
@@ -167,9 +272,10 @@ class Ledger:
     # -- reading and writing, one writer at a time
 
     @contextmanager
-    def _writing(self, patience: float = 20.0):
+    def _writing(self):
         os.makedirs(self.folder, exist_ok=True)
         mutex = os.path.join(self.folder, MUTEX)
+        patience = MUTEX_PATIENCE_SECONDS
         end = time.monotonic() + patience
         pause = 0.005
         while True:
@@ -177,15 +283,12 @@ class Ledger:
                 fd = os.open(mutex, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
             except (FileExistsError, PermissionError):  # Windows says PermissionError while it's being removed
-                try:
-                    if time.time() - os.path.getmtime(mutex) > MUTEX_STALE_SECONDS:
-                        os.remove(mutex)                # its writer died while writing
-                        continue
-                except OSError:
-                    pass
+                if _left_by_a_dead_writer(mutex):
+                    _clear_dead_writer(mutex)
                 if time.monotonic() > end:
                     raise LedgerError(f"{mutex} has been there for {patience:.0f} s: another mpm is writing "
-                                      "the lock, or one died. If no mpm runs, delete that file.") from None
+                                      "the lock, or one died. If no mpm runs, delete that file (and "
+                                      f"{CLEARING} next to it, if it is there).") from None
                 time.sleep(pause)
                 pause = min(pause * 2, 0.1)
         try:
@@ -235,12 +338,17 @@ class Ledger:
                 time.sleep(0.02)
 
     def _log(self, what: str, entry: dict, by: str = "") -> None:
+        """One more line in lock-log.jsonl. Called after the ledger is written, and never in the way:
+        the log is only for looking back, so if it can't be written the take or release still counts."""
         row = {"at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.now())), "what": what,
                "owner": entry.get("owner"), "runs": entry.get("runs"), "pid": entry.get("pid")}
         if by:
             row["by"] = by
-        with open(os.path.join(self.folder, LOG), "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        try:
+            with open(os.path.join(self.folder, LOG), "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError:
+            pass
 
     # -- the rules
 
@@ -264,48 +372,58 @@ class Ledger:
     def _entry(self, owner: str, runs: str, pid) -> dict:
         return {"owner": owner, "runs": runs, "pid": pid, "pid_started": process_started(pid) if pid else None}
 
-    def _try(self, owner: str, runs: str, pid, ticket_pid, queue: bool, notes: list):
-        """One look at the ledger: take it if we may. Returns (the holder entry if ours, else None, holder)."""
+    def _ours(self, holder: dict, owner: str, pid) -> bool:
+        """Is this lock ours already? The name alone doesn't say: two sessions can use one name (two
+        `mpm xedit` at once did). Ours: our name, and it follows no process, our own process (pid), or
+        one that has gone. Not ours: our name, but taken by another process that still runs."""
+        if holder.get("owner") != owner:
+            return False
+        theirs = holder.get("pid")
+        return not theirs or theirs == pid or not self.alive(theirs, holder.get("pid_started"))
+
+    def _try(self, owner: str, runs, pid, ticket_pid, queue: bool, notes: list):
+        """One look at the ledger: take it if we may. Returns (the holder entry if ours, else None,
+        and who is in our way: the holder or the first waiter). runs None: not said (see take)."""
         with self._writing():
             data = self._read()
             data["queue"] = self._waiting(data)
-            holder = data["holder"]
-            if holder and holder.get("owner") != owner and self.why_not_stale(holder):
-                pass                                    # busy
+            holder, now, mine, log = data["holder"], self.now(), None, []
+            if holder and self._ours(holder, owner, pid):       # ours already: only "still busy",
+                holder["active"] = now                          # whoever waits in the queue
+                holder["runs"] = runs or holder.get("runs") or "game"
+                if pid and pid != holder.get("pid"):            # our name, left by a process that has gone
+                    holder.update(self._entry(owner, holder["runs"], pid))
+                notes.append("already yours: marked as active now")
+                mine = holder
             else:
-                if holder and holder.get("owner") != owner:
-                    self._log("released stale", holder, by=owner)
+                if holder and not self.why_not_stale(holder):
+                    log.append(("released stale", holder, owner))
                     notes.append(f"released {holder['owner']}'s stale lock ({holder.get('runs')}, "
                                  f"quiet since {_clock(holder.get('active'))})")
                     holder = data["holder"] = None
-                if not data["queue"] or data["queue"][0]["owner"] == owner:     # nobody waits before us
-                    now = self.now()
-                    if holder:                          # ours already: still busy
-                        holder["active"] = now
-                        holder["runs"] = runs or holder.get("runs")
-                        if pid:
-                            holder.update(self._entry(owner, holder["runs"], pid), active=now,
-                                          taken=holder.get("taken", now))
-                        notes.append("already yours: marked as active now")
-                    else:
-                        holder = data["holder"] = dict(self._entry(owner, runs, pid), taken=now, active=now)
-                        self._log("taken", holder)
-                    data["queue"] = [t for t in data["queue"] if t["owner"] != owner]
-                    self._write(data)
-                    return holder, holder
-            if queue and not any(t["owner"] == owner for t in data["queue"]):
-                data["queue"].append(dict(self._entry(owner, runs, ticket_pid), since=self.now()))
+                if not holder and (not data["queue"] or data["queue"][0]["owner"] == owner):    # free, and
+                    mine = holder = data["holder"] = dict(self._entry(owner, runs or "game", pid),  # our turn
+                                                          taken=now, active=now)
+                    log.append(("taken", holder, ""))
+            if mine:
+                data["queue"] = [t for t in data["queue"] if t["owner"] != owner]
+            elif queue and not any(t["owner"] == owner for t in data["queue"]):
+                data["queue"].append(dict(self._entry(owner, runs or "game", ticket_pid), since=now))
             self._write(data)
-            return None, holder or data["queue"][0]
+            for what, entry, by in log:
+                self._log(what, entry, by)
+            return mine, holder or data["queue"][0]
 
-    def take(self, owner: str, runs: str = "game", pid=None, wait: float = 0, poll: float = 1.0,
+    def take(self, owner: str, runs: str = None, pid=None, wait: float = 0, poll: float = 1.0,
              notes: list = None) -> dict:
-        """Take the lock for owner, or raise Busy naming who has it. pid: the process the lock follows
-        (default: none). wait: seconds to wait in the queue. Taking it again only marks it active."""
+        """Take the lock for owner, or raise Busy naming who has it. runs: what it guards ("game", "ck",
+        "xedit"); None means the game, or when taking it again, what it guarded already. pid: the
+        process the lock follows (default: none). wait: seconds to wait in the queue. Taking it again
+        only marks it active."""
         owner = (owner or "").strip()
         if not owner:
             raise ValueError("the lock needs an owner name (--owner)")
-        if runs not in RUNS:
+        if runs is not None and runs not in RUNS:
             raise ValueError(f"--for must be one of {', '.join(RUNS)}, not {runs!r}")
         notes = [] if notes is None else notes
         end = time.monotonic() + max(wait, 0)
@@ -316,7 +434,11 @@ class Ledger:
             if time.monotonic() >= end:
                 if wait > 0:
                     self._leave_queue(owner)
-                raise Busy(describe(other, self.now()) + (
+                same_name = "" if other.get("owner") != owner or "taken" not in other else (
+                    ": the same name as yours, but taken by another process that still runs. Another "
+                    "session? Use a name of your own. This session, from another window? Release it "
+                    f"first (py mpm.py lock release --owner \"{owner}\")")
+                raise Busy(describe(other, self.now()) + same_name + (
                     f" (waited {wait:.0f} s)" if wait > 0 else ""))
             time.sleep(poll)
 
@@ -336,10 +458,10 @@ class Ledger:
             if holder and holder.get("owner") != owner:
                 self._write(data)
                 raise Busy(f"the lock isn't yours: {describe(holder, self.now())}")
+            data["holder"] = None
+            self._write(data)
             if holder:
                 self._log("released", holder)
-                data["holder"] = None
-            self._write(data)
             return bool(holder)
 
     def release_stale(self, by: str = "") -> tuple:
@@ -350,9 +472,10 @@ class Ledger:
             holder = data["holder"]
             why = self.why_not_stale(holder) if holder else "nobody holds the lock"
             if holder and not why:
-                self._log("released stale", holder, by=by or "release-stale")
                 data["holder"] = None
             self._write(data)
+            if holder and not why:
+                self._log("released stale", holder, by=by or "release-stale")
             return holder, why
 
     def status(self) -> dict:
@@ -366,11 +489,14 @@ class Ledger:
     @contextmanager
     def hold(self, owner: str, runs: str, wait: float = 0, notes: list = None):
         """The lock for as long as the block runs, followed by this process; released when the block
-        ends, however it ends. A lock the owner took before (by hand) is left to them."""
+        ends, however it ends. A lock this session took before (by hand) is left to it. The same
+        name held by another process that still runs is someone else's: Busy."""
         before = self.status()["holder"]
-        had_it = bool(before and before.get("owner") == owner)
+        # Taken by hand, it follows this session's process (session_process), not this run's own.
+        had_it = bool(before) and (self._ours(before, owner, os.getpid())
+                                   or self._ours(before, owner, session_process()))
         if had_it:
-            self.take(owner, before.get("runs") or runs, notes=notes)     # only: still in use
+            self.take(owner, pid=before.get("pid"), notes=notes)        # only: still in use
         else:
             self.take(owner, runs, pid=os.getpid(), wait=wait, notes=notes)
         try:
@@ -381,6 +507,45 @@ class Ledger:
                     self.release(owner)
                 except Busy:
                     pass                                # someone released it as stale meanwhile
+                except (LedgerError, OSError) as e:     # said, but never instead of how the run itself ended
+                    print(f"The lock couldn't be released: {e}\n  Once that is solved: "
+                          f"py mpm.py lock release --owner \"{owner}\"", file=sys.stderr)
+
+
+def _left_by_a_dead_writer(mutex: str) -> bool:
+    try:
+        return time.time() - os.path.getmtime(mutex) > MUTEX_STALE_SECONDS
+    except OSError:
+        return False                        # gone already, or it can't be looked at: not ours to remove
+
+
+def _clear_dead_writer(mutex: str) -> None:
+    """Remove a lock.json.writing left by a writer that died.
+
+    Two waiters can both see the old file. If each then removed "it", the second would remove the
+    file the first has just made for itself, and both would write at once. So clearing has a file of
+    its own, lock.json.writing.clearing (O_EXCL again: one maker), and whoever made it looks once
+    more before it removes anything: while it holds that file, nobody else can swap the old file
+    for a new one."""
+    guard = os.path.join(os.path.dirname(mutex), CLEARING)
+    try:
+        os.close(os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except (FileExistsError, PermissionError):
+        return                              # someone else is clearing right now
+    try:
+        if _left_by_a_dead_writer(mutex):
+            os.remove(mutex)
+    except OSError:
+        pass
+    finally:
+        for _ in range(50):
+            try:
+                os.remove(guard)
+                break
+            except FileNotFoundError:
+                break
+            except PermissionError:         # a virus scanner looking at it: try again
+                time.sleep(0.02)
 
 
 def _clock(moment) -> str:

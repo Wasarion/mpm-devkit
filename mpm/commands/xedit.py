@@ -26,7 +26,7 @@ def add_arguments(p):
     p.add_argument("--timeout", type=float, default=600, help="seconds before the run is stopped (default 600)")
     p.add_argument("--out", help="where the run folders go (default: a folder in your temp folder)")
     p.add_argument("--owner", help="your name for the PC's lock (see mpm lock; default: MPM_LOCK_OWNER, "
-                                   "else \"mpm xedit\")")
+                                   "else \"mpm xedit (N)\" with this run's process id)")
 
 
 def _params(pairs: list) -> dict:

@@ -413,7 +413,19 @@ def finish(p) -> tuple:
 
 class TwoAtOnce(unittest.TestCase):
     def test_processes_racing_one_gets_it(self):
-        where = tempfile.mkdtemp(prefix="mpm-lock-race-")
+        self.race(tempfile.mkdtemp(prefix="mpm-lock-race-"))
+
+    def test_processes_racing_past_a_dead_writers_file(self):
+        where = tempfile.mkdtemp(prefix="mpm-lock-race-dead-")
+        mutex = os.path.join(where, lock.MUTEX)
+        with open(mutex, "w") as f:
+            f.write("999")
+        old = time.time() - lock.MUTEX_STALE_SECONDS - 5
+        os.utime(mutex, (old, old))
+        self.race(where)                      # all of them find it, one clears it, one gets the lock
+        self.assertFalse(os.path.exists(os.path.join(where, lock.CLEARING)))
+
+    def race(self, where):
         start = str(time.time() + 3)          # all of them try at the same moment
         racers = [python(where, "race", f"session {n}", start) for n in range(8)]
         results = [finish(p) for p in racers]

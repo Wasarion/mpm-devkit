@@ -2,12 +2,14 @@
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
-See mpm/ingame.py for how to write tests. Exit codes: 0 all passed, 1 some failed, 2 refused.
+See mpm/ingame.py for how to write tests. Exit codes: 0 all passed, 1 some failed, 2 refused (also:
+the game isn't running), 3 the game stayed busy (loading, paused, a menu open, a kill move: see
+mpm/gate.py), so wait and run it again.
 """
 import os
 import time
 
-from .. import build, ingame, mo2live, mo2sync, papyrus_log, testrun
+from .. import build, gate, ingame, mo2live, mo2sync, papyrus_log, testrun
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -35,7 +37,7 @@ def run(args, cfg) -> int:
                 print(f"  {t['name']}  ({len(t['steps'])} step(s))")
             return 0
         m = mo2sync.instance_mo2(cfg)
-        db = ingame.DevBench(cfg.devbench)
+        db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=not all(t.get("save") for t in chosen))
         shots = ingame.screenshot_dir(cfg, m)
@@ -74,6 +76,9 @@ def run(args, cfg) -> int:
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
+    except gate.Busy as e:          # the safety gate waited, and the game stayed busy
+        print(f"Busy: {e}")
+        return 3
     except ingame.Failed as e:      # DevBench answered with an error, or stopped answering
         print(f"Stopped: {e}")
         return 1

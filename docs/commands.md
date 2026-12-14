@@ -512,6 +512,19 @@ Supper at Solvig's, with these steps:
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
+**The safety gate** (`mpm/gate.py`, for `test` and `test-save`). A console command or a key press that lands while a save loads, behind an open menu or in a kill move can wedge the game, or go nowhere. So before each call that **acts** on the game (console commands, `moveto`, `setstage`, passing time, activating someone, opening a book, saving), the kit looks first, and waits while:
+
+- a save or a door is loading (DevBench's health says `preLoadGame`, or the `Loading Menu` is open), or no save is loaded;
+- the game doesn't move on: its frame counter is the same twice, 0.3 s apart (paused, or its window in the background without "keep running");
+- a menu is open: one DevBench lists as blocking (`blockedBy`: the Tutorial Menu, a message box, the Journal, the map, the dialogue, the main menu...), or any other in its list but the ones always on screen (HUD, cursor, fader, mist);
+- the player is in a kill move (Papyrus `Actor.IsInKillMove`).
+
+It looks every second, for up to 60 s, and while it waits the output says why (`waiting: the game is busy (a menu is open: Tutorial Menu)`). When the game is still busy after that, the run stops with **`Busy: ...` and exit code 3**: that call wasn't sent; wait until the game is free (close the menu, let the load finish) and run it again. That's apart from **the game not running** (DevBench doesn't answer): `Refused: ...` and exit code 2, and retrying alone won't help: start the game. A test save is never saved after a `Busy`.
+
+Calls that only **read** never wait (looking at the game, the menu list, a screenshot, a Papyrus `Get...`/`Is...`/`Has...` function, a `wait` with `ms` or `until`). Neither do the calls that must act while a menu is open, or they would wait for themselves: closing a menu (`bye`, `{"tool": "menu", "args": {"action": "close", ...}}`), answering a message box (the game's question while a test save loads), `autoDismiss`, loading a test save (from the main menu), keeping the game running in the background, and the kit's own key presses in the dialogue it opened (`pick`). The list is `ALLOWED` in `mpm/gate.py`, each with its reason. So a test that does something else while a menu it opened is still open (a `console` step with the Book Menu up) now waits and stops with `Busy`: close the menu first.
+
+A DevBench whose health has no frame counter, or that gives no true/false for the kill move, gets that one check skipped, said once. The idea comes from the safety gate in skyrim-ai-assistant-toolkit (see the README's credits).
+
 ## `lint`
 
 ```

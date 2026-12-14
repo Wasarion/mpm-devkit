@@ -6,6 +6,8 @@ A command is a module there with:
     def add_arguments(parser)   its own options
     def run(args, cfg) -> int   0 = done, 1 = problems found (or a step failed),
                                 2 = refused, nothing done (it prints a line "Refused: <why>")
+                                3 = the game stayed busy, wait and run it again (test, test-save:
+                                    mpm/gate.py; it prints a line "Busy: <why>")
 New commands only add a file; this one never needs to change.
 Every run is written in the journal (mpm/journal.py), unless the command says RECORDED = False.
 An error the command doesn't expect never shows a traceback: see _guarded.

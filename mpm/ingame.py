@@ -199,8 +199,10 @@ class Failed(Exception):
 
 # --- DevBench ----------------------------------------------------------------------------------------
 class DevBench:
-    def __init__(self, url: str, timeout: float = 120):
-        self.url, self.timeout = url.rstrip("/"), timeout
+    """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save)."""
+
+    def __init__(self, url: str, timeout: float = 120, gate=None):
+        self.url, self.timeout, self.gate = url.rstrip("/"), timeout, gate
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -231,6 +233,8 @@ class DevBench:
         return answer
 
     def tool(self, name: str, options: dict) -> dict:
+        if self.gate is not None:
+            self.gate.before(self, name, options)
         try:
             code, answer = self._ask("POST", f"/api/tool/{name}", options)
         except OSError as e:
@@ -684,6 +688,8 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
             if may_say_nothing:
                 return None
             raise Failed(f"no dialogue opened with {ref} (is it someone who talks, and are they loaded?)")
+        if _dialogue_open(db):      # it opened just now: asking again would wait at the safety gate
+            break
     if not _until(lambda: _ui(db, "GetInt", STATE) == LIST_SHOWN, max(deadline - time.time(), ACTIVATE_WAIT)):
         raise Failed(f"the dialogue with {ref} opened, but never showed its topics")
     return topics(db)

@@ -169,7 +169,9 @@ class Steps(unittest.TestCase):
         ok, text = self.run_steps([{"talk": "{jonna}"}, {"topic": PROMPT, "offered": True}],
                                   forms={"jonna": ["Skyrim.esm", "0x1AA62"]})
         self.assertTrue(ok, text)
-        self.assertTrue(self.game.open)
+        self.assertIn("Activate", [b.get("function") for n, b in self.fake.calls if n == "papyrus"])
+        self.assertFalse(self.game.open)        # a conversation left open is closed when the test ends
+        self.assertIn("closed the Dialogue Menu", text)
         moved = [b["command"] for n, b in self.fake.calls if n == "console"]
         self.assertIn("player.moveto 0001AA62", moved)     # the console wants the ID without 0x
         self.assertIn(PROMPT, text)

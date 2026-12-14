@@ -117,7 +117,6 @@ class Link(Base):
         link = mo2live.find(f.mo2_exe)
         f.close()
         self.fakes.remove(f)
-        link.timeout = 0.3      # Windows takes 2 s to say nothing listens on a port (Linux says it at once)
         with self.assertRaises(mo2live.NotRunning):
             link.hello()
 

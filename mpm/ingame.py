@@ -23,7 +23,11 @@ A mod's tests are in its mod.json, next to its build steps:
 - A step runs one DevBench tool with "args"; "expect" checks its answer: a path into the answer
   ("count", "refs.0.name") and what it must be (a value, or ">=1", "<3", "==2", "!=0").
 - {"screenshot": "name"} takes a screenshot and keeps it with the test's results.
-A failed step ends its test; the next test still runs.
+A failed step ends its test; the next test still runs. When a test ends, passed or failed, the menus
+it left open are closed (close_menus: a book, a container, a conversation; never the main menu, a
+loading screen or a message box), so the next test doesn't start behind one. If the game stops
+answering during a test (a crash), that test fails, the tests after it aren't tried, and the run ends
+with its summary as usual (DevBench.tool, Gone).
 
 Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
 - {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
@@ -185,6 +189,15 @@ PICK_TRIES = 3
 MENU_POLL = 0.1
 KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
+ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
+
+# closing the menus a test left open, when it ends
+LEFT_OPEN_TRIES = 3             # how often a menu is asked to close
+LEFT_OPEN_WAIT = 2.0            # seconds each time for it to close
+MESSAGE_BOX = "MessageBoxMenu"      # one of the game's questions: never closed, only answered (load_save)
+# Never a test's to close: at the main menu no save is loaded, a loading screen ends by itself, and the
+# rest is on screen with the game going on.
+NEVER_CLOSED = {"Main Menu", "Loading Menu", "Mist Menu", "Fader Menu", "Cursor Menu", HUD}
 
 # Menus the kit closes just before it loads a test save (9 Dec): a save loaded on top of an open
 # conversation broke every force-greet until the game was restarted, and a Tutorial Menu popup pauses the
@@ -223,12 +236,29 @@ class Failed(Exception):
     pass
 
 
+class Gone(Failed):
+    """The game answered earlier in this run and then stopped answering: it may have crashed. The test
+    it happens in fails, and the tests after it aren't tried (run_test)."""
+
+
+def timed_out(error) -> bool:
+    """Did this call run out of time (somebody is there, but didn't answer: a frozen game), rather than
+    find nobody at DevBench's address (a game that has closed)? urllib wraps some errors: then it's the
+    error's "reason" that says."""
+    return isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError)
+
+
 # --- DevBench ----------------------------------------------------------------------------------------
 class DevBench:
-    """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save)."""
+    """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save).
+    answered: True once the game has answered a call of this run. From then on, a call that gets no
+    answer means the game stopped (Gone, a failed test), not that it was never started (a refused run).
+    gone: why, once the game has stopped answering; after that no call is sent any more."""
 
     def __init__(self, url: str, timeout: float = 120, gate=None):
         self.url, self.timeout, self.gate = url.rstrip("/"), timeout, gate
+        self.answered = False
+        self.gone = ""
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -236,8 +266,10 @@ class DevBench:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                self.answered = True
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
+            self.answered = True        # an error is an answer too: DevBench is there
             try:
                 text = e.read().decode("utf-8", "replace")
             finally:
@@ -258,13 +290,45 @@ class DevBench:
                           "Start the game from MO2 (Mod Dev profile) and load a save.")
         return answer
 
+    def _alive(self) -> bool:
+        """One quick look: does DevBench still answer at all? (/api/health needs no turn of the game's
+        own main thread, so it answers even while the game is busy.)"""
+        try:
+            DevBench(self.url, timeout=min(self.timeout, ALIVE_WAIT))._ask("GET", "/api/health")
+        except OSError:
+            return False
+        return True
+
+    def _no_answer(self, what: str, error) -> Failed:
+        """The error to raise for a call that got no answer, in a run where the game answered before.
+        Gone when DevBench doesn't answer a quick look either; else only this one call failed."""
+        late = timed_out(error)
+        if self._alive():
+            how = f"within {self.timeout:g} s" if late else f"({error})"
+            return Failed(f"{what} got no answer {how}, though the game still answers")
+        if late:
+            self.gone = (f"the game stopped answering: it may have crashed, or be frozen "
+                         f"(no answer from {self.url} within {self.timeout:g} s)")
+        else:
+            self.gone = f"the game stopped answering: it may have crashed (nothing answers at {self.url} any more)"
+        return Gone(self.gone)
+
     def tool(self, name: str, options: dict) -> dict:
+        if self.gone:               # it stopped answering earlier in this run: don't wait for it again
+            raise Gone(self.gone)
         if self.gate is not None:
-            self.gate.before(self, name, options)
+            try:
+                self.gate.before(self, name, options)
+            except mo2sync.Refused as e:    # the gate's NotRunning: DevBench didn't answer its look at the game
+                if not self.answered:
+                    raise                   # and never did in this run: the game isn't running (exit code 2)
+                raise self._no_answer("the safety gate's look at the game", getattr(e, "error", None)) from None
         try:
             code, answer = self._ask("POST", f"/api/tool/{name}", options)
         except OSError as e:
-            raise Failed(f"DevBench stopped answering ({e}): did the game close?")
+            if not self.answered:
+                raise Failed(f"DevBench stopped answering ({e}): did the game close?")
+            raise self._no_answer(name, e) from None
         if code != 200:
             why = answer.get("error") or answer.get("reason") or json.dumps(answer)[:300]
             raise Failed(f"{name} answered {code}: {why}")
@@ -697,6 +761,54 @@ def bye(db: DevBench) -> None:
             raise Failed("the dialogue didn't close")
 
 
+def _left_open(db: DevBench) -> tuple:
+    """(the menus a test may close, whether a message box is open), from DevBench's menu list: the menus
+    it names as blocking ("blockedBy", what the safety gate waits behind), and an open dialogue."""
+    answer = db.tool("menu", {"action": "list"})
+    if not isinstance(answer, dict):
+        return [], False
+    names = [b.get("name") for b in answer.get("blockedBy") or [] if isinstance(b, dict) and isinstance(b.get("name"), str)]
+    if DIALOGUE in (answer.get("openMenus") or []) and DIALOGUE not in names:
+        names.append(DIALOGUE)
+    box = bool(answer.get("messageBoxOpen")) or MESSAGE_BOX in names
+    return [n for n in names if n not in NEVER_CLOSED and n != MESSAGE_BOX], box
+
+
+def _menus(names: list) -> str:
+    """'the Book Menu', 'the Book Menu and BarterMenu', 'the Book Menu, ContainerMenu and BarterMenu'."""
+    return "the " + (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1])
+
+
+def close_menus(db: DevBench) -> str:
+    """Closes the menus a test left open (a book, a container, a shop, a conversation...), so the next
+    test doesn't start behind one: its first call that acts would wait there for the safety gate's whole
+    60 s and end the run. Each is asked up to LEFT_OPEN_TRIES times. Returns what to say; "" when none was open.
+    It never closes the main menu or a loading screen. A message box is one of the game's questions, and
+    closing it could answer it: while one is open nothing is closed, it and what is under it are left
+    (load_save answers the questions it knows when the next test loads its save)."""
+    asked = []
+    names, box = _left_open(db)
+    for _ in range(LEFT_OPEN_TRIES):
+        if box or not names:
+            break
+        for name in names:
+            db.tool("menu", {"action": "close", "name": name})
+            if name not in asked:
+                asked.append(name)
+        _until(lambda: not _left_open(db)[0], LEFT_OPEN_WAIT)
+        names, box = _left_open(db)
+    said = []
+    closed = [n for n in asked if n not in names]
+    if closed:
+        said.append(f"closed {_menus(closed)}, left open when the test ended")
+    if box:
+        said.append("a message box is open in the game: it was left alone" +
+                    (f", and {_menus(names)} under it" if names else "") + " (answer it in the game)")
+    elif names:
+        said.append(f"couldn't close {_menus(names)} ({LEFT_OPEN_TRIES} tries): the next test may have to wait behind it")
+    return "; ".join(said)
+
+
 def _go_to(db: DevBench, ref: str) -> None:
     bye(db)
     target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
@@ -716,9 +828,13 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
     _go_to(db, ref)
     # Just after a goodbye someone may still be finishing their farewell and not talk yet (seen in
     # the game on 5 Dec): ask again every ACTIVATE_WAIT seconds, for TALK_WAIT seconds in all.
-    deadline = time.time() + TALK_WAIT
+    # The seconds count from when the first activation is through: it may wait at the safety gate (a long
+    # load after the moveto), and that wait must not leave only one instant look for the dialogue.
+    deadline = None
     while True:
         _activate(db, ref)
+        if deadline is None:
+            deadline = time.time() + TALK_WAIT
         if _until(lambda: _dialogue_open(db), min(ACTIVATE_WAIT, max(deadline - time.time(), 0))):
             break
         if time.time() >= deadline:
@@ -750,12 +866,16 @@ def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
     A line without a voice file shows for only half a second: give it a voice (a stand-in will do)."""
     _go_to(db, ref)
     heard = []
-    deadline = time.time() + GREET_WAIT
+    # The GREET_WAIT seconds count from when the first activation is through: it may wait at the safety
+    # gate (a long load after the moveto), and with "said": false one look after that would hear nothing.
+    deadline = None
     asked = 0.0
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:
         if time.time() - asked >= ACTIVATE_WAIT and not _dialogue_open(db):
             _activate(db, ref)
             asked = time.time()
+        if deadline is None:        # also when a dialogue was open already and nothing was activated
+            deadline = time.time() + GREET_WAIT
         text = subtitle(db)
         if text and text not in heard:
             heard.append(text)
@@ -1277,12 +1397,31 @@ def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir:
     return save_file(saves_folder, name)
 
 
+def _tidy(db: DevBench) -> None:
+    """When a test ends, passed or failed: close the menus it left open (close_menus), and say so."""
+    if getattr(db, "gone", ""):     # the game stopped answering: nobody there to ask
+        return
+    try:
+        said = close_menus(db)
+    except Gone as e:               # it stopped just now, as the test ended
+        said = str(e)
+    except Failed as e:
+        said = f"couldn't look for menus left open ({e})"
+    if said:
+        print(f"  {said}")
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
     record = record or _NoRecord()
     record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0)
                       + (1 if test.get("save") else 0))
+    if getattr(db, "gone", ""):     # the game stopped answering in an earlier test: said there, not tried again
+        why = "not run: the game stopped answering in an earlier test"
+        print(f"  FAILED: {why}")
+        record.fail(why)
+        return False
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
@@ -1364,15 +1503,12 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
-        if any(k in step for step in test["steps"] for k in ("talk", "pick", "greet")):
-            try:
-                bye(db)         # don't leave the next test in the middle of a conversation
-            except Failed:
-                pass
+        _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:
         if listener is not None:
             listener.stop(out_dir)
+    _tidy(db)
     print("  passed")
     record.passed()
     return True

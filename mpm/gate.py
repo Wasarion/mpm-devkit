@@ -18,12 +18,20 @@ holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
 When the wait runs out it stops the run with Busy, which names what blocked it: mpm test and
 mpm test-save then end with exit code 3 (the game is busy: wait, and run it again). When DevBench
 doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't running: start it,
-retrying alone won't help).
+retrying alone won't help). Its message tells "nobody at DevBench's address" from "no answer in time"
+(a frozen game). That is for a game that never answered in this run. One that answered and then
+stopped has died mid-run: DevBench.tool (mpm/ingame.py) makes that the failure of the test it happens
+in (ingame.Gone), the tests after it aren't tried, and the run ends as usual: summary, exit code 1.
 
 Calls that only read are never gated: they're safe at any time, and the steps that wait for the game
-read while it is busy. Some calls that act must not be gated either, or they would wait for
-themselves forever: closing a menu, answering the game's question while a save loads, and the steps
-whose whole point is to act on an open menu. They're in ALLOWED, each with its reason.
+read while it is busy. That includes the console commands that only print (PRINT_COMMANDS: sqv <quest>,
+which a "snapshot" step sends for each quest); every other console command acts. What reads is listed
+below, tool by tool, and kept narrow: a burst of screenshots, inspect's "draws", a Get.../Is.../Has...
+function on a script type that isn't the game's own, and anything the kit doesn't know all act.
+
+Some calls that act must not be gated either, or they would wait for themselves forever: closing a
+menu, answering the game's question while a save loads, and the steps whose whole point is to act on
+an open menu. They're in ALLOWED, each with its reason; of the key presses only pick's own go through.
 
 What DevBench answers was seen on this PC (5 Dec, DevBench for SE): /api/health {"frame": 9301,
 "lastLifecycle": "postLoadGame", "pendingTasks": 0, ...}; menu list {"openMenus": ["HUD Menu",
@@ -38,7 +46,7 @@ DevBench skill. Only the ideas are used, written again in Python for the kit; no
 import time
 
 from . import mo2sync
-from .ingame import OWNER       # the owner pick() presses its keys as
+from .ingame import OWNER, timed_out    # OWNER: the owner pick() presses its keys as
 
 WAIT = 60.0         # seconds a call waits for the game to be free
 POLL = 1.0          # seconds between looks
@@ -48,12 +56,30 @@ LOADING_MENU = "Loading Menu"
 OVERLAYS = {"HUD Menu", "Cursor Menu", "Fader Menu", "Mist Menu"}   # on screen with the game going on
 PLAYER = "0x14"
 
-# Tools and actions that only read. Everything else acts, a tool the kit doesn't know too.
-READ_TOOLS = {"inspect", "ping", "capture"}
+# Tools and actions that only read. Everything else acts: a tool, an action, a kind of inspect or a
+# script type the kit doesn't know too.
+READ_TOOLS = {"ping"}
 READ_ACTIONS = {"menu": {"list", "describe"},
                 "game": {"list", "getAlwaysActive", "getTimeScale", "getDifficulty"},
-                "input": {"capabilities", "status"}}
-READ_FUNCTIONS = ("Get", "Is", "Has")      # Papyrus functions that only read, by their name
+                "input": {"capabilities", "status"},
+                "console": {"read"},        # gives the last captured output again; it runs nothing
+                "papyrus": {"list", "describe"}}
+# capture: one frame (no action, "capture" or "screenshot") and a burst's progress ("status") only read.
+# A burst acts (with "fixedFps" it changes the engine's time step while it runs), and so does
+# "cleanup": true (it deletes the game's own screenshot file).
+CAPTURE_READS = {None, "capture", "screenshot", "status"}
+# inspect: the kinds that only read. Not "draws" (its first call puts hooks in the renderer, and "reset"
+# starts its count again), and not a kind some mod added to DevBench: the kit can't know what that does.
+READ_KINDS = {"state", "health", "vm", "scene", "mods", "player", "inventory", "quests", "effects", "refs",
+              "lights", "nodes", "budget", "registrants", "screenshots", "extensions"}
+# Papyrus: a function named Get..., Is... or Has... only reads, on the game's own script types (and
+# SKSE's UI). On any other script, a mod's own too, the name proves nothing: that call acts.
+READ_FUNCTIONS = ("Get", "Is", "Has")
+READ_SCRIPTS = {"quest", "actor", "objectreference", "scene", "form", "game", "utility", "ui",
+                "cell", "location", "globalvariable"}       # lower case: Papyrus doesn't mind the case
+# Console commands that only print, by their first word. Short on purpose: only what the kit sends itself,
+# sqv <quest> (ShowQuestVars: a "snapshot" step in mpm/snapshot.py, and mpm/quest_doctor.py).
+PRINT_COMMANDS = {"sqv", "showquestvars"}
 
 # Calls that act, but must go through while the game is busy: (tool, action) -> why.
 ALLOWED = {
@@ -64,6 +90,7 @@ ALLOWED = {
     ("game", "setAlwaysActive"): "a setting of the game's window, not of the world (keep_running, also at the main menu)",
 }
 KIT_KEYS = "the kit's own key presses in the dialogue menu it opened (pick)"
+PICK_KEYS = {"Up", "Down", "E"}     # all pick presses: the arrows to the topic, and E to choose it
 
 
 class Busy(Exception):
@@ -71,27 +98,60 @@ class Busy(Exception):
 
 
 class NotRunning(mo2sync.Refused):
-    """DevBench doesn't answer: the game isn't running. Exit code 2."""
+    """DevBench doesn't answer: the game isn't running. Exit code 2.
+    error: what the look failed with (DevBench.tool reads it, for a game that stops mid-run)."""
+
+    def __init__(self, text: str, error=None):
+        super().__init__(text)
+        self.error = error
 
 
 def acts(name: str, options: dict) -> bool:
     """Does this DevBench call change the game (True), or only read it?"""
     action = options.get("action")
+    if action is not None and not isinstance(action, str):
+        return True                                 # no action DevBench has: it acts, to be safe
     if name in READ_TOOLS or action in READ_ACTIONS.get(name, ()):
         return False
+    if name == "capture":
+        return action not in CAPTURE_READS or bool(options.get("cleanup"))
+    if name == "inspect":
+        kind = options.get("kind")
+        return not (isinstance(kind, str) and kind in READ_KINDS)
     if name == "wait":
         return "hours" in options                   # "ms" and "until" only pause; "hours" passes game time
+    if name == "console":
+        return not (action in (None, "exec") and _only_prints(options.get("command")))
     if name == "papyrus":
-        function = options.get("function") or ""
-        return action == "call" and not function.startswith(READ_FUNCTIONS)
+        script, function = options.get("script"), options.get("function")
+        reads = (action == "call" and isinstance(script, str) and script.lower() in READ_SCRIPTS
+                 and isinstance(function, str) and function.startswith(READ_FUNCTIONS))
+        return not reads
     return True
+
+
+def _only_prints(command) -> bool:
+    """Is this console command one that only prints (PRINT_COMMANDS)? One command, not several with ';'."""
+    if not isinstance(command, str) or ";" in command:
+        return False
+    words = command.split()
+    return bool(words) and words[0].lower() in PRINT_COMMANDS
 
 
 def allowed(name: str, options: dict):
     """Why this call that acts goes through without waiting, or None when it waits."""
-    if name == "input" and options.get("owner") == OWNER:
-        return KIT_KEYS
-    return ALLOWED.get((name, options.get("action")))
+    if name == "input":
+        return KIT_KEYS if _pick_key(options) else None
+    action = options.get("action")
+    return ALLOWED.get((name, action)) if isinstance(action, str) else None
+
+
+def _pick_key(options: dict) -> bool:
+    """Is this a key press exactly as pick sends it (ingame._key)? One tap of Up, Down or E on the
+    keyboard, as the kit's owner, and nothing more: naming the kit's owner alone lets nothing through."""
+    key = options.get("key")
+    return isinstance(key, str) and key in PICK_KEYS and \
+        options == {"action": "tap", "device": "keyboard", "key": key, "owner": OWNER}
 
 
 class Gate:
@@ -123,9 +183,13 @@ class Gate:
     def _look(self, db, method: str, path: str, body=None):
         try:
             return db._ask(method, path, body)
-        except OSError:
+        except OSError as e:
+            if timed_out(e):        # somebody is at the address, but gave no answer in time
+                raise NotRunning(f"the game didn't answer DevBench's look within {db.timeout:g} s ({db.url}): it is "
+                                 "frozen, still starting, or has crashed. Look at the game; start it again from "
+                                 "MO2 (Mod Dev profile) if it's gone.", e) from None
             raise NotRunning(f"the game isn't running with DevBench ({db.url} doesn't answer). "
-                             "Start the game from MO2 (Mod Dev profile) and load a save.")
+                             "Start the game from MO2 (Mod Dev profile) and load a save.", e) from None
 
     def _skip(self, check: str, why: str) -> None:
         if check not in self.skipped:

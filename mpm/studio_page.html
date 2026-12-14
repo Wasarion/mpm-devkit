@@ -26,6 +26,11 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
   .chip { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
   .chip.on { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
+  .chip.look { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+  .btn { font: inherit; font-size: 12px; padding: 2px 12px; margin-left: 6px; border-radius: 99px; cursor: pointer;
+         background: var(--accent-bg); color: var(--accent); border: 1px solid transparent; }
+  .btn:hover { border-color: var(--accent); }
+  .tool { margin-top: 8px; }
   .muted { color: var(--muted); }
   .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
   .badge { font-size: 12px; padding: 1px 8px; border-radius: 6px; white-space: nowrap; }
@@ -107,6 +112,7 @@
   <span class="chip" id="ck">Creation Kit</span>
   <span class="chip" id="xedit">xEdit</span>
   <span class="chip" id="logging">Papyrus logging</span>
+  <span class="chip" id="lock">lock</span>
   <span class="muted" id="updated" style="margin-left:auto;font-size:12px"></span>
 </header>
 <main>
@@ -125,6 +131,12 @@
   <section>
     <h2>Mods <span class="muted" id="mods-note" style="font-weight:400"></span></h2>
     <div class="mods" id="mods"><div class="empty">Reading the mods…</div></div>
+  </section>
+  <section class="card" id="tools-box">
+    <h2>Quest doctor and snapshots <span class="muted" style="font-weight:400">· both only read</span></h2>
+    <div id="doctor"></div>
+    <pre id="doctor-out" hidden></pre>
+    <div class="tool" id="snapshots"></div>
   </section>
   <section class="card" id="setup-box">
     <h2>Setup <span class="muted" id="setup-note" style="font-weight:400">· what <code>mpm doctor</code> finds on this PC</span></h2>
@@ -184,6 +196,12 @@ function drawLive(d) {
   const lg = document.getElementById("logging");
   lg.textContent = "Papyrus logging " + d.pc.papyrus_logging;
   lg.classList.toggle("on", d.pc.papyrus_logging === "on");
+  // who has the lock for the game, the CK or xEdit (mpm lock); hover over it for more
+  const lock = d.lock || { state: "unknown", text: "?", detail: "" }, lc = document.getElementById("lock");
+  lc.textContent = "lock: " + lock.text;
+  lc.title = lock.detail;
+  lc.classList.toggle("on", lock.state === "held");
+  lc.classList.toggle("look", lock.state === "stale" || lock.state === "unknown");
   document.getElementById("updated").textContent = "kit " + d.kit + " · updated " + new Date().toLocaleTimeString();
 
   const box = document.getElementById("running-box"), running = document.getElementById("running");
@@ -211,6 +229,7 @@ function drawLive(d) {
   }
 
   drawTests(d.tests || []);
+  drawTools(d.doctor_mods || [], d.snapshots || []);
 
   const p = d.papyrus, box2 = document.getElementById("papyrus"), note = document.getElementById("papyrus-note");
   box2.replaceChildren();
@@ -282,6 +301,45 @@ function drawTests(runs) {
       c.append(row);
     }
     box.append(c);
+  }
+}
+
+// The quest doctor (a button for each mod whose plugin is there as Spriggit text) and the snapshots taken.
+let shownTools = "";
+function drawTools(mods, snapshots) {
+  const now = JSON.stringify([mods, snapshots]);
+  if (now === shownTools) return;     // unchanged: keep the buttons as they are
+  shownTools = now;
+  const doctor = document.getElementById("doctor");
+  doctor.replaceChildren(el("strong", null, "Quest doctor"),
+                         el("span", "muted", " · why a quest is stuck, won't start or shows no objective. Ask about:"));
+  if (mods.length === 0)
+    doctor.append(el("span", "empty", " no mod yet: it reads the plugin as text (py mpm.py spriggit save <mod>)."));
+  for (const mod of mods) {
+    const b = el("button", "btn", mod);
+    b.title = "runs py mpm.py quest-doctor " + mod + " and shows its report here (it only reads)";
+    b.addEventListener("click", () => askDoctor(mod));
+    doctor.append(b);
+  }
+  const box = document.getElementById("snapshots");
+  box.replaceChildren(el("strong", null, "Snapshots"),
+                      el("span", "muted", " · our quests, the player's items and effects in the running game: "));
+  box.append(snapshots.length
+    ? document.createTextNode(snapshots.map(s => s.name + " (" + s.taken + ")").join(", "))
+    : el("span", "empty", "none taken yet."));
+  box.append(el("div", "muted", "Take one: py mpm.py snapshot take <name> --quest <quest>:<stages> · "
+                                + "what changed between two: py mpm.py snapshot diff <before> <after>"));
+}
+
+async function askDoctor(mod) {
+  const out = document.getElementById("doctor-out");
+  out.hidden = false;
+  out.textContent = "Asking the quest doctor about " + mod + "…";
+  try {
+    const r = await fetch("/api/quest-doctor?mod=" + encodeURIComponent(mod));
+    out.textContent = "quest-doctor " + mod + " · asked " + new Date().toLocaleTimeString() + "\n\n" + await r.text();
+  } catch (e) {
+    out.textContent = "mpm studio isn't answering (stopped?)";
   }
 }
 

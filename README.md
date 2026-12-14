@@ -69,13 +69,13 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 ### 2. Every modding session
 
 1. Open MO2 with the **Mod Dev** profile.
-2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results and our Papyrus errors.
+2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results, our Papyrus errors and who has the game/CK/xEdit lock.
 3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. **Journal** opens the same page at its journal: the latest runs, and all one printed when you click it. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
 4. Work. Every `mpm` run is written down, so the Moth window, the studio and `py mpm.py journal` show what happened.
 
 ### 3. Running a command
 
-You type the kit's commands in PowerShell. The Moth window and the studio only show what's going on: they don't run commands.
+You type the kit's commands in PowerShell. The Moth window and the studio only show what's going on: they don't run commands. One exception: the studio's **Quest doctor** buttons run `quest-doctor` for a mod and show its report in the page (it only reads).
 
 - **Open PowerShell in the kit's folder:** in File Explorer, go to the kit's folder, click the address bar, type `powershell` and press Enter (or right-click an empty spot in the folder: *Open in Terminal*).
 - `py mpm.py` lists every command; `py mpm.py <command> -h` explains one.
@@ -113,7 +113,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see what ran and how it went | `py mpm.py journal` |
 | check a mod before a release | `py mpm.py release <mod> --check` |
 | look for Bethesda's known bug patterns in a quest | `py mpm.py lint <mod>` |
-| find out why a quest is stuck, won't start or shows no objective | `py mpm.py quest-doctor <mod>` (the game running, or not) |
+| find out why a quest is stuck, won't start or shows no objective | `py mpm.py quest-doctor <mod>` (the game running, or not), or the studio's Quest doctor button for the mod |
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
 | compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |

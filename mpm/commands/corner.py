@@ -2,7 +2,8 @@
    mpm corner --shortcut [--force]
 
 Opens the small window that stays in a corner of the screen and shows what the kit is doing:
-ready to mod or not, a run going now, the last result, our Papyrus errors, programs open.
+ready to mod or not, a run going now, the last result, our Papyrus errors, programs open, who
+has the game/CK/xEdit lock, and a line to click for the studio's quest doctor and snapshots.
 It runs until you close it. Start it with pyw instead of py to have no console window:
     pyw mpm.py corner
 Only one is open at a time: starting it again brings the open one to the front. Drag it

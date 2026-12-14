@@ -1,8 +1,10 @@
 """mpm studio [--port 8471] [--no-browser]
 
 Opens mpm studio in your browser: a read-only page that shows what's going on while we make a
-mod (open programs, a run going right now, the journal, the mods and their checks, our Papyrus
-lines). It runs until you press Ctrl+C. See mpm/studio.py. Exit codes: 0 stopped, 2 port in use.
+mod (open programs, who has the game/CK/xEdit lock, a run going right now, the journal, the mods
+and their checks, our Papyrus lines, the snapshots taken). Its Quest doctor buttons show
+`mpm quest-doctor`'s report for a mod (it only reads). It runs until you press Ctrl+C.
+See mpm/studio.py. Exit codes: 0 stopped, 2 port in use.
 """
 import webbrowser
 

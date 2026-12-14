@@ -2,7 +2,8 @@
 
 One game, Creation Kit or xEdit at a time on this PC, across Claude sessions: the lock is a small
 file for the whole PC (see mpm/lock.py). Take it before starting the game or the CK yourself (MO2's
-run_executable, say), and release it when the program has closed. mpm xedit takes it on its own.
+run_executable, say), and release it when the program has closed. mpm xedit takes it on its own, and
+so do mpm game start and stop for the game.
 
     py mpm.py lock take --owner NAME [--for game|ck|xedit] [--wait SECONDS] [--pid N]
     py mpm.py lock status

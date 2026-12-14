@@ -84,19 +84,26 @@ def serve(server) -> None:
 
 def short_waits_for_a_pretend_game() -> None:
     """Call from setUpModule, in a test file that runs `mpm test` or `mpm test-save` against a pretend
-    game. For the rest of that test file, three of the kit's waits for the real game are short:
+    game. For the rest of that test file, these waits of the kit for the real game are short:
     - gate.GAP, the safety gate's pause between its two looks at the game's frame counter, before
       every call that acts on the game (0.3 s in the kit);
     - ingame.SAVE_LOAD_SECONDS, how long a test save may take to load (120 s in the kit): a quarter
       of it, at most 2 s, is also the pause before each look at whether the save has loaded;
     - ingame.LEFT_OPEN_WAIT, how long a menu a test left open gets to close, each of the three
-      times it is asked (2 s in the kit): a pretend menu closes at once, or never.
+      times it is asked (2 s in the kit): a pretend menu closes at once, or never;
+    - the waits of `mpm game start` and `stop` (mpm/game.py): the pauses between two looks at the
+      starting or quitting game (2 s and 0.5 s in the kit), and how long the game's process gets to
+      show up and to end (60 s each). A pretend game is there, or gone, at once; only the tests of
+      a game that never shows up or never goes wait these out. The main menu still gets 5 s to show
+      (180 s in the kit) and one look at DevBench 2 s (10 s), so a slow test machine fails no test.
     A pretend game answers at once, so every test checks what it checked before, only sooner. The
     kit's own values don't change, and a test that sets one of these itself (mock.patch) still
     gets its own value."""
-    from mpm import gate, ingame
+    from mpm import game, gate, ingame
     for patcher in (mock.patch.object(gate, "GAP", 0.01), mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.4),
-                    mock.patch.object(ingame, "LEFT_OPEN_WAIT", 0.1)):
+                    mock.patch.object(ingame, "LEFT_OPEN_WAIT", 0.1),
+                    mock.patch.multiple(game, START_POLL=0.01, STOP_POLL=0.01, PROCESS_SECONDS=0.2,
+                                        STOP_SECONDS=0.2, START_SECONDS=5.0, LOOK_SECONDS=2.0)):
         patcher.start()
         unittest.addModuleCleanup(patcher.stop)
 

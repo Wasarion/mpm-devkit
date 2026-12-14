@@ -52,7 +52,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 | xEdit (SSEEdit) | `xedit`, and texconv for `textures` | Nexus mod 164 |
 | Spriggit (its command-line version, `Spriggit.CLI`) and the .NET SDK | `spriggit`, `dialogue build` | [GitHub](https://github.com/Mutagen-Modding/Spriggit/releases); [.NET](https://dotnet.microsoft.com/download) |
 | SKSE and DevBench | `test` (in the running game); SKSE's script sources (in `papyrus_imports`) compile a quest's whispers, dreams and `When time:` lines | [skse.silverlock.org](https://skse.silverlock.org); Nexus mod 181326 |
-| The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it | [moth-priest](https://github.com/Wasarion/moth-priest) |
+| The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it, `xedit` has it start xEdit while MO2 is open, and `game start` the game | [moth-priest](https://github.com/Wasarion/moth-priest) |
 
 ### 1. Set it up once
 
@@ -120,7 +120,8 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | check a texture: size, format, video memory, other mods' copies | `py mpm.py dds <textures or folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
-| test a mod in the running game | `py mpm.py test <mod>` |
+| start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
+| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you) |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
 | have a voice whisper in the player's head, or a dream on a black screen, at a stage | a `(whisper)` or `(dream)` topic in the dialogue text ([how](docs/dialogue.md#whispers-and-dreams)) |
@@ -204,6 +205,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 
 | Command | What it does | Runs where |
 |---|---|---|
+| [`game`](docs/commands.md#game) | Starts the game for a test session through the open MO2 and waits for the main menu, quits it again (nothing is saved), and takes and releases the lock along the way | on the PC, MO2 open on the Mod Dev profile |
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | [`snapshot`](docs/commands.md#snapshot) | Takes a snapshot of our quests (stages, objectives, aliases), the player's items and magic effects in the running game, only reading; and says in plain words what changed between two. Tests can do it too | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |

@@ -52,7 +52,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 | xEdit (SSEEdit) | `xedit`, and texconv for `textures` | Nexus mod 164 |
 | Spriggit (its command-line version, `Spriggit.CLI`) and the .NET SDK | `spriggit`, `dialogue build` | [GitHub](https://github.com/Mutagen-Modding/Spriggit/releases); [.NET](https://dotnet.microsoft.com/download) |
 | SKSE and DevBench | `test` (in the running game); SKSE's script sources (in `papyrus_imports`) compile a quest's whispers, dreams and `When time:` lines | [skse.silverlock.org](https://skse.silverlock.org); Nexus mod 181326 |
-| The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it | [moth-priest](https://github.com/Wasarion/moth-priest) |
+| The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it, and `xedit` has it start xEdit while MO2 is open | [moth-priest](https://github.com/Wasarion/moth-priest) |
 
 ### 1. Set it up once
 

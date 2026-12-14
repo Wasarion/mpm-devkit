@@ -65,6 +65,18 @@ loading, No would cancel it (Wasarion: "Change the rule", for this question only
 
     {"test_save": "Save9_00000000_1_...", "tests": [...]}
 
+A conversation open when a test save loads (9 Dec, Main Quest; not tried in the game yet): a test ended
+with someone's conversation open, the next test loaded its save on top of the open Dialogue Menu, and from
+then on every force-greet in that game session was broken (they walked up to about 300 units and never
+spoke) until the game was restarted. The goodbye after a failed test isn't enough: someone with a
+force-greet package talks again a second or two later. So right before every load (mpm test and mpm
+test-save), the kit looks at the open menus: an open Dialogue Menu is closed, and the load is sent as soon
+as a look finds it gone; still or again open after 2 s, it is closed again, 5 times in all; open even
+then, the test fails ("a conversation keeps opening ... Restart the game before testing on") and no load
+is sent. An open Tutorial Menu popup (it paused a test on 9 Dec) is closed the same way. No other menu is
+touched: at the main menu the load goes as before. When it closed something, the load's line in the
+output ends with "(closed first: Dialogue Menu)".
+
 A test may start from a save of its own instead ("save": "MPM_C-Glade" on the test), for a test that
 would otherwise spend minutes getting to its place (plan t44, C1).
 
@@ -172,6 +184,14 @@ PICK_TRIES = 3
 MENU_POLL = 0.1
 KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
+
+# Menus the kit closes just before it loads a test save (9 Dec): a save loaded on top of an open
+# conversation broke every force-greet until the game was restarted, and a Tutorial Menu popup pauses the
+# game. Only these two: the main menu, the pause menu and a message box are not the kit's to close.
+TUTORIAL = "Tutorial Menu"
+CLOSE_BEFORE_LOAD = (DIALOGUE, TUTORIAL)
+LOAD_CLOSE_TRIES = 5        # how often it closes them before it gives up (someone may talk again at once)
+LOAD_CLOSE_WAIT = 2.0       # seconds, after each close, for the menu to be gone
 
 # time and place
 CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
@@ -1148,9 +1168,53 @@ def is_achievements_question(text: str) -> bool:
             and "missing" not in low)
 
 
+def _close_menus_before_load(db: DevBench, name: str) -> list:
+    """Closes an open conversation (and a Tutorial Menu popup) just before the test save `name` loads.
+    Returns the menus it closed; the caller sends the load right after.
+
+    Why (9 Dec, Main Quest): a test ended with someone's conversation open, the next test loaded its save
+    on top of the open Dialogue Menu, and from then on every force-greet in that game session was broken
+    (they walked up to about 300 units and never spoke) until the game was restarted. Closing it when the
+    test ends (bye) isn't enough: someone with a force-greet package opens it again a second or two later.
+    So it closes, looks every MENU_POLL seconds until the menu is gone, and returns at once; still or again
+    open after LOAD_CLOSE_WAIT seconds: it closes again, LOAD_CLOSE_TRIES times in all. Open even then: it
+    fails, and no load is sent.
+
+    None of its calls waits at the safety gate (mpm/gate.py): the menu list only reads, and closing a
+    menu is in the gate's ALLOWED list. At the main menu neither menu is open, so nothing is closed."""
+    def still_open():
+        menus = db.tool("menu", {"action": "list"}).get("openMenus") or []
+        return [m for m in CLOSE_BEFORE_LOAD if m in menus]
+
+    closed = []
+    menus = still_open()            # always the latest look
+    for _ in range(LOAD_CLOSE_TRIES):
+        if not menus:
+            break
+        for menu in menus:
+            db.tool("menu", {"action": "close", "name": menu})
+            if menu not in closed:
+                closed.append(menu)
+        deadline = time.monotonic() + LOAD_CLOSE_WAIT
+        while menus and time.monotonic() < deadline:
+            time.sleep(MENU_POLL)
+            menus = still_open()
+    if not menus:
+        return closed
+    if DIALOGUE in menus:
+        raise Failed(f"a conversation keeps opening: the kit closed the {DIALOGUE} {LOAD_CLOSE_TRIES} times and "
+                     f"it was open again each time, so the test save {name} was not loaded (a save loaded on "
+                     "top of an open conversation breaks every force-greet until the game restarts). "
+                     "Restart the game before testing on.")
+    raise Failed(f"the {TUTORIAL} stayed open after {LOAD_CLOSE_TRIES} tries to close it, so the test save "
+                 f"{name} was not loaded. Close it in the game, then run this again.")
+
+
 def load_save(db: DevBench, name: str) -> str:
     """Loads a test save and waits until the player stands in the world with controls on.
+    An open conversation or Tutorial Menu popup is closed first (_close_menus_before_load).
     Fails when the game stops at a question (a plugin the save needs is off) or stays at its main menu."""
+    closed = _close_menus_before_load(db, name)
     db.tool("game", {"action": "load", "name": name})
     end = time.monotonic() + SAVE_LOAD_SECONDS
     menus = []
@@ -1176,7 +1240,7 @@ def load_save(db: DevBench, name: str) -> str:
             raise Failed(f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s (the game is {where}: "
                          f"is it a save of the {mo2sync.PROFILE} profile?)")
     db.tool("console", {"command": "epc", "capture": True})
-    return f"loaded the test save {name}"
+    return f"loaded the test save {name}" + (f" (closed first: {', '.join(closed)})" if closed else "")
 
 
 def save_file(folder: str, name: str) -> str:

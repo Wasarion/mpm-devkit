@@ -235,6 +235,8 @@ The checks for the Creation Kit's quiet changes (added masters, the header's nex
 
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
 
+The guard on the files a test changes (`mpm/testfiles.py`: back them up when a test starts, put them back three-way when it ends so other sessions' edits are kept, never a save) follows the ideas of the `--test-file`/`--game-file` backup and restore in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License), written again in our own code.
+
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

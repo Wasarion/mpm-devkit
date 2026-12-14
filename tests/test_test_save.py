@@ -128,6 +128,23 @@ class Saves(unittest.TestCase):
         self.assertLess(on, save)
         self.assertLess(save, off)
 
+    def test_the_mods_test_files_are_put_back_after_making_a_save(self):
+        ini = os.path.join(self.profile, "Skyrim.ini")
+        with open(ini, "rb") as f:
+            before = f.read()
+
+        def console(body):
+            write(ini, "[General]\nbAlwaysActive=1\n")
+            return 200, {"completed": True, "lines": []}
+        self.fake.answers["console"] = console
+        self.recipe(saves={GLADE: GLADE_RECIPE}, test_files=["{profile}/Skyrim.ini"])
+        code, text = self.run_cli("test-save", "main-quest", GLADE, "--apply")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.saved, [GLADE])
+        with open(ini, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("Put back 1 file(s)", text)
+
     def test_an_existing_save_is_never_overwritten(self):
         self.recipe(saves={GLADE: GLADE_RECIPE})
         write(os.path.join(self.saves, GLADE + ".ess"), b"the old one")

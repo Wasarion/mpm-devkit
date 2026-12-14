@@ -112,7 +112,7 @@ either too short or too long):
 
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
-its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
+its own results; the files a mod's "test_files" lists are put back afterwards (mpm/testfiles.py). Afterwards it reads what the Papyrus log gained during the tests and counts
 the errors from our mods.
 """
 import contextlib

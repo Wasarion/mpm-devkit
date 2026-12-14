@@ -602,6 +602,45 @@ class NoGame(Base):
         self.assertEqual([n for n, _ in game.calls], ["inspect"])
 
 
+class TheReportAsText(Base):
+    """For a caller that keeps the report (mpm test, at a failed test: mpm/doctor_on_failure.py)."""
+
+    def quest(self):
+        return quest_doctor.read_quests(os.path.join(self.mod, "source", "spriggit", P))["MPM_TQ_Quest"]
+
+    def test_the_same_text_as_run_prints_and_the_findings(self):
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            code = quest_doctor.run(self.quest(), FakeGame())
+        nothing = io.StringIO()
+        with redirect_stdout(nothing):
+            text, findings, why_not = quest_doctor.as_text(self.quest(), FakeGame())
+        self.assertEqual(text, printed.getvalue())
+        self.assertEqual(nothing.getvalue(), "")        # it prints nothing itself
+        self.assertEqual(code, 1)
+        self.assertEqual([f.rank for f in findings], [2])
+        self.assertIn("objective 20", findings[0].text)
+        self.assertEqual(why_not, "")
+
+    def test_nothing_wrong_is_an_empty_list(self):
+        text, findings, why_not = quest_doctor.as_text(self.quest(), FakeGame(objectives={10: (True, False)}))
+        self.assertIn("Nothing found wrong.", text)
+        self.assertEqual((findings, why_not), ([], ""))
+
+    def test_no_findings_at_all_when_the_game_couldnt_be_read(self):
+        text, findings, why_not = quest_doctor.as_text(self.quest(), FakeGame(loaded=False))
+        self.assertIsNone(findings)             # not "nothing wrong": it wasn't looked at
+        self.assertIn("no save is loaded", why_not)
+        self.assertIn(why_not, text)
+        text, findings, why_not = quest_doctor.as_text(self.quest(), FakeGame(up=False))
+        self.assertIsNone(findings)
+        self.assertIn("isn't running", why_not)
+
+    def test_the_raw_sqv_lines_are_kept_where_asked(self):
+        quest_doctor.as_text(self.quest(), FakeGame(), self.builds)
+        self.assertTrue(os.path.isfile(os.path.join(self.builds, "sqv MPM_TQ_Quest.txt")))
+
+
 class Choosing(Base):
     def test_several_quests_need_quest(self):
         make_mod(self.repo, two_quests=True)

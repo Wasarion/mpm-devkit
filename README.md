@@ -113,7 +113,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see what ran and how it went | `py mpm.py journal` |
 | check a mod before a release | `py mpm.py release <mod> --check` |
 | look for Bethesda's known bug patterns in a quest | `py mpm.py lint <mod>` |
-| find out why a quest is stuck, won't start or shows no objective | `py mpm.py quest-doctor <mod>` (the game running, or not), or the studio's Quest doctor button for the mod |
+| find out why a quest is stuck, won't start or shows no objective | `py mpm.py quest-doctor <mod>` (the game running, or not), or the studio's Quest doctor button for the mod. When a test of `mpm test` fails, it is asked by itself, at that moment: its findings are under the failed test |
 | build a mod's files from its sources | `py mpm.py build <mod>` (add `--apply` to write) |
 | compile Papyrus scripts | `py mpm.py compile <scripts folder> --out <folder>` |
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |

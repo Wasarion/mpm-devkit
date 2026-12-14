@@ -151,6 +151,24 @@ class Live(unittest.TestCase):
         [run] = s.live()["tests"]
         self.assertEqual((run["mod"], run["run"], run["passed"]), ("book", "20261205-120000", 1))
 
+    def test_what_the_quest_doctor_found_at_a_failed_test(self):
+        builds = tempfile.mkdtemp(prefix="mpm-builds-")
+        r = testrun.Record(os.path.join(builds, "book", "tests", "20261214-213000"), "book", ["the dusk scene"])
+        r.start_test("the dusk scene", steps=1)
+        r.step("MPM_MQ_Quest stage 35 done?")
+        r.fail("MPM_MQ_Quest stage 35 isn't done after 120 s")
+        report = os.path.join(r.folder, "the dusk scene", "quest doctor MPM_MQ_Quest.txt")
+        r.doctor("MPM_MQ_Quest", report, ["Luna is sitting"],
+                 ["Quest doctor, MPM_MQ_Quest: what's wrong, most likely first", "  1. Luna is sitting"])
+        r.finish(0, 1, [])
+        s, _ = make_studio(builds=builds)
+        [test] = s.live()["tests"][0]["tests"]
+        self.assertEqual(test["failure"], "MPM_MQ_Quest stage 35 isn't done after 120 s")
+        [found] = test["doctor"]
+        self.assertEqual(found["findings"], ["Luna is sitting"])
+        self.assertEqual(found["report"], "the dusk scene/quest doctor MPM_MQ_Quest.txt")
+        self.assertIn("  1. Luna is sitting", found["lines"])
+
     def test_a_runs_output_only_by_a_known_id(self):
         s, folder = make_studio()
         a_run(folder)
@@ -318,6 +336,13 @@ class Page(unittest.TestCase):
         for part in ('id="lock"', 'id="tools-box"', 'id="doctor"', 'id="doctor-out"', 'id="snapshots"',
                      "/api/quest-doctor?mod=", "d.lock", "d.doctor_mods", "d.snapshots"):
             self.assertIn(part, page)
+
+    def test_the_tests_panel_shows_what_the_quest_doctor_found_at_a_failed_test(self):
+        with open(studio.PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("t.doctor || []", page)       # a run from before this had none: still shown
+        self.assertIn("d.lines.join", page)
+        self.assertLess(page.index("t.failure"), page.index("t.doctor"))    # under the failure, not instead of it
 
 
 REPO = os.environ.get("MPM_MODS_REPO", "")

@@ -1,8 +1,11 @@
-"""mpm test <mod> [--test NAME] [--list]  |  mpm test --restore [--force]
+"""mpm test <mod> [--test NAME] [--list] [--no-doctor]  |  mpm test --restore [--force]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
-See mpm/ingame.py for how to write tests. The files the tests change ("test_files" in mod.json)
+See mpm/ingame.py for how to write tests. When a test fails, the quest doctor is asked at once about
+the quest the test is about, while the game is still as it failed: what it found is printed under the
+test, and its whole report is kept with the test's results (mpm/doctor_on_failure.py; --no-doctor
+switches it off). It only reads, and never changes a result or the exit code. The files the tests change ("test_files" in mod.json)
 are backed up first and put back afterwards (mpm/testfiles.py); --restore tries again for a run
 that couldn't put them back. For a run that was stopped it first shows what it would replace, and
 --force does it. Exit codes: 0 all passed, 1 some failed, or a test file wasn't put back (that
@@ -12,7 +15,7 @@ paused, a menu open, a kill move: see mpm/gate.py), so wait and run it again.
 import os
 import time
 
-from .. import build, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
+from .. import build, doctor_on_failure, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -22,6 +25,8 @@ def add_arguments(p):
     p.add_argument("mod", nargs="?", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
     p.add_argument("--test", action="append", metavar="NAME", help="only this test (can be given more than once)")
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
+    p.add_argument("--no-doctor", action="store_true",
+                   help="don't ask the quest doctor when a test fails (it only reads, and takes a few seconds)")
     p.add_argument("--restore", action="store_true",
                    help="put back the test files of a run that couldn't (a failed restore, a stopped run)")
     p.add_argument("--force", action="store_true",
@@ -59,13 +64,15 @@ def run(args, cfg) -> int:
         since = ingame.log_size(log)
         print(f"{mod}: {len(chosen)} test(s), in the game through DevBench ({cfg.devbench})")
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
+        doctor = None if args.no_doctor else doctor_on_failure.Doctor(folder, mod)     # asked at each failed test
         passed, finished = 0, False
         try:
             # the test files are put back first, even when a test fails or the run is stopped
             with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test {mod}") as guard, ingame.keep_running(db):
                 for t in chosen:
                     print(f"Test '{t['name']}'")
-                    passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record)
+                    passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record,
+                                              doctor)
             errors = ingame.new_log_errors(log, since, papyrus_log.script_names(repo), cfg.own_plugins)
             record.finish(passed, len(chosen) - passed, errors)
             finished = True

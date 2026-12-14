@@ -32,6 +32,8 @@ https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit): compare what the
 running game reports, and sort a stuck quest into "never starts", "stuck on a stage", "no objective shown"
 and "completed". Only the ideas: the code is our own, and nothing of its GPL parts is used.
 """
+import contextlib
+import io
 import os
 import re
 from dataclasses import dataclass, field
@@ -713,23 +715,46 @@ def run(q: Quest, db, keep_in: str = "") -> int:
     1: something wrong found (a finding of rank 1 or 2; the game not knowing the quest is one). What is only
     worth a look, and the next stage, don't make it 1.
     keep_in: the folder to keep the console's raw sqv lines in ("sqv <quest>.txt")."""
+    return look(q, db, keep_in)[0]
+
+
+def as_text(q: Quest, db, keep_in: str = "") -> tuple:
+    """The report run prints, as text, for a caller that keeps it (mpm test, at a failed test:
+    mpm/doctor_on_failure.py). Nothing is printed. Returns (the text, the findings, why not), the last
+    two as look gives them."""
+    printed = io.StringIO()
+    # redirect_stdout catches what is printed anywhere in this program while the report is made: fine in
+    # a program that does one thing at a time (the studio, which doesn't, asks one doctor at a time).
+    with contextlib.redirect_stdout(printed):
+        _, findings, why_not = look(q, db, keep_in)
+    return printed.getvalue(), findings, why_not
+
+
+def look(q: Quest, db, keep_in: str = "") -> tuple:
+    """run's work: it prints the report, and returns (run's exit code, the findings, why not).
+    The findings are every Finding, also what is only worth a look (rank 3). They are None when the game
+    couldn't be read (it isn't running, or no save is loaded): then only the plugin's part was printed, and
+    "why not" is the line that says so. None is not "nothing wrong": that is an empty list."""
     print_plugin(q)
     print()
     try:
         db.health()
     except ingame.Refused as e:
         why = str(e)
-        print(why[:1].upper() + why[1:])
+        why = why[:1].upper() + why[1:]
+        print(why)
         print("So only what the plugin says is shown; run this again with the game running.")
-        return 0
+        return 0, None, why
     try:
         loaded = db.tool("inspect", {"kind": "state"}).get("playerLoaded")
     except ingame.Failed as e:
-        print(f"DevBench answered, but couldn't say if a save is loaded: {e}")
-        return 0
+        why = f"DevBench answered, but couldn't say if a save is loaded: {e}"
+        print(why)
+        return 0, None, why
     if not loaded:
-        print("The game runs, but no save is loaded: load a save, and run this again.")
-        return 0
+        why = "The game runs, but no save is loaded: load a save, and run this again."
+        print(why)
+        return 0, None, why
     live = read_live(db, q)
     raw_path = ""
     if keep_in and live.sqv is not None:
@@ -740,4 +765,4 @@ def run(q: Quest, db, keep_in: str = "") -> int:
     print_findings(findings, next_stage(q, live))
     print()
     print("(Read only: nothing in the game was changed.)")
-    return 1 if any(f.rank in WRONG for f in findings) else 0
+    return (1 if any(f.rank in WRONG for f in findings) else 0), findings, ""

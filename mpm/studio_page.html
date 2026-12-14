@@ -276,6 +276,7 @@ function drawTests(runs) {
       head.append(el("span", "name", t.name), el("span", "badge " + cls, word));
       row.append(head);
       if (t.failure) row.append(el("div", "failure", t.failure));
+      for (const d of t.doctor || []) row.append(el("div", "entry", d.lines.join("\n")));   // the quest doctor, asked at the failure
       if (t.steps.length) {
         const det = el("details");
         det.open = opened.has(key) || t.state === "running" || t.state === "failed";

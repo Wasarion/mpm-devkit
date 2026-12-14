@@ -1486,9 +1486,10 @@ def _who_fills(db: DevBench, number: int, step: dict, by_alias: dict, forms: dic
     record.ok("; ".join(said))
 
 
-def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
+def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, doctor=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
-    record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
+    record (a testrun.Record) gets each step as it goes, for the studio and the corner window.
+    doctor (a doctor_on_failure.Doctor, from mpm test) is asked when the test fails: see there."""
     record = record or _NoRecord()
     by_alias = alias_forms.asked(test.get("forms", {}))     # the names asked of the game before each step that uses one
     fixed = {name: form for name, form in test.get("forms", {}).items() if name not in by_alias}
@@ -1581,6 +1582,11 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
+        if doctor is not None and not isinstance(e, Gone) and not getattr(db, "gone", ""):
+            # The quest doctor, now, while the game is still as the test failed: before the menus are
+            # closed and the next test loads its save. It only reads, says what it found under the
+            # failure, and never raises or changes the result (mpm/doctor_on_failure.py).
+            doctor(db, test, out_dir, record, str(e))
         _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:

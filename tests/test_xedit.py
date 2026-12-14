@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import cli, config, xedit  # noqa: E402
+from mpm import cli, config, mo2live, xedit  # noqa: E402
 from mpm import plugin as plugin_reader  # noqa: E402
 from helpers import plugin, write  # noqa: E402
+from test_mo2live import XEDIT, FakePlugin  # noqa: E402  (the pretend Moth Priest plugin: it starts nothing)
 
 
 def setUpModule():
@@ -269,6 +270,85 @@ class Parts(unittest.TestCase):
         self.assertEqual(xedit.mo2_blocker(lambda exe: []), "")
 
 
+def mo2_open(exe):
+    return exe == "ModOrganizer.exe"
+
+
+def nothing_open(exe):
+    return False
+
+
+class OpenMo2(unittest.TestCase):
+    """Which way xEdit is started: through the MO2 that is open (its Moth Priest plugin), or, with MO2
+    closed, by starting MO2 as before. xedit.open_mo2_entry gives the title to ask the open MO2 for."""
+
+    def plugin(self, **kw):
+        f = FakePlugin(**kw)
+        self.addCleanup(f.close)
+        return f
+
+    def entry(self, f, running=mo2_open, exe=XEDIT):
+        return xedit.open_mo2_entry(mo2live.find(f.mo2_exe), exe, running)
+
+    def test_mo2_open_on_mod_dev_gives_xedits_title_in_its_list(self):
+        f = self.plugin()
+        self.assertEqual(self.entry(f, exe="x:\\modding\\tools\\xedit\\SSEEDIT.EXE"), "xEdit")
+        self.assertNotIn("run_executable", f.calls)         # only asked; nothing started yet
+
+    def test_mo2_closed_is_as_before(self):
+        closed = mo2live.find(os.path.join(tempfile.mkdtemp(), "ModOrganizer.exe"))
+        self.assertEqual(xedit.open_mo2_entry(closed, XEDIT, nothing_open), "")
+        self.assertEqual(xedit.open_mo2_entry(None, XEDIT, nothing_open), "")       # no "mo2" setting
+
+    def test_mo2_open_without_the_plugin_is_refused_as_before(self):
+        closed = mo2live.find(os.path.join(tempfile.mkdtemp(), "ModOrganizer.exe"))
+        with self.assertRaises(xedit.Refused) as e:
+            xedit.open_mo2_entry(closed, XEDIT, mo2_open)
+        self.assertIn("MO2 is open", str(e.exception))
+        self.assertIn("Moth Priest", str(e.exception))
+
+    def test_another_profile_is_refused_and_never_switched(self):
+        f = self.plugin(profile="Step Guide 3.0")
+        with self.assertRaises(xedit.Refused) as e:
+            self.entry(f)
+        self.assertIn("Step Guide 3.0", str(e.exception))
+        self.assertIn("Mod Dev", str(e.exception))
+        self.assertEqual(f.calls, ["get_status"])           # nothing else was asked of MO2
+
+    def test_another_instance_than_the_kits_is_refused(self):
+        f = self.plugin(instance_dir="C:/Users/x/AppData/Local/ModOrganizer/Another Game")
+        link = mo2live.find(f.mo2_exe)
+        with self.assertRaises(xedit.Refused) as e:
+            xedit.open_mo2_entry(link, XEDIT, mo2_open, "C:\\Users\\x\\AppData\\Local\\ModOrganizer\\Skyrim Special Edition")
+        self.assertIn("Another Game", str(e.exception))
+        # the same folder, written the other way round, is fine
+        self.assertEqual(xedit.open_mo2_entry(link, XEDIT, mo2_open,
+                                              "c:\\users\\x\\appdata\\local\\modorganizer\\another game"), "xEdit")
+
+    def test_look_only_is_refused_saying_how_to_run_as_before(self):
+        f = self.plugin(read_only=True)
+        with self.assertRaises(xedit.Refused) as e:
+            self.entry(f)
+        self.assertIn("look-only", str(e.exception))
+        self.assertIn("close MO2", str(e.exception))
+        self.assertNotIn("run_executable", f.calls)
+
+    def test_no_entry_for_our_xedit_says_how_to_add_it(self):
+        f = self.plugin()
+        with self.assertRaises(xedit.Refused) as e:
+            self.entry(f, exe="X:/Elsewhere/SSEEdit.exe")
+        self.assertIn("X:/Elsewhere/SSEEdit.exe", str(e.exception))
+        self.assertIn("Add from file", str(e.exception))
+        self.assertIn("close MO2", str(e.exception))
+
+    def test_a_plugin_that_refuses_is_said(self):
+        f = self.plugin(tool_error="Refused: not now")
+        with self.assertRaises(xedit.Refused) as e:
+            self.entry(f)
+        self.assertIn("not now", str(e.exception))
+        self.assertIn("close MO2", str(e.exception))
+
+
 def fake_mo2():
     """An MO2 instance with a Mod Dev profile, two mods and a game Data folder."""
     root = tempfile.mkdtemp(prefix="mpm-mo2-")
@@ -411,8 +491,9 @@ class LightFlag(unittest.TestCase):
         self.assertEqual(changed, [9])      # TES4 flags start at byte 8; 0x200 is in the second byte
 
 
-class LightFlagCommand(unittest.TestCase):
-    """py mpm.py xedit <script> <light plugin> --save, with a pretend xEdit."""
+class CommandRun(unittest.TestCase):
+    """What the tests of `py mpm.py xedit` below share: a light plugin of ours in a pretend Mod Dev
+    profile, and run_cli, which runs the command with a pretend xEdit."""
 
     def setUp(self):
         root = tempfile.mkdtemp(prefix="mpm-xedit-cmd-")
@@ -427,9 +508,13 @@ class LightFlagCommand(unittest.TestCase):
         self.cfg = config.Config(xedit=os.path.join(root, "SSEEdit.exe"), mo2=os.path.join(root, "ModOrganizer.exe"),
                                  game_dir=game)
         self.light_during_run = []
+        self.open = ()          # the programs that count as open in a test (none: MO2 is closed)
+        self.argv = ["--save"]
 
     def start(self, ending, saves):
-        def start(command):
+        def start(command):     # command: MO2's command line, or (through the open MO2) what asks MO2 to start it
+            if callable(command):
+                self.pid_from_mo2 = command()
             run_dir = os.path.join(self.out, os.listdir(self.out)[0])
             fake = PretendXEdit(run_dir, ending=ending)
             self.light_during_run.append(is_light(self.esp))
@@ -444,18 +529,24 @@ class LightFlagCommand(unittest.TestCase):
         return start
 
     def run_cli(self, ending="done", saves=True):
-        windows = mock.Mock(start=self.start(ending, saves))
+        start = self.start(ending, saves)
+        self.windows = windows = mock.Mock(start=mock.Mock(side_effect=start),
+                                           start_through=mock.Mock(side_effect=start))
         buf = io.StringIO()
         import mpm
         with redirect_stdout(buf), mock.patch.object(config, "load", return_value=self.cfg), \
                 mock.patch.object(xedit, "instance_dir", return_value=self.inst), \
                 mock.patch("platform.system", return_value="Windows"), \
-                mock.patch("mpm.programs.running", return_value=False), \
+                mock.patch("mpm.programs.running", side_effect=lambda exe: exe in self.open), \
                 mock.patch.object(mpm, "xedit_windows", windows, create=True), \
                 mock.patch.dict(sys.modules, {"mpm.xedit_windows": windows}):
-            code = cli.main(["xedit", "check_errors", "Moth Priest - Test.esp", "--save", "--out", self.out,
+            code = cli.main(["xedit", "check_errors", "Moth Priest - Test.esp", *self.argv, "--out", self.out,
                              "--timeout", "20"])
         return code, buf.getvalue()
+
+
+class LightFlagCommand(CommandRun):
+    """py mpm.py xedit <script> <light plugin> --save, with a pretend xEdit."""
 
     def test_flag_cleared_for_the_run_and_set_back_in_what_xedit_saved(self):
         code, text = self.run_cli()
@@ -498,6 +589,113 @@ class LightFlagCommand(unittest.TestCase):
         self.assertEqual((during[0]["owner"], during[0]["runs"], during[0]["pid"]),
                          (lock.default_owner("mpm xedit"), "xedit", os.getpid()))    # a name of this run's own
         self.assertIsNone(ledger.status()["holder"])
+
+
+class ThroughOpenMo2(CommandRun):
+    """py mpm.py xedit while MO2 is open with its Moth Priest plugin: MO2 is asked to start xEdit.
+    The pretend plugin starts nothing; the pretend xEdit stands in for what MO2 would start."""
+
+    def setUp(self):
+        super().setUp()
+        self.open = ("ModOrganizer.exe",)
+        self.argv = []                      # read-only runs, unless a test says --save
+        self.lock_dir = self.cfg.lock_dir = tempfile.mkdtemp(prefix="mpm-xedit-lock-")
+
+    def mo2(self, **kw):
+        kw.setdefault("executables", [{"title": "xEdit", "binary": self.cfg.xedit.replace("\\", "/").upper(),
+                                       "arguments": "-SSE -IKnowWhatImDoing -AllowMasterFilesEdit",
+                                       "working_dir": ""}])
+        f = FakePlugin(**kw)
+        self.addCleanup(f.close)
+        write(f.mo2_exe, b"")               # the "mo2" setting must be a file that is there
+        self.cfg.mo2 = f.mo2_exe
+        return f
+
+    def holder(self):
+        from mpm import lock
+        return lock.Ledger(self.lock_dir).status()["holder"]
+
+    def test_the_open_mo2_is_asked_with_the_kits_own_arguments(self):
+        during = []
+        f = self.mo2(on_run=lambda title, args: during.append(self.holder()))
+        code, text = self.run_cli()
+        self.assertEqual(code, 0, text)
+        asked = dict(f.asked)["run_executable"]
+        self.assertEqual(asked["executable"], "xEdit")
+        self.assertEqual(asked["args"][0], "-IKnowWhatImDoing")
+        self.assertTrue(any(a.startswith("-P:") and a.endswith("plugins.txt") for a in asked["args"]), asked)
+        self.assertTrue(any(a.startswith("-script:") for a in asked["args"]), asked)
+        self.assertNotIn("-AllowMasterFilesEdit", asked["args"])        # MO2's own arguments are replaced
+        self.assertEqual(self.pid_from_mo2, 4242)                       # the watching gets MO2's pid for xEdit
+        self.windows.start.assert_not_called()                          # no second MO2 was started
+        self.assertEqual(during[0]["runs"], "xedit")                    # the lock was held when MO2 was asked
+        self.assertIsNone(self.holder())                                # and released afterwards
+        self.assertIn("open MO2", text)
+        self.assertIn("done in", text)
+
+    def test_mo2_closed_starts_mo2_as_before(self):
+        self.open = ()
+        code, text = self.run_cli()
+        self.assertEqual(code, 0, text)
+        command = self.windows.start.call_args[0][0]
+        self.assertEqual(command[0], self.cfg.mo2)
+        self.assertIn("Mod Dev", command)
+        self.windows.start_through.assert_not_called()
+
+    def test_another_profile_is_refused_before_anything_starts(self):
+        f = self.mo2(profile="Step Guide 3.0")
+        code, text = self.run_cli()
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text)
+        self.assertIn("Step Guide 3.0", text)
+        self.assertEqual(f.calls, ["get_status"])
+        self.assertIsNone(self.holder())
+        self.assertFalse(os.path.exists(self.out))                      # not even a run folder
+
+    def test_xedit_already_open_is_refused_as_before(self):
+        f = self.mo2()
+        self.open = ("ModOrganizer.exe", "SSEEdit.exe")
+        code, text = self.run_cli()
+        self.assertEqual(code, 2, text)
+        self.assertIn("xEdit is already open", text)
+        self.assertEqual(f.calls, [])
+
+    def test_mo2_refusing_the_start_is_said_and_the_lock_released(self):
+        f = self.mo2(run_error="Refused: the user said no")
+        code, text = self.run_cli()
+        self.assertEqual(code, 2, text)
+        self.assertIn("the user said no", text)
+        self.assertIn("close MO2", text)
+        self.assertIn("run_executable", f.calls)
+        self.assertIsNone(self.holder())
+
+    def test_mo2_not_answering_in_time_fails_plainly_and_releases_the_lock(self):
+        self.mo2(run_takes=0.6)
+        with mock.patch.object(mo2live, "RUN_ANSWER_SECONDS", 0.2), mock.patch.object(mo2live, "SAY_WAITING_AFTER", 0.05):
+            code, text = self.run_cli()
+        self.assertEqual(code, 1, text)
+        self.assertIn("MO2 may be asking you to allow it", text)        # said once, while waiting
+        self.assertIn("didn't answer", text)
+        self.assertIsNone(self.holder())
+        self.assertNotIn("done in", text)
+
+    def test_a_save_run_through_mo2_sets_the_esl_flag_back_when_mo2_does_not_answer(self):
+        self.mo2(run_takes=0.6)
+        self.argv = ["--save"]
+        with mock.patch.object(mo2live, "RUN_ANSWER_SECONDS", 0.2):
+            code, text = self.run_cli()
+        self.assertEqual(code, 1, text)
+        self.assertTrue(is_light(self.esp))
+        self.assertIn("ESL flag set back", text)
+
+    def test_xedit_not_showing_up_says_what_mo2_knows_of_its_run(self):
+        self.mo2()
+        self.start = lambda ending, saves: lambda launch: launch() and None      # MO2 asked; no xEdit seen
+        code, text = self.run_cli()
+        self.assertEqual(code, 1, text)
+        self.assertIn("xEdit didn't start", text)
+        self.assertIn("MO2 says", text)
+        self.assertIsNone(self.holder())
 
 
 class Command(unittest.TestCase):

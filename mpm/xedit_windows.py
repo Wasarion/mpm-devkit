@@ -1,4 +1,5 @@
-"""The real xEdit for `mpm xedit`: start it through MO2 and reach its windows (Windows only).
+"""The real xEdit for `mpm xedit`: start it through MO2 (by MO2's command line, or by asking the MO2
+that is open) and reach its windows (Windows only).
 
 mpm/xedit.py does the run; this file is the part that needs Windows, so the rest can be tested anywhere.
 """
@@ -43,12 +44,22 @@ def start(command: list, wait: float = 120):
     """Run the command (MO2's 'run') and return the SSEEdit it starts, or None.
     MO2 may hand the command to an MO2 that's already open and end at once, so we follow the new
     SSEEdit process, not MO2's."""
+    def launch():
+        subprocess.Popen(command)
+    return start_through(launch, wait)
+
+
+def start_through(launch, wait: float = 120):
+    """launch() gets xEdit started (it asks the open MO2, say) and may return the process id it was
+    told. Returns the SSEEdit that started, or None if none shows up within wait seconds.
+    Which SSEEdit: the one with that process id, if it is an SSEEdit that wasn't open before;
+    otherwise the first new SSEEdit (the id can be a launcher's, or missing)."""
     before = set(win32.pids_of(XEDIT_EXE))
-    subprocess.Popen(command)
+    told = launch()
     end = time.time() + wait
     while time.time() < end:
         new = [p for p in win32.pids_of(XEDIT_EXE) if p not in before]
         if new:
-            return XEditProcess(new[0])
+            return XEditProcess(told if told in new else new[0])
         time.sleep(0.5)
     return None

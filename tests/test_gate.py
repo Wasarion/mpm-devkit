@@ -1,4 +1,6 @@
 """The safety gate before calls that act on the game (mpm/gate.py), with a pretend DevBench."""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -12,23 +14,37 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, gate, ingame, mo2sync, papyrus_log  # noqa: E402
 from helpers import run_mpm  # noqa: E402
+from test_dialogue_ingame import PROMPT, FakeGame as FakeJonna  # noqa: E402
+from test_greetings import GREETING, SOLVIG, FakeGreeter  # noqa: E402
+from test_ingame import FakeDevBench  # noqa: E402
 
 FAST = dict(wait=3.0, poll=0.05, gap=0.05)
 
 
 class FakeGame:
-    """A pretend DevBench whose game can be loading, paused, in a menu or in a kill move.
-    Its frame counter goes up by one at each look at /api/health, unless the game is paused."""
+    """A pretend DevBench whose game can be loading, paused, in a menu or in a kill move, and can die.
+    Its frame counter follows a clock: FPS frames for each second of self.clock, counted from self.frame.
+    The clock is the PC's own until a test stops it (stop_clock): the frames then stand still, however
+    often the counter is looked at, as in a paused game."""
+    FPS = 200
 
     def __init__(self):
         self.calls = []             # (tool, options) of every POST, the gate's own looks included
-        self.frame = 100
-        self.paused = False
+        self.health_looks = 0       # how often /api/health was asked
+        self.frame = 100            # the frame at clock 0; below 0: no save is loaded
+        self.clock = time.monotonic
         self.lifecycle = "postLoadGame"
         self.health_code = 200
         self.open_menus = ["HUD Menu"]
         self.blocked_by = []        # names, as DevBench's blockedBy [{"name", "hint"}]
+        self.message_box = False
+        self.stuck = set()          # menus that stay open when asked to close
         self.kill_move = False
+        self.dead = False           # True: every connection is dropped unanswered, as after a crash
+        self.dies_after = None      # a console command: the game answers it, then it is dead
+        self.frozen_tools = set()   # tools that never answer (the game's main thread is stuck)
+        self.frozen = False         # True: nothing answers at all, /api/health neither
+        self.thaw = threading.Event()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -43,30 +59,60 @@ class FakeGame:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _gone(self, tool=None) -> bool:
+                """True when this request gets no answer: the game is dead, or frozen."""
+                if fake.frozen or tool in fake.frozen_tools:
+                    fake.thaw.wait(20)
+                if fake.dead or fake.frozen or tool in fake.frozen_tools:
+                    self.close_connection = True
+                    return True
+                return False
+
             def do_GET(self):
+                if self._gone():
+                    return
+                fake.health_looks += 1
                 if fake.health_code != 200:
                     return self._send(fake.health_code, {"code": fake.health_code, "error": "main-thread task did not start"})
-                if not fake.paused and fake.frame >= 0:
-                    fake.frame += 1
-                self._send(200, {"ok": True, "frame": fake.frame, "lastLifecycle": fake.lifecycle,
+                self._send(200, {"ok": True, "frame": fake.frame_now(), "lastLifecycle": fake.lifecycle,
                                  "pendingTasks": 0, "exe": "SkyrimSE.exe"})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
                 name = self.path.rsplit("/", 1)[-1]
+                if self._gone(name):
+                    return
                 fake.calls.append((name, body))
                 self._send(*fake.answer(name, body))
+                if fake.dies_after and body.get("command") == fake.dies_after:
+                    fake.dead = True
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def frame_now(self) -> int:
+        return self.frame if self.frame < 0 else self.frame + int(self.clock() * self.FPS)
+
+    def stop_clock(self):
+        now = self.clock()
+        self.clock = lambda: now
+
+    def start_clock(self):
+        self.clock = time.monotonic
+
     def answer(self, name, body):
-        if name == "menu" and body.get("action") == "list":
-            answer = {"openMenus": self.open_menus, "messageBoxOpen": False}
+        action = body.get("action")
+        if name == "menu" and action == "list":
+            answer = {"openMenus": self.open_menus, "messageBoxOpen": self.message_box}
             if self.blocked_by:
                 answer["blockedBy"] = [{"name": n, "hint": f'menu action=close name="{n}"'} for n in self.blocked_by]
             return 200, answer
+        if name == "menu" and action == "close" and body.get("name") not in self.stuck:
+            self.blocked_by = [n for n in self.blocked_by if n != body.get("name")]
+            self.open_menus = [n for n in self.open_menus if n != body.get("name")]
+        if name == "menu" and action == "readBook":
+            self.blocked_by, self.open_menus = self.blocked_by + ["Book Menu"], self.open_menus + ["Book Menu"]
         if name == "papyrus" and body.get("function") == "IsInKillMove":
             return 200, {"called": True, "returned": self.kill_move}
         if name == "inspect":
@@ -74,6 +120,7 @@ class FakeGame:
         return 200, {"done": True}
 
     def close(self):
+        self.thaw.set()             # let the requests that got no answer end
         self.server.shutdown()
         self.server.server_close()
 
@@ -123,8 +170,21 @@ class GateTests(unittest.TestCase):
         self.acts_after_waiting("no save", lambda: setattr(self.fake, "frame", 5))
 
     def test_waits_while_frames_dont_advance(self):
-        self.fake.paused = True
-        self.acts_after_waiting("paused", lambda: setattr(self.fake, "paused", False))
+        self.fake.stop_clock()
+        self.acts_after_waiting("paused", self.fake.start_clock)
+        self.assertGreaterEqual(self.fake.health_looks, 4)      # two looks at the counter each time
+
+    def test_frames_that_stand_still_stop_the_call(self):
+        # the pretend game's counter follows its clock, not how often it is looked at: with the clock
+        # stopped it never moves, and the call is never sent
+        self.fake.stop_clock()
+        self.db.gate.wait = 0.4
+        with self.assertRaises(gate.Busy) as caught:
+            self.db.tool("console", {"command": "tgm"})
+        self.assertIn("frames don't advance", str(caught.exception))
+        self.assertIn(f"frame {self.fake.frame_now()}", str(caught.exception))
+        self.assertEqual(self.fake.sent("console"), [])
+        self.assertGreaterEqual(self.fake.health_looks, 4)
 
     def test_waits_while_a_menu_devbench_calls_blocking_is_open(self):
         self.fake.blocked_by = ["Tutorial Menu"]
@@ -177,7 +237,7 @@ class GateTests(unittest.TestCase):
     # --- reads never wait ------------------------------------------------------------------------
     def test_reads_never_wait(self):
         self.fake.blocked_by = ["Tutorial Menu"]
-        self.fake.paused = True
+        self.fake.stop_clock()
         self.db.gate.wait = 5.0
         reads = [("inspect", {"kind": "state"}), ("inspect", {"kind": "scene"}), ("ping", {}),
                  ("capture", {"allowNative": True}), ("menu", {"action": "list"}), ("menu", {"action": "describe"}),
@@ -212,7 +272,7 @@ class GateTests(unittest.TestCase):
     def test_allowlisted_calls_never_wait(self):
         self.fake.blocked_by = ["Dialogue Menu", "MessageBoxMenu", "Main Menu"]
         self.fake.open_menus = ["Main Menu", "Dialogue Menu", "MessageBoxMenu"]
-        self.fake.paused = True
+        self.fake.stop_clock()
         self.fake.lifecycle = "preLoadGame"
         self.db.gate.wait = 5.0
         allowed = [("menu", {"action": "close", "name": "Dialogue Menu"}),             # bye()
@@ -290,6 +350,41 @@ class GateTests(unittest.TestCase):
         self.db.tool("console", {"command": "tgm"})
         self.assertEqual(len(self.fake.sent("console")), 1)
         self.assertTrue(any("kill move" in s and "404" in s for s in self.said), self.said)
+
+
+class ScriptedHealth:
+    """A DevBench whose /api/health answers come from a list, one frame number a look: no server, no
+    waiting, so a test says exactly what the gate's two looks see."""
+    url = "http://pretend"
+
+    def __init__(self, frames):
+        self.frames = list(frames)
+
+    def _ask(self, method, path, body=None):
+        if path == "/api/health":
+            return 200, {"frame": self.frames.pop(0), "lastLifecycle": "postLoadGame"}
+        if body.get("action") == "list":
+            return 200, {"openMenus": ["HUD Menu"], "messageBoxOpen": False}
+        return 200, {"called": True, "returned": False}        # Actor.IsInKillMove
+
+
+class TwoLooks(unittest.TestCase):
+    """The gate looks at the frame counter twice: the game moves on only when the second look is later."""
+
+    def busy(self, frames) -> str:
+        db = ScriptedHealth(frames)
+        why = gate.Gate(gap=0, say=lambda text: None).busy(db)
+        self.assertEqual(db.frames, [], "the gate looks at /api/health exactly twice")
+        return why
+
+    def test_the_counter_moved_on(self):
+        self.assertEqual(self.busy([100, 101]), "")
+
+    def test_the_counter_stands_still(self):
+        self.assertIn("frames don't advance (frame 100)", self.busy([100, 100]))
+
+    def test_no_save_is_loaded(self):
+        self.assertIn("no save is loaded", self.busy([-1, -1]))
 
 
 class CommandTests(unittest.TestCase):

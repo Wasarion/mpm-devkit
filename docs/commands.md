@@ -465,6 +465,7 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 ```
 
 - `"forms"`: our records by plugin and object ID. The test looks them up in the game first, and `{spawner}` in a step becomes its form ID in this game.
+- A form can also be whoever fills a quest alias right now, for someone who is only made while the game runs: `"sword": {"alias": "HiredSword1", "quest": "MPM_MQ_Quest"}`. See **Someone made while the game runs**, below.
 - A step runs one of DevBench's tools (`console`, `inspect`, `papyrus`, `menu`, `wait`, `capture`...) with its options in `"args"`. `"expect"` checks the answer: a path in it (`count`, `refs.0.base.name`) and what it must be: a value, or `>=1`, `<3`, `==2`, `!=0`.
 - `{"screenshot": "name"}` takes a screenshot and keeps it with the results, in `builds\<mod>\tests\`.
 - A failed step ends its test; the next test still runs.
@@ -581,6 +582,30 @@ Supper at Solvig's, with these steps:
    {"stage": "MPM_MQ_Quest", "done": 39, "wait": 60}
  ]}
 ```
+
+**Someone made while the game runs.** Most forms have a fixed ID. Some people don't: the Main Quest's hired swords are created into quest aliases when their stage comes, so their form IDs (`FF...`) differ on every run, and a test couldn't go to them, talk to them or check them. The game knows who fills an alias, so a form can ask it:
+
+```json
+{"name": "the hired sword talks",
+ "forms": {"sword": {"alias": "HiredSword1", "quest": "MPM_MQ_Quest"}},
+ "steps": [
+   {"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 60", "capture": true}},
+   {"talk": "{sword}"}
+ ]}
+```
+
+(The alias's name and the stage are made up here: use the ones the Creation Kit has.)
+
+- `"alias"` is the alias's name in the quest. `"quest"` is the quest's editor ID, its form ID, or another form of the test in braces (`"quest": "{quest}"`, a form given as `[plugin, object ID]`).
+- **Checked when the tests load** (also with `--list`; the game needn't run): the form's shape, and, when the mod's Spriggit text (`<mod>/source/spriggit/`, from `mpm spriggit save`) has that quest, that the quest has an alias of that name. A near miss is refused with `did you mean "HiredSword1"?` and the quest's aliases. A quest the text doesn't have (a vanilla quest, or one given by its form ID) is accepted unchecked. If the alias is new in the plugin, run `py mpm.py spriggit save <mod>` first, or the check reads the old text.
+- **Looked up right before each step that uses the name**, not when the test starts: the alias may only fill in the middle of the test (here, after the `setstage`). It is looked up again before each later step that uses it, because the alias may be filled again with someone else. The kit asks the console `sqv <quest>` through DevBench and reads the answer with `mpm/sqv.py`, the same reader as the snapshots' and `quest-doctor`'s (Papyrus through DevBench can't do it: an alias isn't a form). `sqv` only prints, so it doesn't wait at the safety gate; two names of one step that ask the same quest ask it once. The lookup is one look, it doesn't wait: if the alias fills a moment after a stage is set, put a step that waits before the one that uses the name (a `stage` step with `"wait"`, or `{"tool": "wait", "args": {"ms": 2000}}`).
+- It works wherever a name from `"forms"` works: `talk`, `greet`, `activate`, `where` (also as `"near"`), `stage` and `scene`, a `tool` step's `"args"`, and a `snapshot` step.
+- **How the ID is written** (for every name from `"forms"`): `0xFF000123` where it goes to DevBench or Papyrus (`"self": {"form": "{sword}"}`, `"formId": "{sword}"`), and `FF000123`, without `0x`, where it goes to the console: when `talk`, `greet` and `activate` go to someone, and in a `console` step's `"command"` (`player.moveto {sword}`). In a snapshot's `"changes"`, a name like `{sword}` is also written `FF000123`, the way `sqv` writes it in the snapshot's alias lines, so `"{sword}"` finds a change that names that person.
+- The output says who it is, in a line above the step that uses the name: `sword = 0xFF000123 'Hired Sword' (fills alias HiredSword1 of MPM_MQ_Quest now)` (the name only when `sqv` wrote one). In `results.json` that line is a step of its own, so the studio shows it too. What the console answered is kept with the test's results each time, as `step 2 sqv MPM_MQ_Quest.txt`.
+- **When nobody can be found, the step fails** (a failed test like any other; the next test still runs): the alias is empty, `sqv`'s answer has no line for it, or the kit can't tell who fills it. The message names the alias, the quest, what `sqv` wrote for it and where the whole answer is: `{sword} is whoever fills alias HiredSword1 of MPM_MQ_Quest, and that alias is empty now (sqv MPM_MQ_Quest wrote for it: NONE). The console's whole answer is in ...\step 2 sqv MPM_MQ_Quest.txt`. It never guesses: going to the wrong person would test nothing.
+- There is no way to say "this step passes when the alias is empty": no kind of step checks that someone *isn't* there. To check that an alias is empty, filled or cleared, use a `snapshot` step (`"changes": ["alias HiredSword1 cleared"]`).
+- `test-save` recipes have no `"forms"` (of either kind), so this is for tests only.
+- **Not tried in a test in the game yet.** The reader it rests on was: on 14 Dec 2026 `mpm quest-doctor` read the real `sqv MPM_MQ_Quest` answer right, all 19 aliases, the hired swords' `FF...` IDs too (see [the aliases and `sqv`](#snapshot)). Still to see: a step using such a name (going there, talking, a Papyrus call on a reference made while the game runs). If a lookup fails with `the kit couldn't read the aliases from sqv ...`, the kept file shows what the game answered: make it a sample in `tests/sqv_samples/` and teach the reader.
 
 **Snapshots: what changed.** A `snapshot` step reads what the game holds now, and a later one says what changed since:
 

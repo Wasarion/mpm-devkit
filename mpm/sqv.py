@@ -1,8 +1,9 @@
 """One reader for the console's `sqv <quest>` (ShowQuestVars): who fills each alias of a quest.
 
-Snapshots (mpm/snapshot.py) and mpm quest-doctor (mpm/quest_doctor.py) both ask the game `sqv <quest>` through
-DevBench, because Papyrus can't reach a quest's aliases from outside the quest. Both read the answer here, so
-there is one place to fix when the layout turns out different.
+Snapshots (mpm/snapshot.py), mpm quest-doctor (mpm/quest_doctor.py) and a test's forms that name whoever fills
+an alias (mpm/alias_forms.py) all ask the game `sqv <quest>` through DevBench, because Papyrus can't reach a
+quest's aliases from outside the quest. All read the answer here, so there is one place to fix when the layout
+turns out different.
 
 The game's real text was seen on 14 Dec 2026 (Skyrim SE 1.7.104.0, through DevBench 1.41.0). The whole answer
 is a test sample: tests/sqv_samples/"real - MPM_MQ_Quest at stage 30, 14 Dec 2026.txt". sqv prints three parts:

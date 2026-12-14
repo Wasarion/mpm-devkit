@@ -90,7 +90,8 @@ READ_FUNCTIONS = ("Get", "Is", "Has")
 READ_SCRIPTS = {"quest", "actor", "objectreference", "scene", "form", "game", "utility", "ui",
                 "cell", "location", "globalvariable"}       # lower case: Papyrus doesn't mind the case
 # Console commands that only print, by their first word. Short on purpose: only what the kit sends itself,
-# sqv <quest> (ShowQuestVars: a "snapshot" step in mpm/snapshot.py, and mpm/quest_doctor.py).
+# sqv <quest> (ShowQuestVars: a "snapshot" step in mpm/snapshot.py, mpm/quest_doctor.py, and a test's forms
+# that name whoever fills an alias, mpm/alias_forms.py).
 PRINT_COMMANDS = {"sqv", "showquestvars"}
 
 # Calls that act, but must go through while the game is busy: (tool, action) -> why.

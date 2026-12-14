@@ -9,9 +9,12 @@ run_executable, say), and release it when the program has closed. mpm xedit take
     py mpm.py lock release --owner NAME
     py mpm.py lock release-stale [--by NAME]
 
+NAME is your session's own name: no other session's. take follows your session's own program (not
+py.exe, which ends with the command; see lock.session_process). Taking it again under the same name
+only marks it as still in use, and keeps what it was taken for unless --for says something new.
+
 Exit codes: 0 done, 2 refused (someone else has it, or it isn't stale; nothing changed).
 """
-import os
 import time
 
 from .. import lock
@@ -23,12 +26,14 @@ HELP = "one game, Creation Kit or xEdit at a time on this PC: take, show or rele
 def add_arguments(p):
     sub = p.add_subparsers(dest="action", metavar="<action>", required=True)
     take = sub.add_parser("take", help="take the lock before starting the game, the CK or xEdit")
-    take.add_argument("--owner", required=True, help="who takes it: your session's name (the same one releases it)")
-    take.add_argument("--for", dest="runs", choices=sorted(lock.RUNS), default="game",
-                      help="what you are going to run (default: game)")
+    take.add_argument("--owner", required=True, help="who takes it: your session's own name (the same one "
+                                                     "releases it; no other session's name)")
+    take.add_argument("--for", dest="runs", choices=sorted(lock.RUNS), default=None,
+                      help="what you are going to run (default: game; when you take it again: what it was for)")
     take.add_argument("--wait", type=float, default=0, metavar="SECONDS",
                       help="wait in the queue this long if someone else has it (default: refuse at once)")
-    take.add_argument("--pid", type=int, help="the process the lock follows (default: the one that ran mpm)")
+    take.add_argument("--pid", type=int, help="the process the lock follows (default: your session's own "
+                                              "program: the first one above mpm that isn't py.exe, Python or a shell)")
     sub.add_parser("status", help="who has the lock, and who waits")
     release = sub.add_parser("release", help="release your lock, once the game or CK has closed")
     release.add_argument("--owner", required=True, help="the name you took it with")
@@ -36,15 +41,23 @@ def add_arguments(p):
     stale.add_argument("--by", default="", help="your name, for the log")
 
 
+NO_PROCESS = (f"It follows no process (none was found to follow): it counts as in use for {lock.QUIET_MINUTES} "
+              "min after its last take, so take it again now and then.")
+
+
 def run(args, cfg) -> int:
     ledger = lock.Ledger(lock.folder(cfg))
     try:
         if args.action == "take":
             notes = []
-            held = ledger.take(args.owner, args.runs, pid=args.pid or os.getppid(), wait=args.wait, notes=notes)
+            # Not os.getppid(): under `py mpm.py` that is py.exe, which ends with this command.
+            pid = args.pid or lock.session_process()
+            held = ledger.take(args.owner, args.runs, pid=pid, wait=args.wait, notes=notes)
             for note in notes:
                 print(f"  ({note})")
             print(f"The lock is yours: {lock.describe(held, time.time())}.")
+            if not held.get("pid"):
+                print(f"  {NO_PROCESS}")
             print(f"  Release it when the {lock.RUNS_WORDS[held['runs']]} has closed: "
                   f"py mpm.py lock release --owner \"{held['owner']}\"")
             return 0
@@ -75,6 +88,8 @@ def _status(ledger) -> int:
         print("Free: nobody has it.")
     else:
         print(lock.describe(state["holder"], now) + ".")
+        if not state["holder"].get("pid"):
+            print(f"  {NO_PROCESS}")
         print("  stale: anyone may release it (py mpm.py lock release-stale)" if not state["stale"]
               else f"  not stale: {state['stale']}")
     for n, ticket in enumerate(state["queue"], 1):

@@ -2,8 +2,11 @@
 
 Every test uses its own lock folder in the test run's scratch folder, never the PC's real one.
 Processes that are "gone" or "running" are pretended (alive=, running=) except in the tests that
-start real Python processes: concurrent takers, and a lock released when its program exits.
+start real Python processes: concurrent takers, two runs under one name, a lock released when its
+program exits, and `mpm.py lock take` run the way `py mpm.py` runs it (ByHandFromARealProcess).
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, lock  # noqa: E402
@@ -54,6 +58,29 @@ class TakeAndRelease(unittest.TestCase):
         again = l.take("A", "game")
         self.assertEqual(again["active"], clock.t)
         self.assertEqual(again["taken"], clock.t - 600)
+
+    def test_taking_it_again_keeps_what_it_guards(self):
+        l = ledger()
+        l.take("A", "ck")
+        self.assertEqual(l.take("A")["runs"], "ck")         # no --for: still the Creation Kit's lock
+        self.assertEqual(l.take("A", "game")["runs"], "game")   # said anew: changed
+        self.assertEqual(ledger().take("B")["runs"], "game")    # a first take without --for: the game
+
+    def test_the_holder_takes_it_again_while_others_wait(self):
+        clock = Clock()
+        l = ledger(now=clock)
+        l.take("A", "ck", pid=111)
+        with self.assertRaises(lock.Busy):
+            l.take("B", "game", wait=0.05, poll=0.02)
+        with open(l.path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["queue"] = [{"owner": "B", "runs": "game", "pid": 5, "since": clock.t}]   # B waits on
+        with open(l.path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        clock.t += 600
+        again = l.take("A", pid=111)                        # was refused: "B is waiting first"
+        self.assertEqual((again["active"], again["runs"]), (clock.t, "ck"))
+        self.assertEqual([t["owner"] for t in l.status()["queue"]], ["B"])      # and B keeps its place
 
     def test_only_the_owner_releases(self):
         l = ledger()
@@ -98,6 +125,139 @@ class TakeAndRelease(unittest.TestCase):
         os.utime(mutex, (old, old))
         self.assertEqual(l.take("A", "game")["owner"], "A")
         self.assertFalse(os.path.exists(mutex))
+
+    def test_a_writer_that_just_died_is_waited_out(self):
+        # A writer may die a moment before we come. Its file counts as left behind only after
+        # MUTEX_STALE_SECONDS, so our patience has to be longer than that, or we'd give up too early.
+        self.assertGreater(lock.MUTEX_PATIENCE_SECONDS, lock.MUTEX_STALE_SECONDS)
+        l = ledger()
+        os.makedirs(l.folder, exist_ok=True)
+        with open(os.path.join(l.folder, lock.MUTEX), "w") as f:
+            f.write("999")                                  # made just now, by a writer that died
+        ratio = lock.MUTEX_PATIENCE_SECONDS / lock.MUTEX_STALE_SECONDS
+        with mock.patch.object(lock, "MUTEX_STALE_SECONDS", 0.4), \
+                mock.patch.object(lock, "MUTEX_PATIENCE_SECONDS", 0.4 * ratio):
+            self.assertEqual(l.take("A", "game")["owner"], "A")
+
+    def test_a_live_writers_file_is_never_removed_as_a_dead_ones(self):
+        # Two waiters both see a dead writer's old file. The first removes it and makes its own; the
+        # second must not remove "the old file" now: it is the first one's, who is writing.
+        l = ledger()
+        os.makedirs(l.folder, exist_ok=True)
+        mutex = os.path.join(l.folder, lock.MUTEX)
+        with open(mutex, "w") as f:
+            f.write("999")
+        old = time.time() - lock.MUTEX_STALE_SECONDS - 5
+        os.utime(mutex, (old, old))
+        real, looks = os.path.getmtime, []
+
+        def the_first_waiter_gets_in_after_our_first_look(path):
+            age = real(path)
+            if path == mutex and not looks:
+                looks.append(path)
+                os.remove(mutex)
+                with open(mutex, "w") as f:
+                    f.write("the first waiter, writing now")
+            return age
+
+        with mock.patch.object(os.path, "getmtime", the_first_waiter_gets_in_after_our_first_look), \
+                mock.patch.object(lock, "MUTEX_PATIENCE_SECONDS", 0.3, create=True):
+            with self.assertRaises(lock.LedgerError):       # we wait for it, and give up: never both
+                l.take("A", "game")
+        with open(mutex) as f:
+            self.assertEqual(f.read(), "the first waiter, writing now")
+
+    def test_a_log_that_cant_be_written_stops_no_take_or_release(self):
+        l = ledger()
+        os.makedirs(os.path.join(l.folder, lock.LOG))       # a folder where the log file should be
+        self.assertEqual(l.take("A", "game")["owner"], "A")
+        self.assertTrue(l.release("A"))
+        self.assertIsNone(l.status()["holder"])
+
+
+class OneNameTwoSessions(unittest.TestCase):
+    """The name alone doesn't make a lock yours: two sessions may use the same one."""
+
+    def test_another_running_process_with_our_name_is_refused(self):
+        l = ledger()                                        # every process "still runs"
+        l.take("session A", "xedit", pid=111)
+        with self.assertRaises(lock.Busy) as refused:
+            l.take("session A", "xedit", pid=222)
+        self.assertIn("same name", str(refused.exception))
+        self.assertEqual(l.status()["holder"]["pid"], 111)
+
+    def test_the_same_process_takes_it_again(self):
+        l = ledger()
+        l.take("session A", "game", pid=111)
+        self.assertEqual(l.take("session A", pid=111)["pid"], 111)
+
+    def test_our_name_left_by_a_process_that_has_gone_is_ours(self):
+        l = ledger(alive=lambda pid, started: pid != 111)
+        l.take("session A", "game", pid=111)
+        self.assertEqual(l.take("session A", pid=222)["pid"], 222)
+
+    def test_two_xedit_runs_under_one_name_dont_both_start(self):
+        l = ledger()
+        l.take("session A", "xedit", pid=111)               # another session's mpm xedit, still running
+        with self.assertRaises(lock.Busy):
+            with l.hold("session A", "xedit"):
+                self.fail("the second run got in too")
+        self.assertEqual(l.status()["holder"]["pid"], 111)  # and the first one's lock is left alone
+
+    def test_two_real_runs_under_one_name(self):
+        where = tempfile.mkdtemp(prefix="mpm-lock-name-")
+        first = python(where, "hold", "one name", "stay")
+        try:
+            self.assertEqual(first.stdout.readline().strip(), "True")       # it is in, and stays in
+            self.assertEqual(finish(python(where, "hold", "one name"))[1], "busy")
+        finally:
+            first.stdin.write("\n")                         # let the first one finish
+            code, _, err = finish(first)
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(lock.Ledger(where).status()["holder"])
+
+    def test_the_default_name_is_one_of_this_runs_own(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MPM_LOCK_OWNER", None)
+            self.assertEqual(lock.default_owner("mpm xedit"), f"mpm xedit ({os.getpid()})")
+            os.environ["MPM_LOCK_OWNER"] = "dusk-wing session"
+            self.assertEqual(lock.default_owner("mpm xedit"), "dusk-wing session")
+
+
+class SessionProcess(unittest.TestCase):
+    """A lock taken by hand follows the session's own program, not py.exe, which ends with the command."""
+
+    def find(self, table, started=str):
+        return lock.session_process(50, table, started)     # started=str: a bigger number started later
+
+    def test_past_the_launchers_and_shells_on_windows(self):
+        table = {50: (40, "python.exe"), 40: (30, "py.exe"), 30: (25, "bash.exe"), 25: (20, "cmd.exe"),
+                 20: (10, "claude.exe"), 10: (4, "explorer.exe")}
+        self.assertEqual(self.find(table), 20)
+
+    def test_past_the_launchers_and_shells_on_linux(self):
+        table = {50: (40, "python3.12"), 40: (30, "sh"), 30: (20, "bash"), 20: (1, "node"), 1: (0, "systemd")}
+        self.assertEqual(self.find(table), 20)
+
+    def test_none_when_there_are_only_launchers(self):
+        self.assertIsNone(self.find({50: (40, "python.exe"), 40: (30, "powershell.exe")}))
+        self.assertIsNone(self.find({}))
+
+    def test_a_parent_number_given_to_a_newer_program_doesnt_count(self):
+        table = {50: (40, "py.exe"), 40: (30, "bash.exe"), 30: (20, "notepad.exe")}
+        times = {50: "500", 40: "400", 30: "900"}           # "30" started after its "child": not its parent
+        self.assertIsNone(self.find(table, times.get))
+
+    @unittest.skipUnless(sys.platform in ("win32", "linux"), "the process list is read on Windows and Linux")
+    def test_the_real_one(self):
+        table = lock.processes()
+        self.assertIn(os.getpid(), table)
+        found = lock.session_process()
+        if found is not None:                               # none above us but launchers: nothing to check
+            self.assertNotEqual(found, os.getpid())
+            self.assertTrue(lock.process_alive(found, lock.process_started(found)))
+            name = table[found][1].lower().removesuffix(".exe")
+            self.assertNotIn(name, ("py", "python", "python3", "bash", "sh", "cmd", "powershell", "pwsh"))
 
 
 class Queue(unittest.TestCase):
@@ -228,8 +388,13 @@ if mode == "race":
     except lock.Busy:
         print("busy")
 elif mode == "hold":
-    with l.hold("mpm xedit", "xedit"):
-        print(l.status()["holder"]["pid"] == os.getpid())
+    try:
+        with l.hold(sys.argv[2] if len(sys.argv) > 2 else "mpm xedit", "xedit"):
+            print(l.status()["holder"]["pid"] == os.getpid(), flush=True)
+            if len(sys.argv) > 3:
+                sys.stdin.readline()      # stay inside until the test says so
+    except lock.Busy:
+        print("busy")
 elif mode == "die":
     l.take("crashed", "game", pid=os.getpid())
     os._exit(3)                       # no finally, no release: as if it were killed
@@ -238,7 +403,7 @@ elif mode == "die":
 
 def python(where, *args, timeout=60) -> subprocess.Popen:
     return subprocess.Popen([sys.executable, "-c", SCRIPT.format(kit=KIT, where=where), *args],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
 def finish(p) -> tuple:
@@ -248,7 +413,19 @@ def finish(p) -> tuple:
 
 class TwoAtOnce(unittest.TestCase):
     def test_processes_racing_one_gets_it(self):
-        where = tempfile.mkdtemp(prefix="mpm-lock-race-")
+        self.race(tempfile.mkdtemp(prefix="mpm-lock-race-"))
+
+    def test_processes_racing_past_a_dead_writers_file(self):
+        where = tempfile.mkdtemp(prefix="mpm-lock-race-dead-")
+        mutex = os.path.join(where, lock.MUTEX)
+        with open(mutex, "w") as f:
+            f.write("999")
+        old = time.time() - lock.MUTEX_STALE_SECONDS - 5
+        os.utime(mutex, (old, old))
+        self.race(where)                      # all of them find it, one clears it, one gets the lock
+        self.assertFalse(os.path.exists(os.path.join(where, lock.CLEARING)))
+
+    def race(self, where):
         start = str(time.time() + 3)          # all of them try at the same moment
         racers = [python(where, "race", f"session {n}", start) for n in range(8)]
         results = [finish(p) for p in racers]
@@ -306,6 +483,25 @@ class ReleasedOnExit(unittest.TestCase):
                 raise RuntimeError("xEdit crashed")
         self.assertIsNone(l.status()["holder"])
 
+    def test_a_release_that_fails_doesnt_hide_how_the_run_ended(self):
+        l = ledger()
+        said = io.StringIO()
+        with mock.patch.object(l, "release", side_effect=lock.LedgerError("lock.json can't be written")), \
+                contextlib.redirect_stderr(said):
+            with self.assertRaises(RuntimeError):           # xEdit's own failure, not the lock's
+                with l.hold("mpm xedit", "xedit"):
+                    raise RuntimeError("xEdit crashed")
+            with l.hold("mpm xedit", "xedit"):              # and a run that went well stays one
+                pass
+        self.assertIn("lock release --owner", said.getvalue())      # how to release it by hand
+
+    def test_released_with_a_log_that_cant_be_written(self):
+        l = ledger()
+        os.makedirs(os.path.join(l.folder, lock.LOG))
+        with l.hold("mpm xedit", "xedit"):
+            pass
+        self.assertIsNone(l.status()["holder"])
+
     def test_a_lock_taken_by_hand_is_left_to_its_owner(self):
         l = ledger()
         l.take("session A", "game")
@@ -346,11 +542,62 @@ class Command(unittest.TestCase):
         code, out = run_mpm(["lock", "status"], self.cfg)
         self.assertIn("Free", out)
 
+    def test_take_again_without_for_keeps_the_creation_kit(self):
+        run_mpm(["lock", "take", "--owner", "session A", "--for", "ck"], self.cfg)
+        code, out = run_mpm(["lock", "take", "--owner", "session A"], self.cfg)
+        self.assertEqual(code, 0, out)
+        self.assertIn("already yours", out)
+        self.assertIn("session A has it for the Creation Kit", out)
+
+    def test_no_process_to_follow_is_said(self):
+        with mock.patch.object(lock, "session_process", return_value=None, create=True):
+            code, out = run_mpm(["lock", "take", "--owner", "session A"], self.cfg)
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(lock.Ledger(self.cfg.lock_dir).status()["holder"]["pid"])
+        self.assertIn("no process", out)
+        code, out = run_mpm(["lock", "status"], self.cfg)
+        self.assertIn("no process", out)
+
     def test_the_folder_comes_from_the_settings(self):
         cfg = config.load(os.path.join(tempfile.mkdtemp(), "none.json"), env={"MPM_LOCK_DIR": "X:/locks"})
         self.assertEqual(lock.folder(cfg), "X:/locks")
         self.assertTrue(lock.default_folder({"LOCALAPPDATA": "C:/Local"}).replace("\\", "/")
                         .endswith("C:/Local/mpm-devkit/lock"))
+
+
+# What py.exe does with `py mpm.py ...`: start Python with the same words, wait for it, and end.
+LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + sys.argv[1:]))"
+
+
+class ByHandFromARealProcess(unittest.TestCase):
+    """`mpm.py lock take` in a process of its own, under a launcher that ends with it, like py.exe."""
+
+    def setUp(self):
+        self.where = tempfile.mkdtemp(prefix="mpm-lock-hand-")
+
+    def mpm_lock(self, *args) -> tuple:
+        env = dict(os.environ, MPM_LOCK_DIR=self.where, MPM_JOURNAL="")     # never the PC's lock or journal
+        done = subprocess.run([sys.executable, "-c", LAUNCHER, os.path.join(KIT, "mpm.py"), "lock", *args],
+                              env=env, capture_output=True, text=True, timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    def test_the_recorded_process_is_still_there_after_the_command(self):
+        code, out = self.mpm_lock("take", "--owner", "session A", "--for", "ck")
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.where, lock.LEDGER), encoding="utf-8") as f:
+            holder = json.load(f)["holder"]
+        # The command and its launcher have ended. The lock must not follow either of them, or it
+        # would count as "its process has gone" from the first second.
+        if holder["pid"]:
+            self.assertTrue(lock.process_alive(holder["pid"], holder["pid_started"]), out)
+        self.assertEqual(holder["pid"], lock.session_process())     # the session these tests run in
+        # The same session takes it again from a new process: recognised, and still the CK's lock.
+        code, out = self.mpm_lock("take", "--owner", "session A")
+        self.assertEqual(code, 0, out)
+        self.assertIn("already yours", out)
+        self.assertIn("session A has it for the Creation Kit", out)
+        code, out = self.mpm_lock("release", "--owner", "session A")
+        self.assertEqual((code, out.strip()), (0, "Released."))
 
 
 if __name__ == "__main__":

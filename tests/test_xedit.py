@@ -487,7 +487,8 @@ class LightFlagCommand(unittest.TestCase):
         self.start = lambda ending, saves: start_and_look
         code, text = self.run_cli()
         self.assertEqual(code, 0, text)
-        self.assertEqual((during[0]["owner"], during[0]["runs"], during[0]["pid"]), ("mpm xedit", "xedit", os.getpid()))
+        self.assertEqual((during[0]["owner"], during[0]["runs"], during[0]["pid"]),
+                         (lock.default_owner("mpm xedit"), "xedit", os.getpid()))    # a name of this run's own
         self.assertIsNone(ledger.status()["holder"])
 
 

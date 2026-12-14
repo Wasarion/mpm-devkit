@@ -1,28 +1,36 @@
-"""mpm test <mod> [--test NAME] [--list]
+"""mpm test <mod> [--test NAME] [--list]  |  mpm test --restore
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
-See mpm/ingame.py for how to write tests. Exit codes: 0 all passed, 1 some failed, 2 refused (also:
-the game isn't running), 3 the game stayed busy (loading, paused, a menu open, a kill move: see
-mpm/gate.py), so wait and run it again.
+See mpm/ingame.py for how to write tests. The files the tests change ("test_files" in mod.json)
+are backed up first and put back afterwards (mpm/testfiles.py); --restore tries again for a run
+that couldn't put them back. Exit codes: 0 all passed, 1 some failed (or a file wasn't put back),
+2 refused (also: the game isn't running), 3 the game stayed busy (loading, paused, a menu open,
+a kill move: see mpm/gate.py), so wait and run it again.
 """
 import os
 import time
 
-from .. import build, gate, ingame, mo2live, mo2sync, papyrus_log, testrun
+from .. import build, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
 
 
 def add_arguments(p):
-    p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
+    p.add_argument("mod", nargs="?", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
     p.add_argument("--test", action="append", metavar="NAME", help="only this test (can be given more than once)")
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
+    p.add_argument("--restore", action="store_true",
+                   help="put back the test files of a run that couldn't (a failed restore, a stopped run)")
 
 
 def run(args, cfg) -> int:
     try:
+        if args.restore:
+            return restore(cfg)
+        if not args.mod:
+            raise ingame.Refused("which mod? e.g. py mpm.py test duskwing-moth (or --restore)")
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
         tests = ingame.load_tests(folder)
@@ -37,6 +45,7 @@ def run(args, cfg) -> int:
                 print(f"  {t['name']}  ({len(t['steps'])} step(s))")
             return 0
         m = mo2sync.instance_mo2(cfg)
+        files = testfiles.files_for(folder, testfiles.places(cfg, m))
         db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=not all(t.get("save") for t in chosen))
@@ -48,7 +57,8 @@ def run(args, cfg) -> int:
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
         passed, finished = 0, False
         try:
-            with ingame.keep_running(db):
+            # the test files are put back first, even when a test fails or the run is stopped
+            with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test {mod}") as guard, ingame.keep_running(db):
                 for t in chosen:
                     print(f"Test '{t['name']}'")
                     passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record)
@@ -71,8 +81,10 @@ def run(args, cfg) -> int:
         if os.path.isdir(out):
             print(f"Screenshots and results: {out}")
         # last, so the journal and the corner window show it
-        print(f"{passed} passed, {failed} failed" + (f", and {len(errors)} Papyrus error(s)." if errors else "."))
-        return 1 if failed or errors else 0
+        left = len(guard.report.clashes) + len(guard.report.failed)
+        print(f"{passed} passed, {failed} failed" + (f", and {len(errors)} Papyrus error(s)" if errors else "")
+              + (f", and {left} test file(s) not put back." if left else "."))
+        return 1 if failed or errors or not guard.report.ok else 0
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
@@ -82,3 +94,19 @@ def run(args, cfg) -> int:
     except ingame.Failed as e:      # DevBench answered with an error, or stopped answering
         print(f"Stopped: {e}")
         return 1
+
+
+def restore(cfg) -> int:
+    """Put back the test files of runs that couldn't."""
+    journals = testfiles.journals_dir(cfg)
+    skipped = []
+    reports = testfiles.restore_pending(journals, skipped=skipped)
+    for folder, owner in skipped:
+        print(f"Left alone: {owner} is still running ({folder}); it puts its files back when it ends.")
+    for report in reports:
+        print(f"{report.owner}:")
+        for line in report.lines() or ["Nothing left to put back."]:
+            print("  " + line)
+    if not reports and not skipped:
+        print("Nothing to put back: every test run's files are back.")
+    return 0 if all(r.ok for r in reports) else 1

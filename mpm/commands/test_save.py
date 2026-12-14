@@ -7,14 +7,16 @@ and only like this:
 - only in a new slot: a name that is already a save is refused, so no save is ever written over;
 - only with MO2 on the Mod Dev profile, and only with --apply (without it, it shows what it would do);
 - it loads the recipe's "from" save, runs its steps (the same steps as a test; they can't save), and
-  saves only when every step passed.
+  saves only when every step passed;
+- the files the mod's tests change ("test_files" in mod.json) are backed up first and put back
+  afterwards, as after its tests (mpm/testfiles.py).
 Exit codes: 0 done (or shown), 1 a step or the save failed, 2 refused (also: the game isn't running),
 3 the game stayed busy (see mpm/gate.py), so nothing was saved: wait and run it again.
 """
 import os
 import time
 
-from .. import build, gate, ingame, mo2live, mo2sync, ready
+from .. import build, gate, ingame, mo2live, mo2sync, ready, testfiles
 
 NAME = "test-save"
 HELP = "make the test saves a mod's mod.json lists: once each, in new slots only (--apply does it)"
@@ -59,14 +61,16 @@ def run(args, cfg) -> int:
         if not args.apply:
             print("Nothing done. Add --apply to make it (the game must run, in Mod Dev).")
             return 0
+        files = testfiles.files_for(folder, testfiles.places(cfg, m))
         db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=False)
         out = os.path.join(build.builds_dir(cfg), mod, "test-saves", time.strftime("%Y%m%d-%H%M%S"))
-        with ingame.keep_running(db):
+        # the mod's test files are put back afterwards, as after its tests (mpm/testfiles.py)
+        with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test-save {mod}") as guard, ingame.keep_running(db):
             made = ingame.make_save(db, args.name, recipe, where, out, ingame.screenshot_dir(cfg, m))
         print(f"Made the test save {args.name}: {made}")
-        return 0
+        return 0 if guard.report.ok else 1
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2

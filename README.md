@@ -241,6 +241,8 @@ The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest
 
 The safety gate before `mpm test` acts on the game (`mpm/gate.py`: wait while a save loads, the game is paused, a menu is open or the player is in a kill move; exit code 3 for "busy, wait and retry", apart from "not running") follows the ideas of the safety gate in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): its `tools/devbench-cli.sh` and its DevBench skill. Only the ideas are used, written again in Python; no code is copied.
 
+The guard on the files a test changes (`mpm/testfiles.py`: back them up when a test starts, put them back three-way when it ends so other sessions' edits are kept, never a save) follows the ideas of the `--test-file`/`--game-file` backup and restore in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License), written again in our own code.
+
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
 
 Game snapshots (`mpm snapshot`, the `snapshot` test step, `mpm/snapshot.py`) follow the ideas of `game_snapshot.py` in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): a snapshot before and after, refused while a save loads, and a comparison that ignores what always changes. Written again for the kit; no code was copied.

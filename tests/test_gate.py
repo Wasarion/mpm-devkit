@@ -638,6 +638,74 @@ class TwoLooks(unittest.TestCase):
         self.assertIn("no save is loaded", self.busy([-1, -1]))
 
 
+class SlowGate:
+    """Stands in for the safety gate: the first Activate waits `seconds` before it goes, as behind a long
+    load after player.moveto."""
+
+    def __init__(self, seconds: float):
+        self.seconds, self.waited = seconds, False
+
+    def before(self, db, name, options):
+        if options.get("function") == "Activate" and not self.waited:
+            self.waited = True
+            time.sleep(self.seconds)
+
+
+class Deadlines(unittest.TestCase):
+    """talk and greet count their seconds from when the first activation is through the gate: a wait at
+    the gate longer than their whole time left them one instant look, so "said": false and a talk before
+    "offered": false could pass without having looked."""
+
+    def setUp(self):
+        self.fake = FakeDevBench()
+        self.addCleanup(self.fake.close)
+        self.db = ingame.DevBench(self.fake.url, gate=SlowGate(0.6))
+        patcher = mock.patch.multiple(ingame, MENU_POLL=0.01, MOVE_PAUSE=0.0, TALK_WAIT=0.3, GREET_WAIT=0.3,
+                                      ACTIVATE_WAIT=0.2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_talk_still_waits_for_the_dialogue_after_a_long_wait_at_the_gate(self):
+        jonna = FakeJonna(self.fake)
+        jonna.running, jonna.stage = True, 20
+        looks = []
+
+        def menu(body, real=jonna.menu):
+            if body.get("action") == "list" and jonna.open:
+                looks.append(1)
+                if len(looks) == 1:     # the menu takes a moment to open: the first look is too early
+                    return 200, {"openMenus": ["HUD Menu"]}
+            return real(body)
+        self.fake.answers["menu"] = menu
+        names = ingame.talk(self.db, "0x0001AA62", may_say_nothing=True)
+        self.assertIsNotNone(names, "talk gave up after one look: 'nothing to say'")
+        self.assertIn(PROMPT, names)
+
+    def test_greet_still_listens_after_a_long_wait_at_the_gate(self):
+        solvig = FakeGreeter(self.fake)
+        solvig.delay = 2                # the line shows a moment after the activation
+        with self.assertRaises(ingame.Failed) as caught:
+            ingame.greet(self.db, SOLVIG, GREETING, said=False)
+        self.assertIn("shouldn't have", str(caught.exception))
+
+    def test_greet_hears_the_line_after_a_long_wait_at_the_gate(self):
+        solvig = FakeGreeter(self.fake)
+        solvig.delay = 2
+        self.assertIn("ok", ingame.greet(self.db, SOLVIG, GREETING))
+
+    def test_greet_ends_when_a_dialogue_is_open_from_the_start(self):
+        # (someone who starts talking by themselves: nothing is activated, and the time still runs out)
+        solvig = FakeGreeter(self.fake)
+        self.fake.answers["menu"] = lambda body: (200, {"openMenus": ["HUD Menu", "Dialogue Menu"]})
+        self.fake.answers["papyrus"] = lambda body, real=solvig.papyrus: \
+            (200, {"called": True, "returned": " "}) if body.get("script") == "UI" else real(body)
+        started = time.monotonic()
+        with mock.patch.object(ingame, "bye"), self.assertRaises(ingame.Failed):
+            ingame.greet(self.db, SOLVIG, GREETING)
+        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertEqual(solvig.activations, 0)
+
+
 class CommandTests(unittest.TestCase):
     """The exit codes of mpm test: 3 the game is busy (wait and retry), 2 it isn't running."""
 

@@ -416,6 +416,74 @@ class Tests(unittest.TestCase):
                 self.assertEqual(code, 2, text)
                 self.assertIn("mod.json", text)
 
+    # --- the files a test changes (mpm/testfiles.py) -------------------------------------------------------
+    def game_writes_the_ini(self):
+        """The pretend game changes the profile's Skyrim.ini when a console step runs, as a setting would."""
+        ini = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "Skyrim.ini")
+        with open(ini, "rb") as f:
+            before = f.read()
+
+        def console(body):
+            with open(ini, "ab") as f:
+                f.write(b"[General]\nbAlwaysActive=1\n")
+            return 200, {"completed": True, "lines": []}
+        self.fake.answers["console"] = console
+        return ini, before
+
+    def test_the_files_a_test_changes_are_put_back(self):
+        ini, before = self.game_writes_the_ini()
+        step = {"tool": "console", "args": {"command": "setini \"bAlwaysActive:General\" 1", "capture": True}}
+        self.recipe([{"name": "sets an ini", "steps": [step]}], test_files=["{profile}/Skyrim.ini"])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        with open(ini, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertIn("Backed up 1 file(s)", text)
+        self.assertIn("Put back 1 file(s)", text)
+        self.assertTrue(text.strip().splitlines()[-1].startswith("1 passed, 0 failed"), text)
+
+    def test_the_files_are_put_back_after_a_failed_test(self):
+        ini, before = self.game_writes_the_ini()
+        steps = [{"tool": "console", "args": {"command": "setini \"bAlwaysActive:General\" 1", "capture": True}},
+                 {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": "==0"}}]
+        self.recipe([{"name": "fails", "steps": steps}], test_files=["{profile}/Skyrim.ini"])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        with open(ini, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_save_is_never_a_test_file(self):
+        self.recipe([BOOK], test_files=["{profile}/saves/MPM_C-Glade.ess"])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 2, text)
+        self.assertIn("save", text)
+        self.assertNotIn("menu", self.fake.tools_called())
+
+    def test_restore_with_nothing_to_put_back(self):
+        code, text = self.run_cli("--restore")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing to put back", text)
+
+    def test_restore_puts_back_a_stopped_runs_files(self):
+        from mpm import testfiles
+        ini = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "Skyrim.ini")
+        with open(ini, "rb") as f:
+            before = f.read()
+        journals = os.path.join(self.builds, testfiles.FOLDER)
+        testfiles.Guard.start(journals, [ini], "mpm test moth")     # and the run was killed before it ended
+        write(ini, "[General]\nbAlwaysActive=1\n")
+        with mock.patch.object(testfiles, "_alive", return_value=False):
+            code, text = self.run_cli("--restore")
+        self.assertEqual(code, 0, text)
+        self.assertIn("mpm test moth", text)
+        with open(ini, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_mod_is_needed_without_restore(self):
+        code, text = self.run_cli()
+        self.assertEqual(code, 2, text)
+        self.assertIn("which mod", text)
+
 
 class FolderNames(unittest.TestCase):
     def test_a_test_name_windows_cant_use_as_a_folder(self):

@@ -410,6 +410,7 @@ Makes the test saves a mod's mod.json lists, so its tests can start near their p
 - Only with MO2 on Mod Dev, and only with `--apply`.
 - It loads `"from"` (default: the mod's `"test_save"`), runs the steps (the same steps as a test's; like a test's, they can't save), and saves only when every step passed. Then it waits for the file to appear in Mod Dev's saves folder.
 - `ready` warns about a listed save that isn't made yet, with the command that makes it.
+- The mod's `"test_files"` (see [`test`](#test)) are backed up first and put back afterwards, as after its tests.
 
 ## `test`
 
@@ -417,6 +418,7 @@ Makes the test saves a mod's mod.json lists, so its tests can start near their p
 py mpm.py test duskwing-moth --list                     # the mod's tests (the game needn't run)
 py mpm.py test duskwing-moth                            # runs them all in the game
 py mpm.py test duskwing-moth --test "moths at night"    # only that one
+py mpm.py test --restore                                # put back the test files of a run that couldn't
 ```
 
 Runs a mod's tests in the game while you have it open: start the game from MO2 (Mod Dev profile) and load a save first. It talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326), an SKSE plugin that is on in Mod Dev and answers on `http://127.0.0.1:8920` (only this PC can reach it) while the game runs. The tests are in the mod's `mod.json`, next to its build steps:
@@ -442,6 +444,13 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - While the tests run (and while `test-save` makes a save), the game keeps running when its window is in the background, so you can work in another window: without it Skyrim pauses, and lines and waits stall. DevBench sets the game's `bAlwaysActive` live (`Skyrim.ini` isn't changed), and the kit puts it back when the run ends, even after a failed test. An older DevBench without it still runs the tests; then keep the game's window in front.
 - `"test_save": "<a save's name>"` next to `"tests"` makes each test load that save first (from the Mod Dev profile's saves), then turn the controls on (`epc`). So every test finds the quest as the save has it: in a new game made with `coc` (8 Dec), our Run Once quest didn't start again after a test's `resetquest`, and every test after the first failed. The save is never changed. A save that needs a plugin that is off now stops at the game's "missing content" question: the kit answers No (never Yes, which opens the game's mod shop) and the test fails and says so. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
 - `"save": "<a save's name>"` on one test makes that test start from its own save instead (a test at the Ancestor Glade needn't walk there from Morthal first).
+- `"test_files"` next to `"tests"` lists the files outside the repo the tests may change (an INI setting, a file in the Mod Dev profile, a mod's settings file the game writes). Each starts with a place on this PC: `{profile}` (Mod Dev's profile folder), `{game}`, `{data}` (the game's Data folder) or `{overwrite}` (MO2's overwrite), so no personal paths go in the mods repo:
+
+  ```json
+  {"test_files": ["{profile}/Skyrim.ini", "{data}/SKSE/Plugins/MothPriest.ini"], "tests": [...]}
+  ```
+
+  They are backed up when the run starts (in `builds\test-files\`) and put back when it ends, even after a failed test or Ctrl+C; `test-save` does the same. Only the test's own changes are undone: lines another session changed in the same file meanwhile are kept. When both changed the same lines, the file is left as it is, the run says which lines, and the original stays in the backup folder to check by hand. A save is never a test file (`.ess`, `.skse`, or anything in a Saves folder): putting one back would undo a save, so it is refused. A file that can't be put back (in use, say) is reported with a WARNING and kept for another go: `py mpm.py test --restore`, which also puts back the files of a run that was killed; a run still going is left alone. The kit's own steps change no files today (the game's background running above is set live), so without `"test_files"` nothing is backed up. One limit: for a file the game changes during the run, an edit another session makes to it *while the run goes* can't be told from the test's own and is undone with it; edits after that are kept. See `mpm/testfiles.py`.
 - Each run keeps a `results.json` next to its screenshots (`builds\<mod>\tests\<when>\`), written again after every step: each test, its steps, why one failed, its screenshots. `studio` and `corner` read it, so they show a run while it's going. See `mpm/testrun.py`.
 
 **Dialogue.** Five more kinds of step talk to people, the way the player does:
@@ -550,7 +559,7 @@ Supper at Solvig's, with these steps:
 - It only reads: the game isn't saved or changed. While the game is loading, at its main menu or has no save loaded, the step fails instead of keeping half a snapshot.
 - Each snapshot is kept with the test's results, as `snapshot before.json`, and what changed as `snapshot after.txt`.
 
-What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
+What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results, and the files in `"test_files"` are put back afterwards. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
 ## `snapshot`
 

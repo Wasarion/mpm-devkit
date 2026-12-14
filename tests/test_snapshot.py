@@ -145,6 +145,24 @@ class Taking(unittest.TestCase):
         self.game._sqv = lambda: ["Unknown quest"]
         self.assertIsNone(self.take()["quests"][QUEST]["aliases"])
 
+    def test_aliases_are_read_without_a_heading_too(self):
+        """The layout quest-doctor's tests use: the one reader (mpm/sqv.py) reads both."""
+        self.game._sqv = lambda: ["Courier -> 'Jonna' (0001AA62)", "Book -> NONE"]
+        self.assertEqual(self.take()["quests"][QUEST]["aliases"], {"Courier": "'Jonna' (0001AA62)", "Book": ""})
+
+    def test_an_alias_the_kit_cant_tell_is_none_not_empty(self):
+        self.game._sqv = lambda: ["--- Quest Aliases ---", "REF 'Courier' ->", "REF 'Book'", "REF 'Lamp' -> NONE"]
+        self.assertEqual(self.take()["quests"][QUEST]["aliases"], {"Courier": None, "Book": None, "Lamp": ""})
+
+    def test_an_aliases_heading_with_lines_the_kit_cant_read_is_none(self):
+        self.game._sqv = lambda: ["--- Quest Aliases ---", "Courier: Jonna"]
+        self.assertIsNone(self.take()["quests"][QUEST]["aliases"])
+
+    def test_the_raw_sqv_lines_are_handed_back(self):
+        raw = {}
+        snapshot.take(self.game, {QUEST: []}, raw)
+        self.assertEqual(raw, {QUEST: self.game._sqv()})
+
 
 class Comparing(unittest.TestCase):
     def setUp(self):
@@ -193,6 +211,15 @@ class Comparing(unittest.TestCase):
         lines = snapshot.diff(self.before, self.after())
         self.assertIn(f"{QUEST}: alias Courier cleared (was 'Jonna' (0001AA62))", lines)
         self.assertIn(f"{QUEST}: alias Book filled: 'Dusk Letter' (05000802)", lines)
+
+    def test_an_alias_that_cant_be_read_isnt_said_to_be_cleared(self):
+        self.game._sqv = lambda: ["--- Quest Aliases ---", "REF 'Courier' ->", "REF 'Book' -> NONE"]
+        after = self.after()
+        self.assertEqual(snapshot.diff(self.before, after),
+                         [f"{QUEST}: alias Courier can't be read now (was 'Jonna' (0001AA62))"])
+        self.assertEqual(snapshot.diff(after, self.before),
+                         [f"{QUEST}: alias Courier couldn't be read before (now 'Jonna' (0001AA62))"])
+        self.assertEqual(snapshot.diff(after, after), [])
 
     def test_effect_gone_and_its_time_doesnt_count(self):
         self.game.effects[0]["elapsed"] = 30
@@ -258,8 +285,11 @@ class TestStep(unittest.TestCase):
         self.game.tool = tool
         test = step_test(before, setter, *after_steps)
         ingame._check_test_steps(test["name"], test["steps"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            return ingame.run_test(self.game, test, self.out, self.out)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            ok = ingame.run_test(self.game, test, self.out, self.out)
+        self.printed = printed.getvalue()
+        return ok
 
     def test_stage_58_set_nothing_else(self):
         ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": True})
@@ -289,6 +319,25 @@ class TestStep(unittest.TestCase):
             game.menus = ["Loading Menu"]
         self.assertFalse(self.run_steps({"snapshot": "after", "since": "before"}, change=loading))
         self.assertFalse(os.path.exists(os.path.join(self.out, "snapshot after.json")))
+
+    def test_the_raw_sqv_lines_are_kept_with_the_results(self):
+        self.assertTrue(self.run_steps({"snapshot": "after", "since": "before"}))
+        for name in ("before", "after"):
+            with open(os.path.join(self.out, f"snapshot {name} sqv {QUEST}.txt"), encoding="utf-8") as f:
+                self.assertEqual(f.read().splitlines(), self.game._sqv())
+        self.assertNotIn("couldn't read the aliases", self.printed)
+
+    def test_aliases_that_cant_be_read_are_said_once(self):
+        self.game._sqv = lambda: [f"Quest {QUEST}", "a layout the kit doesn't know"]
+        self.assertTrue(self.run_steps({"snapshot": "after", "since": "before"}))
+        self.assertEqual(self.printed.count(f"the kit couldn't read the aliases from sqv {QUEST}"), 1, self.printed)
+        self.assertIn("the raw text is in " + os.path.join(self.out, f"snapshot before sqv {QUEST}.txt"), self.printed)
+
+    def test_no_sqv_lines_at_all_isnt_said(self):
+        self.game._sqv = lambda: []
+        self.assertTrue(self.run_steps({"snapshot": "after", "since": "before"}))
+        self.assertNotIn("couldn't read the aliases", self.printed)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, f"snapshot before sqv {QUEST}.txt")))
 
     def test_bad_steps_are_refused(self):
         bad = [
@@ -349,6 +398,21 @@ class Command(unittest.TestCase):
         code, text = self.cli("take", "before", "--quest", QUEST)
         self.assertNotEqual(code, 0, text)
         self.assertFalse(os.path.exists(os.path.join(self.builds, "snapshots", "before.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.builds, "snapshots", f"before sqv {QUEST}.txt")))
+
+    def test_the_raw_sqv_lines_are_kept_next_to_the_snapshot(self):
+        code, text = self.cli("take", "before", "--quest", QUEST)
+        self.assertEqual(code, 0, text)
+        with open(os.path.join(self.builds, "snapshots", f"before sqv {QUEST}.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), self.game._sqv())
+        self.assertNotIn("couldn't read the aliases", text)
+
+    def test_says_once_when_the_aliases_cant_be_read(self):
+        self.game._sqv = lambda: ["a layout the kit doesn't know"]
+        code, text = self.cli("take", "before", "--quest", QUEST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.count(f"couldn't read the aliases from sqv {QUEST}"), 1, text)
+        self.assertIn("the raw text is in " + os.path.join(self.builds, "snapshots", f"before sqv {QUEST}.txt"), text)
 
     def test_a_name_is_a_plain_name(self):
         code, text = self.cli("take", "..\\x", "--quest", QUEST)

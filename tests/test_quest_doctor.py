@@ -312,9 +312,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.repo = tempfile.mkdtemp(prefix="mpm-mods-")
         self.mod = make_mod(self.repo)
+        self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
+        self.raw = os.path.join(self.builds, "quest-doctor", "sqv MPM_TQ_Quest.txt")
 
     def run_cli(self, game, *argv):
-        cfg = config.Config(mods_repo=self.repo, devbench="http://127.0.0.1:9", journal="")
+        cfg = config.Config(mods_repo=self.repo, devbench="http://127.0.0.1:9", journal="", builds=self.builds)
         return run_mpm(["quest-doctor", "test-quest", *argv], cfg,
                        mock.patch.object(ingame, "DevBench", return_value=game))
 
@@ -358,6 +360,17 @@ class ReadsThePlugin(Base):
         self.assertEqual(quest_doctor.alias_fill(lines, "Letter"), ("empty", None))
         self.assertEqual(quest_doctor.alias_fill(lines, "LunaLetter"), ("unknown", None))
         self.assertEqual(quest_doctor.alias_fill([], "Luna"), ("unknown", None))
+
+    def test_a_script_variable_named_like_the_alias_doesnt_decide(self):
+        lines = ["Luna = None", "Letter = Alias Letter on quest MPM_TQ_Quest (FE000800)",
+                 "Luna -> 'Luna' (FE046D64)", "Letter -> NONE"]
+        self.assertEqual(quest_doctor.alias_fill(lines, "Luna"), ("filled", "0xFE046D64"))
+        self.assertEqual(quest_doctor.alias_fill(lines, "Letter"), ("empty", None))
+
+    def test_cant_tell_rather_than_a_wrong_empty(self):
+        self.assertEqual(quest_doctor.alias_fill(["Letter -> 'Empty Bottle'"], "Letter"), ("unknown", None))
+        self.assertEqual(quest_doctor.alias_fill(["Letter ->"], "Letter"), ("unknown", None))
+        self.assertEqual(quest_doctor.alias_fill(["Letter -> '' (00000000)"], "Letter"), ("unknown", None))
 
 
 class TheB5Stall(Base):
@@ -422,6 +435,39 @@ class AliasEmpty(Base):
         game = FakeGame(sqv=["nothing useful"])
         code, text = self.run_cli(game)
         self.assertIn("can't tell", text)
+
+    def test_an_alias_line_the_kit_cant_read_is_shown_as_sqv_wrote_it(self):
+        game = FakeGame(sqv=["Luna -> 'Luna'", "MillMarker -> (FE000802)", "Letter -> NONE", "Solvig -> NONE"])
+        code, text = self.run_cli(game)
+        self.assertIn("Alias 0 Luna: can't tell (sqv MPM_TQ_Quest says: 'Luna')", text)
+        self.assertNotIn("couldn't read the aliases", text)        # the others were read
+
+
+class TheRawSqvLines(Base):
+    """What the console answered to sqv is kept in builds\\quest-doctor, so its real layout can be seen."""
+
+    def test_kept_in_the_builds_folder(self):
+        game = FakeGame()
+        code, text = self.run_cli(game)
+        with open(self.raw, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), game.sqv)
+        self.assertNotIn("couldn't read the aliases", text)
+        self.assertTrue(game.only_read(), game.calls)
+
+    def test_says_once_when_no_alias_can_be_read(self):
+        code, text = self.run_cli(FakeGame(sqv=["nothing useful"]))
+        self.assertEqual(text.count("couldn't read the aliases from sqv MPM_TQ_Quest"), 1, text)
+        self.assertIn("the raw text is in " + self.raw, text)
+
+    def test_no_lines_at_all_isnt_said_but_kept(self):
+        code, text = self.run_cli(FakeGame(sqv=[]))
+        self.assertNotIn("couldn't read the aliases", text)
+        self.assertTrue(os.path.isfile(self.raw))
+
+    def test_nothing_is_kept_without_the_game(self):
+        self.run_cli(FakeGame(up=False))
+        self.run_cli(FakeGame(loaded=False))
+        self.assertFalse(os.path.exists(os.path.dirname(self.raw)))
 
 
 class ObjectiveWithoutMarker(Base):

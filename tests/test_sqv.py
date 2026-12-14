@@ -1,0 +1,205 @@
+"""mpm/sqv.py: the one reader for the console's `sqv <quest>` answer (who fills each alias of a quest).
+
+The kit hasn't seen the game's real text yet, so the layouts here are made up from what is publicly known
+(alias lines like REF 'Name' -> 'Who' (form ID), or -> NONE), with several variations and plain junk.
+
+To add a real answer once the game gave one: copy the "sqv <quest>.txt" the kit wrote (next to a snapshot, in a
+test's results or in builds\\quest-doctor) into tests/sqv_samples/, and write next to it a .json of the same
+name with what it should read as: a list of [alias name, "filled" / "empty" / "unknown", form ID, who], or
+null when no alias can be read. The test below then checks it on every run.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import sqv  # noqa: E402
+import helpers  # noqa: E402,F401  (one scratch folder per run)
+
+SAMPLES = os.path.join(os.path.dirname(__file__), "sqv_samples")
+
+EXPECTED_LAYOUT = [
+    "-- QUEST STATE ---------------------------",
+    "Enabled? Yes",
+    "State: Running",
+    "Current stage: 20",
+    "Priority: 60",
+    "",
+    "-- QUEST ALIASES -------------------------",
+    "REF 'Luna' -> 'Luna' (FE046D64)",
+    "REF 'Player' -> '' (00000014)",
+    "REF 'Letter' -> NONE",
+    "LOC 'Mill' -> 'Dusk Mill' (0001A26F)",
+    "",
+    "-- PAPYRUS SCRIPTS -----------------------",
+    "Script: MPM_MQ_QuestScript",
+    "  Luna = Alias Luna on quest MPM_MQ_Quest (05000D62)",
+    "  Letter = None",
+    "  ::DuskDone_var = False",
+]
+
+
+def read(lines) -> dict:
+    """{alias name: (state, form ID, who)}, or None."""
+    found = sqv.read_aliases(lines)
+    return None if found is None else {a.name: (a.state, a.form_id, a.who) for a in found}
+
+
+class TheLayoutWeExpect(unittest.TestCase):
+    def test_each_alias_its_state_and_who_fills_it(self):
+        self.assertEqual(read(EXPECTED_LAYOUT), {
+            "Luna": ("filled", "0xFE046D64", "Luna"),
+            "Player": ("filled", "0x00000014", ""),
+            "Letter": ("empty", "", ""),
+            "Mill": ("filled", "0x0001A26F", "Dusk Mill")})
+
+    def test_the_kind_and_the_text_as_written_are_kept(self):
+        luna, _, letter, mill = sqv.read_aliases(EXPECTED_LAYOUT)
+        self.assertEqual((luna.kind, mill.kind), ("REF", "LOC"))
+        self.assertEqual(luna.text, "'Luna' (FE046D64)")
+        self.assertEqual(letter.text, "NONE")
+
+    def test_script_variables_are_not_aliases(self):
+        """A property called like the alias, with the quest's own form ID on its line, or "= None"."""
+        found = read(EXPECTED_LAYOUT)
+        self.assertEqual(found["Luna"][1], "0xFE046D64")        # not the quest's 05000D62
+        self.assertEqual(found["Letter"][0], "empty")
+        lines = ["Luna = None", "Letter = Alias Letter on quest MPM_MQ_Quest (05000D62)",
+                 "Luna -> 'Luna' (FE046D64)", "Letter -> NONE"]
+        self.assertEqual(read(lines), {"Luna": ("filled", "0xFE046D64", "Luna"), "Letter": ("empty", "", "")})
+
+
+class OtherLayouts(unittest.TestCase):
+    def test_no_heading_and_bare_names(self):
+        lines = ["MPM_TQ_Quest (FE000800)", "Stage: 20", "Luna -> 'Luna' (FE000801)", "MillMarker -> (FE000802)",
+                 "Letter -> NONE"]
+        self.assertEqual(read(lines), {"Luna": ("filled", "0xFE000801", "Luna"),
+                                       "MillMarker": ("filled", "0xFE000802", ""),
+                                       "Letter": ("empty", "", "")})
+
+    def test_other_headings(self):
+        for heading in ("--- Quest Aliases ---", "=== ALIASES ===", "Aliases:", "** Reference aliases **"):
+            with self.subTest(heading=heading):
+                lines = ["--- MPM_MQ_Quest ---", "Other -> 'not an alias' (00000007)", heading,
+                         "REF 'Courier' -> 'Jonna' (0001AA62)", "--- Scripts ---", "x -> 'nor this' (00000008)"]
+                self.assertEqual(read(lines), {"Courier": ("filled", "0x0001AA62", "Jonna")})
+
+    def test_form_ids_however_written(self):
+        for said in ("'Luna' (0xfe046d64)", "Luna FE046D64", "\"Luna\" [FE046D64]", "'Luna' ( fe046d64 )"):
+            with self.subTest(said=said):
+                self.assertEqual(read([f"REF 'Luna' -> {said}"]), {"Luna": ("filled", "0xFE046D64", "Luna")})
+
+    def test_names_with_quotes_and_spaces(self):
+        lines = ["REF 'Jonna's Letter' -> 'Jonna's Letter' (0501AA62)", "REF \"Dusk Wing\" -> \" (00000014)",
+                 "  REF   'Spaced'   ->   NONE  "]
+        self.assertEqual(read(lines), {"Jonna's Letter": ("filled", "0x0501AA62", "Jonna's Letter"),
+                                       "Dusk Wing": ("filled", "0x00000014", ""),
+                                       "Spaced": ("empty", "", "")})
+
+    def test_every_way_of_saying_nobody(self):
+        for said in ("NONE", "None", "none", "(none)", "<NONE>", "[empty]", "NULL", "Empty"):
+            with self.subTest(said=said):
+                self.assertEqual(read([f"REF 'Book' -> {said}"]), {"Book": ("empty", "", "")})
+
+
+class CantTellRatherThanAWrongAnswer(unittest.TestCase):
+    def test_nothing_after_the_arrow(self):
+        self.assertEqual(read(["REF 'Book' ->"]), {"Book": ("unknown", "", "")})
+
+    def test_a_name_but_no_form_id(self):
+        found = sqv.read_aliases(["REF 'Courier' -> 'Jonna'"])[0]
+        self.assertEqual((found.state, found.form_id, found.text), ("unknown", "", "'Jonna'"))
+
+    def test_none_or_empty_inside_a_name_isnt_empty(self):
+        self.assertEqual(read(["REF 'Bottle' -> 'Empty Bottle'"])["Bottle"][0], "unknown")
+        self.assertEqual(read(["REF 'Bottle' -> 'Empty Bottle' (0003AF2C)"]),
+                         {"Bottle": ("filled", "0x0003AF2C", "Empty Bottle")})
+        self.assertEqual(read(["REF 'Guard' -> None shall pass"])["Guard"][0], "unknown")
+
+    def test_a_form_id_of_zeros_is_no_reference(self):
+        self.assertEqual(read(["REF 'Book' -> '' (00000000)"]), {"Book": ("unknown", "", "")})
+
+    def test_an_alias_line_without_an_arrow_under_the_aliases_heading(self):
+        lines = ["-- QUEST ALIASES --", "REF 'Luna' -> 'Luna' (FE046D64)", "REF 'Letter'"]
+        self.assertEqual(read(lines), {"Luna": ("filled", "0xFE046D64", "Luna"), "Letter": ("unknown", "", "")})
+
+    def test_the_same_alias_twice(self):
+        same = ["Luna -> 'Luna' (FE046D64)", "Luna -> 'Luna' (FE046D64)"]
+        self.assertEqual(read(same), {"Luna": ("filled", "0xFE046D64", "Luna")})
+        differs = ["Luna -> 'Luna' (FE046D64)", "Luna -> NONE"]
+        self.assertEqual(read(differs), {"Luna": ("unknown", "", "")})
+
+    def test_no_alias_list_at_all_is_none(self):
+        for lines in (None, [], ["", "  "], ["Unknown quest"], ["nothing useful"], ["MPM_TQ_Quest (FE000800)"],
+                      ["-> NONE"], [{"text": "REF 'Luna' -> NONE"}, 7, None],
+                      ["\x00\x01 garbage }{", "Stage: 20", "= = ="]):
+            with self.subTest(lines=lines):
+                self.assertIsNone(sqv.read_aliases(lines))
+
+    def test_an_aliases_heading_with_lines_the_kit_cant_read_is_none(self):
+        self.assertIsNone(sqv.read_aliases(["-- QUEST ALIASES --", "Courier: Jonna", "Book: nobody"]))
+
+    def test_an_aliases_heading_with_nothing_under_it_is_no_aliases(self):
+        self.assertEqual(sqv.read_aliases(["-- QUEST STATE --", "Current stage: 20", "-- QUEST ALIASES --", "",
+                                           "-- PAPYRUS SCRIPTS --", "Script: X"]), [])
+
+
+class Finding(unittest.TestCase):
+    def test_by_name(self):
+        found = sqv.read_aliases(EXPECTED_LAYOUT)
+        self.assertEqual(sqv.find(found, "Letter").state, "empty")
+        self.assertEqual(sqv.find(found, "luna").form_id, "0xFE046D64")       # the case doesn't count
+        self.assertIsNone(sqv.find(found, "LunaLetter"))                      # whole names only
+        self.assertIsNone(sqv.find(None, "Luna"))
+
+    def test_has_text(self):
+        self.assertTrue(sqv.has_text(["", "Unknown quest"]))
+        for nothing in (None, [], ["", "   "], [None]):
+            self.assertFalse(sqv.has_text(nothing))
+
+
+class TheRawLines(unittest.TestCase):
+    def test_kept_as_the_console_gave_them_and_read_back(self):
+        folder = tempfile.mkdtemp(prefix="mpm-sqv-")
+        path = os.path.join(folder, "new folder", sqv.file_name("MPM_MQ_Quest"))
+        self.assertEqual(sqv.keep(EXPECTED_LAYOUT, path), path)
+        self.assertEqual(os.path.basename(path), "sqv MPM_MQ_Quest.txt")
+        self.assertEqual(sqv.read_file(path), EXPECTED_LAYOUT)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines()[7], "REF 'Luna' -> 'Luna' (FE046D64)")
+        sqv.keep([], path)                                  # the latest answer replaces the one before
+        self.assertEqual(sqv.read_file(path), [])
+
+    def test_a_file_name_from_any_quest(self):
+        self.assertEqual(sqv.file_name("0x05000D62"), "sqv 0x05000D62.txt")
+        self.assertEqual(sqv.file_name("a/b\\c:d*e"), "sqv a_b_c_d_e.txt")
+
+    def test_what_is_said_when_no_alias_can_be_read(self):
+        said = sqv.cant_read("MPM_MQ_Quest", "X:\\builds\\sqv MPM_MQ_Quest.txt")
+        self.assertIn("the kit couldn't read the aliases from sqv MPM_MQ_Quest", said)
+        self.assertIn("the raw text is in X:\\builds\\sqv MPM_MQ_Quest.txt", said)
+
+
+class Samples(unittest.TestCase):
+    """Every tests/sqv_samples/<name>.txt (sqv's lines) reads as its <name>.json says."""
+
+    def test_each_sample_reads_as_written_next_to_it(self):
+        names = sorted(n for n in os.listdir(SAMPLES) if n.lower().endswith(".txt"))
+        self.assertTrue(names, f"no samples in {SAMPLES}")
+        for name in names:
+            with self.subTest(sample=name):
+                expected = os.path.join(SAMPLES, name[:-4] + ".json")
+                self.assertTrue(os.path.isfile(expected),
+                                f"write what {name} should read as in {os.path.basename(expected)}: a list of "
+                                "[alias, \"filled\"/\"empty\"/\"unknown\", form ID, who], or null")
+                with open(expected, encoding="utf-8") as f:
+                    want = json.load(f)
+                found = sqv.read_aliases(sqv.read_file(os.path.join(SAMPLES, name)))
+                got = None if found is None else [[a.name, a.state, a.form_id, a.who] for a in found]
+                self.assertEqual(got, want)
+
+
+if __name__ == "__main__":
+    unittest.main()

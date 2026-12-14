@@ -517,6 +517,8 @@ class Tests(unittest.TestCase):
         journals = os.path.join(self.builds, testfiles.FOLDER)
         testfiles.Guard.start(journals, [ini], "mpm test moth")     # and the run was killed before it ended
         write(ini, "[General]\nbAlwaysActive=1\n")
+        with open(ini, "rb") as f:
+            changed = f.read()
         with mock.patch.object(testfiles, "_alive", return_value=False):
             code, text = self.run_cli("--restore")
             self.assertEqual(code, 1, text)
@@ -524,7 +526,7 @@ class Tests(unittest.TestCase):
             self.assertIn("bAlwaysActive=1", text)
             self.assertIn("--restore --force", text)
             with open(ini, "rb") as f:
-                self.assertEqual(f.read(), b"[General]\nbAlwaysActive=1\n")
+                self.assertEqual(f.read(), changed)             # nothing was changed
             code, text = self.run_cli("--restore", "--force")
         self.assertEqual(code, 0, text)
         with open(ini, "rb") as f:

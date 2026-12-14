@@ -10,8 +10,9 @@ and only like this:
   saves only when every step passed;
 - the files the mod's tests change ("test_files" in mod.json) are backed up first and put back
   afterwards, as after its tests (mpm/testfiles.py).
-Exit codes: 0 done (or shown), 1 a step or the save failed, 2 refused (also: the game isn't running),
-3 the game stayed busy (see mpm/gate.py), so nothing was saved: wait and run it again.
+Exit codes: 0 done (or shown), 1 a step or the save failed, or a test file wasn't put back (that
+outranks 2 and 3), 2 refused (also: the game isn't running), 3 the game stayed busy (see mpm/gate.py),
+so nothing was saved: wait and run it again.
 """
 import os
 import time
@@ -30,6 +31,7 @@ def add_arguments(p):
 
 
 def run(args, cfg) -> int:
+    guard = None        # the guard on the test files, once the run has one
     try:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
@@ -73,10 +75,10 @@ def run(args, cfg) -> int:
         return 0 if guard.report.ok else 1
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
-        return 2
+        return testfiles.exit_code(2, guard)        # 1 when a test file wasn't put back
     except gate.Busy as e:          # the safety gate waited, and the game stayed busy
         print(f"Busy: {e}")
-        return 3
+        return testfiles.exit_code(3, guard)
     except ingame.Failed as e:
         print(f"Stopped: {e}")
         return 1

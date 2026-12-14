@@ -11,7 +11,9 @@ It puts two things side by side:
   disabled, dead, loaded, and the package they run.
 Then it says what is most likely wrong, first. The first case it knows is B5's stall (8 Dec): the dusk scene
 ran, its first line waited, and Luna, who says it, sat in furniture: a seated actor whose package lets her
-sit doesn't start a scene line.
+sit doesn't start a scene line. What may be nothing ("worth a look") and the stage that comes next are shown
+under their own headings: they aren't something wrong. When the game can't read the quest at all (its plugin
+is off in Mod Dev), that is said as what's wrong, never "nothing found wrong".
 
 It only reads. The game is asked with Papyrus functions that only read (Quest.IsRunning, GetStageDone,
 IsObjectiveDisplayed, Scene.IsPlaying, IsActionComplete, Actor.GetSitState...), DevBench's inspect, and the
@@ -412,6 +414,14 @@ class Live:
     said: dict = field(default_factory=dict)            # alias ID -> what sqv wrote, for a line we can't read
 
 
+def _only(kind, value):
+    """value when it is of the kind asked for (bool: yes or no; int: a number), else UNREAD. DevBench
+    answering with nothing (None) about a quest the game doesn't have means "couldn't read", not "no"."""
+    if isinstance(value, bool) and kind is not bool:
+        return UNREAD
+    return value if isinstance(value, kind) else UNREAD
+
+
 class Reader:
     def __init__(self, db):
         self.db = db
@@ -471,9 +481,9 @@ def _actor(r: Reader, ref: str):
 def read_live(db, q: Quest) -> Live:
     r = Reader(db)
     live = Live()
-    live.running = r.call("Quest", "IsRunning", q.edid)
-    live.completed = r.call("Quest", "IsCompleted", q.edid)
-    live.stage = r.call("Quest", "GetStage", q.edid)
+    live.running = _only(bool, r.call("Quest", "IsRunning", q.edid))
+    live.completed = _only(bool, r.call("Quest", "IsCompleted", q.edid))
+    live.stage = _only(int, r.call("Quest", "GetStage", q.edid))
     live.done = {s.index for s in q.stages if r.call("Quest", "GetStageDone", q.edid, s.index) is True}
     for o in q.objectives:
         live.objectives[o.index] = (r.call("Quest", "IsObjectiveDisplayed", q.edid, o.index),
@@ -489,7 +499,7 @@ def read_live(db, q: Quest) -> Live:
         if alias and alias.state == sqv.UNKNOWN and alias.text:
             live.said[aid] = alias.text
     for sc in q.scenes:
-        playing = r.call("Scene", "IsPlaying", sc.edid)
+        playing = _only(bool, r.call("Scene", "IsPlaying", sc.edid))
         done = {act.index for act in sc.actions if playing is True and r.call("Scene", "IsActionComplete", sc.edid, act.index) is True}
         live.scenes[sc.edid] = (playing, done)
     for aid, (state, ref) in live.aliases.items():
@@ -539,8 +549,11 @@ def print_live(q: Quest, live: Live, raw_path: str = "") -> None:
 # --- what is wrong -------------------------------------------------------------------------------------------
 @dataclass
 class Finding:
-    rank: int       # 1: most likely the cause, 2: likely, 3: worth a look
+    rank: int       # 1: most likely the cause, 2: likely (both: something is wrong), 3: worth a look, may be nothing
     text: str
+
+
+WRONG = (1, 2)      # the ranks that count as something wrong (exit code 1)
 
 
 def _waiting(sc: Scene, done: set):
@@ -584,7 +597,14 @@ def _why_actor_waits(q: Quest, live: Live, sc: Scene, act: Action) -> tuple:
 
 def diagnose(q: Quest, live: Live) -> list:
     out = []
-    started = live.running is True
+    if not isinstance(live.running, bool):
+        # Nothing about the quest could be read: every check below would find "nothing", which isn't "healthy".
+        said = next((u.split(": ", 1)[1] for u in live.unread if u.startswith("Quest.IsRunning")), "")
+        out.append(Finding(1, "the game doesn't know this quest: is its plugin on in Mod Dev? It couldn't say whether "
+                              f"{q.edid} is running" + (f" ({said})" if said else "") + ". If the plugin is on, the game "
+                              "may have an older build of it, from before this quest: deploy the mod (mpm deploy) and "
+                              "start the game again"))
+        return out
     if live.running is False and live.completed is True:
         out.append(Finding(1, f"{q.edid} is completed (stage {live.stage}): nothing more happens in it"))
         return out
@@ -602,8 +622,6 @@ def diagnose(q: Quest, live: Live) -> list:
                                   + ", ".join(f"{a.id} {a.name} ({_fill_words(a)})" for a in risky)
                                   + ": make sure they can fill, or tick Optional"))
         return out
-    if not started:
-        return out          # running can't be read: nothing to say about it
     for sc in q.scenes:
         playing, done = live.scenes.get(sc.edid, (False, set()))
         if playing is not True:
@@ -649,26 +667,52 @@ def diagnose(q: Quest, live: Live) -> list:
                     + ", ".join(by) if by else
                     f": objective {live.stage} (\"{here[0].text}\") would fit, and no script shows it (SetObjectiveDisplayed({live.stage}))")
         out.append(Finding(2, f"no objective is shown at stage {live.stage}{hint}"))
-    later = [s for s in q.stages if isinstance(live.stage, int) and s.index > live.stage and s.index not in live.done]
-    if later:
-        nxt = later[0]
-        setters = q.stage_setters.get(nxt.index)
-        out.append(Finding(3, f"the next stage is {nxt.index}" + (f" (\"{nxt.log[:60]}\")" if nxt.log else "") + ": "
-                              + (("it is set in: " + ", ".join(setters)) if setters else
-                                 "no script or property sets it with a plain number (a dialogue line's fragment, or a "
-                                 "script that uses a property): check what should set it")))
     return out
 
 
-def print_findings(findings: list) -> None:
-    print("What's wrong, most likely first")
-    for n, f in enumerate(sorted(findings, key=lambda f: f.rank), 1):
-        print(f"  {n}. {f.text}")
+def next_stage(q: Quest, live: Live) -> str:
+    """For a quest that runs: its next stage and what sets it, in a line; "" when it has none (or the stage
+    can't be read). A later stage to come isn't something wrong, so this is no Finding."""
+    if live.running is not True or not isinstance(live.stage, int):
+        return ""
+    later = [s for s in q.stages if s.index > live.stage and s.index not in live.done]
+    if not later:
+        return ""
+    nxt = later[0]
+    setters = q.stage_setters.get(nxt.index)
+    return (f"the next stage is {nxt.index}" + (f" (\"{nxt.log[:60]}\")" if nxt.log else "") + ": "
+            + (("it is set in: " + ", ".join(setters)) if setters else
+               "no script or property sets it with a plain number (a dialogue line's fragment, or a "
+               "script that uses a property): check what should set it"))
+
+
+def print_findings(findings: list, coming: str = "") -> None:
+    """What's wrong (ranks 1 and 2, numbered, most likely first) or "Nothing found wrong."; then, each under
+    its own heading, what is only worth a look (rank 3) and the stage that comes next (coming)."""
+    wrong = sorted((f for f in findings if f.rank in WRONG), key=lambda f: f.rank)
+    if wrong:
+        print("What's wrong, most likely first")
+        for n, f in enumerate(wrong, 1):
+            print(f"  {n}. {f.text}")
+    else:
+        print("Nothing found wrong.")
+    look = [f for f in findings if f.rank not in WRONG]
+    if look:
+        print()
+        print("Worth a look (may be nothing)")
+        for f in look:
+            print(f"  {f.text}")
+    if coming:
+        print()
+        print("What comes next")
+        print(f"  {coming}")
 
 
 def run(q: Quest, db, keep_in: str = "") -> int:
     """Prints the plugin's part, then the game's and the findings. 0: nothing wrong found (or no game),
-    1: something found. keep_in: the folder to keep the console's raw sqv lines in ("sqv <quest>.txt")."""
+    1: something wrong found (a finding of rank 1 or 2; the game not knowing the quest is one). What is only
+    worth a look, and the next stage, don't make it 1.
+    keep_in: the folder to keep the console's raw sqv lines in ("sqv <quest>.txt")."""
     print_plugin(q)
     print()
     try:
@@ -693,9 +737,7 @@ def run(q: Quest, db, keep_in: str = "") -> int:
     print_live(q, live, raw_path)
     print()
     findings = diagnose(q, live)
-    if not findings:
-        print("Nothing found wrong. (Read only: nothing in the game was changed.)")
-        return 0
-    print_findings(findings)
+    print_findings(findings, next_stage(q, live))
+    print()
     print("(Read only: nothing in the game was changed.)")
-    return 1
+    return 1 if any(f.rank in WRONG for f in findings) else 0

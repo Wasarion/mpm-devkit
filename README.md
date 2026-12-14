@@ -177,6 +177,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`corner`](docs/commands.md#corner) | The Moth window: a small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 | [`studio`](docs/commands.md#studio) | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 | [`journal`](docs/commands.md#journal) | The latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
+| [`lock`](docs/commands.md#lock) | One game, Creation Kit or xEdit at a time on this PC: Claude sessions take the lock before starting one, and release it after | on the PC where the kit is set up |
 
 **Working on a mod**
 
@@ -203,6 +204,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | Command | What it does | Runs where |
 |---|---|---|
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
+| [`snapshot`](docs/commands.md#snapshot) | Takes a snapshot of our quests (stages, objectives, aliases), the player's items and magic effects in the running game, only reading; and says in plain words what changed between two. Tests can do it too | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
 | [`lint`](docs/commands.md#lint) | Looks for Bethesda's known bug patterns (the ones USSEP fixes) in a mod's plugin text and scripts: properties never filled, stages and fragments that don't exist, updates nothing registers or stops | where the plugin's Spriggit text is |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
@@ -233,10 +235,14 @@ Today only Python's standard library is used. Another language (C++, Rust…) ma
 
 The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index and navmesh door layouts are from xEdit's record definitions (`wbDefinitionsTES5.pas`; only the layout is used, no code).
 
+`mpm lock` (`mpm/lock.py`) follows the ideas of the shared claims ledger and launch queue in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License; `tools/shared_claims.py`, `tools/skyrim-launch.py`): a holder with its process id, its start time and its last activity, releasing someone else's lock only when its process is gone, no game runs and it has been quiet, and a first-come queue. Written again in our own words and code; nothing is copied.
+
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
 
 The safety gate before `mpm test` acts on the game (`mpm/gate.py`: wait while a save loads, the game is paused, a menu is open or the player is in a kill move; exit code 3 for "busy, wait and retry", apart from "not running") follows the ideas of the safety gate in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): its `tools/devbench-cli.sh` and its DevBench skill. Only the ideas are used, written again in Python; no code is copied.
 
 `mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
+
+Game snapshots (`mpm snapshot`, the `snapshot` test step, `mpm/snapshot.py`) follow the ideas of `game_snapshot.py` in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): a snapshot before and after, refused while a save loads, and a comparison that ignores what always changes. Written again for the kit; no code was copied.
 
 MIT license. Written by Claude (Anthropic) for SilentSilo45.

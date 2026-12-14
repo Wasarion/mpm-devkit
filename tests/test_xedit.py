@@ -465,6 +465,31 @@ class LightFlagCommand(unittest.TestCase):
         self.assertEqual(self.light_during_run, [False])
         self.assertTrue(is_light(self.esp))
 
+    def test_refused_while_another_session_has_the_lock(self):
+        from mpm import lock
+        self.cfg.lock_dir = tempfile.mkdtemp(prefix="mpm-xedit-lock-")
+        lock.Ledger(self.cfg.lock_dir).take("dusk-wing session", "game", pid=os.getpid())
+        code, text = self.run_cli()
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused: dusk-wing session has it for the game", text)
+        self.assertEqual(self.light_during_run, [])             # xEdit never started
+
+    def test_holds_the_lock_while_xedit_runs_and_releases_it(self):
+        from mpm import lock
+        self.cfg.lock_dir = tempfile.mkdtemp(prefix="mpm-xedit-lock-")
+        ledger = lock.Ledger(self.cfg.lock_dir)
+        during = []
+        start = self.start("done", True)
+
+        def start_and_look(command):
+            during.append(ledger.status()["holder"])
+            return start(command)
+        self.start = lambda ending, saves: start_and_look
+        code, text = self.run_cli()
+        self.assertEqual(code, 0, text)
+        self.assertEqual((during[0]["owner"], during[0]["runs"], during[0]["pid"]), ("mpm xedit", "xedit", os.getpid()))
+        self.assertIsNone(ledger.status()["holder"])
+
 
 class Command(unittest.TestCase):
     def test_refused_without_settings(self):

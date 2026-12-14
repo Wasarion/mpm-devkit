@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 from mpm import config, lint  # noqa: E402
@@ -275,6 +276,110 @@ class Checks(unittest.TestCase):
 
     def test_try_to_hints(self):
         self.has("hint", "QF_MPM_T_Quest_00000D65", "TryToEnable")
+
+
+class OnlyTheScriptsAskedFor(unittest.TestCase):
+    """The game has some 14,000 script sources and a mod attaches a handful of them: lint lists the game's
+    folders and reads a vanilla script only when a record of the plugin leads to it."""
+
+    def setUp(self):
+        self.f = Fixture()
+        self.read = []              # every script file lint reads, in order
+        real = lint.read_script
+
+        def counting(path, ours):
+            self.read.append(path)
+            return real(path, ours)
+
+        patch = mock.patch.object(lint, "read_script", counting)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def attach(self, script):
+        """One more record in the plugin (a lever) with this script on it."""
+        write(os.path.join(self.f.text, "Activators", f"MPM_T_Lever - 000D70_{P}.yaml"),
+              f"FormKey: {fk(0xD70)}\nEditorID: MPM_T_Lever\nVirtualMachineAdapter:\n  Scripts:\n  - Name: {script}\n")
+
+    def vanilla(self, file, text, folder=None):
+        path = os.path.join(folder or self.f.vanilla, file)
+        write(path, text)
+        return path
+
+    def run_lint(self, *vanilla_folders):
+        return lint.run(self.f.text, [self.f.scripts], list(vanilla_folders) or [self.f.vanilla])
+
+    def lines(self, found):
+        return [f"{x.level}: {x.where}: {x.what}" for x in found]
+
+    def test_a_vanilla_script_nothing_attaches_is_never_read(self):
+        before = self.run_lint()
+        unused = self.vanilla("NobodyUsesThis.psc", "Scriptname NobodyUsesThis extends Quest\nQuest Property Q Auto\n")
+        self.read.clear()
+        after = self.run_lint()
+        self.assertIn(os.path.join(self.f.vanilla, "defaultsetstageonplayeracquire.psc"), self.read)   # the Letter alias has it
+        self.assertNotIn(unused, self.read)
+        self.assertEqual(self.lines(before), self.lines(after))
+
+    def test_a_vanilla_file_that_cant_be_read_is_left_alone(self):
+        before = self.run_lint()
+        os.makedirs(os.path.join(self.f.vanilla, "NotAFile.psc"))           # a folder: opening it fails
+        self.assertEqual(self.lines(before), self.lines(self.run_lint()))
+
+    def test_every_script_is_read_once(self):
+        self.attach("defaultSetStageOnPlayerAcquire")       # a second record with the Letter alias's script
+        self.run_lint()
+        self.assertEqual(sorted(self.read), sorted(set(self.read)))
+
+    def test_ours_comes_before_vanilla(self):
+        # a vanilla script of the same name as one of ours: ours is the one checked, the other isn't read
+        theirs = self.vanilla("MPM_T_LunaAliasScript.psc", "Scriptname MPM_T_LunaAliasScript extends ReferenceAlias\n"
+                              "Quest Property OnlyInVanilla Auto\n")
+        found = self.lines(self.run_lint())
+        self.assertTrue(any("MPM_T_DuskScene" in x for x in found), found)
+        self.assertFalse(any("OnlyInVanilla" in x for x in found), found)
+        self.assertNotIn(theirs, self.read)
+
+    def test_the_earlier_vanilla_folder_comes_first(self):
+        later = tempfile.mkdtemp(prefix="mpm-lint-later-")
+        self.attach("Lever")
+        self.vanilla("Lever.psc", "Scriptname Lever extends ObjectReference\nQuest Property FromTheFirst Auto\n")
+        second = self.vanilla("Lever.psc", "Scriptname Lever extends ObjectReference\nQuest Property FromTheLater Auto\n", later)
+        found = self.lines(self.run_lint(self.f.vanilla, later))
+        self.assertTrue(any("FromTheFirst" in x for x in found), found)
+        self.assertFalse(any("FromTheLater" in x for x in found), found)
+        self.assertNotIn(second, self.read)
+
+    def test_a_script_only_in_the_later_vanilla_folder_is_found(self):
+        later = tempfile.mkdtemp(prefix="mpm-lint-later-")
+        self.attach("Lever")
+        self.vanilla("Lever.psc", "Scriptname Lever extends ObjectReference\nQuest Property FromTheLater Auto\n", later)
+        found = self.lines(self.run_lint(self.f.vanilla, later))
+        self.assertTrue(any("FromTheLater" in x for x in found), found)
+
+    def test_the_name_is_found_whatever_its_capitals(self):
+        # the plugin says lever, the file is LEVER.psc, the script calls itself Lever
+        self.attach("lever")
+        self.vanilla("LEVER.psc", "Scriptname Lever extends ObjectReference\nQuest Property MyQuest Auto\n")
+        found = self.lines(self.run_lint())
+        self.assertTrue(any("MyQuest" in x for x in found), found)
+
+    def test_a_file_that_names_another_script_isnt_that_files_script(self):
+        # Lever.psc that says "Scriptname Handle" is not the script Lever (as before): the next folder's is
+        later = tempfile.mkdtemp(prefix="mpm-lint-later-")
+        self.attach("Lever")
+        self.vanilla("Lever.psc", "Scriptname Handle extends ObjectReference\nQuest Property FromHandle Auto\n")
+        self.vanilla("Lever.psc", "Scriptname Lever extends ObjectReference\nQuest Property FromTheLater Auto\n", later)
+        found = self.lines(self.run_lint(self.f.vanilla, later))
+        self.assertTrue(any("FromTheLater" in x for x in found), found)
+        self.assertFalse(any("FromHandle" in x for x in found), found)
+
+    def test_a_script_with_no_source_anywhere_reads_nothing_more(self):
+        before = self.run_lint()
+        read = list(self.read)
+        self.attach("SomeSKSEModsScript")
+        self.read.clear()
+        self.assertEqual(self.lines(before), self.lines(self.run_lint()))
+        self.assertEqual(sorted(read), sorted(self.read))
 
 
 class Command(unittest.TestCase):

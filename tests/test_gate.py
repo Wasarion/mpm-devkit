@@ -141,6 +141,14 @@ class GateTests(unittest.TestCase):
         timer.start()
         self.addCleanup(timer.cancel)
 
+    def run_test(self, steps, name="t"):
+        """Runs steps as one test of mpm test; (passed, what it printed)."""
+        out = tempfile.mkdtemp(prefix="mpm-out-")
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            ok = ingame.run_test(self.db, {"name": name, "steps": steps}, out, out)
+        return ok, printed.getvalue()
+
     def acts_after_waiting(self, why_part, clear):
         self.clear_later(clear)
         started = time.monotonic()
@@ -254,6 +262,40 @@ class GateTests(unittest.TestCase):
                 self.db.tool(name, options)
         self.assertLess(time.monotonic() - started, 2.0)
         self.assertEqual(self.said, [])
+
+    def test_sqv_only_prints_so_it_never_waits(self):
+        # what a "snapshot" step sends for each quest (mpm/snapshot.py): with a menu open it waited the
+        # whole 60 s and then ended the run; with the game free it still paid for the gate's looks
+        sqv = {"command": "sqv MPM_MQ_Quest", "capture": True}
+        self.assertFalse(gate.acts("console", sqv))
+        self.fake.blocked_by, self.fake.open_menus = ["Book Menu"], ["HUD Menu", "Book Menu"]
+        self.db.gate.wait = 5.0
+        started = time.monotonic()
+        self.db.tool("console", sqv)
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(self.fake.sent("console"), [sqv])
+        self.assertEqual(self.fake.health_looks, 0)         # the gate didn't look at the game at all
+        self.assertEqual(self.said, [])
+
+    def test_console_commands_that_only_print(self):
+        for command in ("sqv MPM_MQ_Quest", "SQV MPM_MQ_Quest", "  sqv   MPM_MQ_Quest", "ShowQuestVars MPM_MQ_Quest"):
+            with self.subTest(command):
+                self.assertFalse(gate.acts("console", {"command": command, "capture": True}))
+        for command in ("setstage MPM_MQ_Quest 10", "sqvx MPM_MQ_Quest", "sqv MPM_MQ_Quest; tgm", "player.sqv", "", None, 7):
+            with self.subTest(command):
+                self.assertTrue(gate.acts("console", {"command": command}))
+        self.assertTrue(gate.acts("console", {}))
+        self.assertFalse(gate.acts("console", {"action": "read"}))      # gives the last captured output again
+        self.assertTrue(gate.acts("console", {"action": "exec", "command": "tgm"}))
+
+    def test_a_snapshot_step_with_a_menu_open_reads_on(self):
+        # it raised Busy after the wait, which mpm test doesn't take as a failed test: the run ended
+        self.fake.blocked_by, self.fake.open_menus = ["Book Menu"], ["HUD Menu", "Book Menu"]
+        self.db.gate.wait = 0.4
+        ok, text = self.run_test([{"snapshot": "before", "quests": ["MPM_MQ_Quest"]}])
+        self.assertTrue(ok, text)
+        self.assertIn("snapshot 'before' taken", text)
+        self.assertEqual(self.fake.sent("console"), [{"command": "sqv MPM_MQ_Quest", "capture": True}])
 
     def test_what_acts(self):
         acting = [("console", {"command": "tgm"}), ("wait", {"hours": 3}),

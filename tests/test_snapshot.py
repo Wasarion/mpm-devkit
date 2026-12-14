@@ -3,6 +3,7 @@
 import contextlib
 import copy
 import io
+import json
 import os
 import sys
 import tempfile
@@ -10,10 +11,17 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, ingame, mo2sync, snapshot  # noqa: E402
+from mpm import config, gate, ingame, mo2sync, snapshot  # noqa: E402
 from helpers import run_mpm, write  # noqa: E402
 
 QUEST = "MPM_MQ_Quest"
+PLUGIN = "Moth Priest - Main Quest.esp"     # a light plugin: its forms are at FExxxxxx in the game
+QUEST_ID = "0xFE000D62"                     # the quest's form ID in the game
+
+
+def signed(form_id: int) -> int:
+    """A form ID as Papyrus hands it back: an Int is 32 bits with a sign, so FE000D62 comes back below 0."""
+    return form_id - 0x100000000 if form_id >= 0x80000000 else form_id
 
 
 class FakeGame:
@@ -24,7 +32,7 @@ class FakeGame:
         self.state = {"playerLoaded": True, "pid": 42}
         self.menus = ["HUD Menu"]
         self.health_answer = {"ok": True}
-        self.quest = {"formId": 0x05000D62, "stage": 20, "done": {10, 20}, "running": True, "completed": False,
+        self.quest = {"formId": int(QUEST_ID, 16), "stage": 20, "done": {10, 20}, "running": True, "completed": False,
                       "objectives": [{"index": 10, "text": "Find Jonna", "state": 3},
                                      {"index": 20, "text": "Read the book", "state": 1}],
                       "aliases": {"Courier": "'Jonna' (0001AA62)", "Book": ""}}
@@ -62,15 +70,42 @@ class FakeGame:
         if name == "menu" and options.get("action") == "list":
             return {"openMenus": list(self.menus), "messageBoxOpen": False}
         if name == "console" and options.get("command", "").startswith("sqv "):
-            return {"queued": False, "completed": True, "lines": self._sqv()}
-        if name == "papyrus" and options.get("self") == {"form": QUEST}:
+            # the console knows a quest by its editor ID, or its form ID without 0x (never "0xFE000D62")
+            known = options["command"] in (f"sqv {QUEST}", "sqv " + QUEST_ID[2:])
+            return {"queued": False, "completed": True, "lines": self._sqv() if known else ["Unknown quest"]}
+        if name == "papyrus" and options.get("function") == "GetFormFromFile":      # a test's "forms"
+            found = options.get("args") == [0xD62, PLUGIN]
+            return {"called": True, "returned": {"formId": QUEST_ID} if found else None}
+        if name == "papyrus" and options.get("self") in ({"form": QUEST}, {"form": QUEST_ID}):
             f, args = options["function"], options.get("args", [])
             answer = {"GetStage": q["stage"], "IsRunning": q["running"], "IsCompleted": q["completed"],
-                      "GetFormID": q["formId"]}.get(f)
+                      "GetFormID": signed(q["formId"])}.get(f)
             if f == "GetStageDone":
                 answer = args[0] in q["done"]
             return {"called": True, "returned": answer}
         raise ingame.Failed(f"{name} answered 404: the pretend game doesn't know {options}")
+
+
+class GatedGame(ingame.DevBench):
+    """The real DevBench class with the safety gate on (as mpm test has it), whose calls go to a FakeGame
+    in this process instead of over the network."""
+
+    def __init__(self, game):
+        self.said = []
+        super().__init__("http://127.0.0.1:9", gate=gate.Gate(wait=1.0, poll=0.01, gap=0.01, say=self.said.append))
+        self.game, self.frame = game, 100
+
+    def _ask(self, method, path, body=None):
+        if path == "/api/health":
+            self.frame += 1         # the game moves on: it isn't paused
+            return 200, {"frame": self.frame, "lastLifecycle": "postLoadGame", **self.game.health()}
+        name = path.rsplit("/", 1)[-1]
+        if name == "papyrus" and body.get("function") == "IsInKillMove":       # only the gate asks this
+            return 200, {"called": True, "returned": False}
+        try:
+            return 200, self.game.tool(name, body)
+        except ingame.Failed as e:
+            return 404, {"error": str(e)}
 
 
 class Taking(unittest.TestCase):
@@ -91,6 +126,33 @@ class Taking(unittest.TestCase):
         self.assertEqual(q["aliases"], {"Courier": "'Jonna' (0001AA62)", "Book": ""})
         self.assertEqual(snap["items"]["0x05000801"], {"name": "Moth Lamp", "count": 1})
         self.assertEqual(snap["effects"], {"Moth Blessing / MPM_MothBlessingEffect": 1})
+
+    def test_the_objectives_of_a_quest_in_a_light_plugin(self):
+        """Papyrus gives FE000D62 as a number below 0; the journal writes it as 0xFE000D62: the same quest."""
+        self.assertLess(self.game.tool("papyrus", {"function": "GetFormID", "self": {"form": QUEST}})["returned"], 0)
+        self.assertEqual(self.take()["quests"][QUEST]["objectives"], {"10": "completed", "20": "shown"})
+
+    def test_the_objectives_of_a_quest_in_a_full_plugin(self):
+        self.game.quest["formId"] = 0x05000D62
+        self.assertEqual(self.take()["quests"][QUEST]["objectives"], {"10": "completed", "20": "shown"})
+
+    def test_a_quest_by_its_form_id_is_asked_of_the_console_without_0x(self):
+        snap = snapshot.take(self.game, {QUEST_ID: [10]})
+        self.assertIn(("console", {"command": "sqv FE000D62", "capture": True}), self.game.calls)
+        self.assertEqual(snap["quests"][QUEST_ID]["aliases"], {"Courier": "'Jonna' (0001AA62)", "Book": ""})
+
+    def test_through_the_safety_gate_with_no_menu_open(self):
+        """As in mpm test: every call passes the gate first. With only the HUD on screen nothing waits."""
+        db = GatedGame(self.game)
+        with mock.patch.object(db.gate, "before", wraps=db.gate.before) as gate_asked:
+            snap = snapshot.take(db, {QUEST: [10, 20, 58]})
+        self.assertIn("console", [call.args[1] for call in gate_asked.call_args_list])     # sqv passed the gate too
+        self.assertEqual(snap["quests"][QUEST]["stages_done"], {"10": True, "20": True, "58": False})
+        self.assertEqual(snap["quests"][QUEST]["objectives"], {"10": "completed", "20": "shown"})
+        self.assertEqual(snap["quests"][QUEST]["aliases"], {"Courier": "'Jonna' (0001AA62)", "Book": ""})
+        self.assertEqual(snap["items"]["0x05000801"], {"name": "Moth Lamp", "count": 1})
+        self.assertEqual(db.said, [])               # the gate never had to wait
+        self.assertTrue(all(name in ("inspect", "papyrus", "menu", "console") for name, _ in self.game.calls))
 
     def test_only_reads(self):
         self.take()
@@ -178,7 +240,8 @@ class Comparing(unittest.TestCase):
     def test_stage_set(self):
         self.game.quest["stage"] = 58
         self.game.quest["done"].add(58)
-        self.assertEqual(snapshot.diff(self.before, self.after()), [f"{QUEST}: stage 58 set and done (was at stage 20)"])
+        self.assertEqual(snapshot.diff(self.before, self.after()),
+                         [f"{QUEST}: stage 58 set (was at stage 20)", f"{QUEST}: stage 58 done"])
 
     def test_an_earlier_stage_done_and_undone(self):
         self.game.quest["done"] = {20, 58}
@@ -233,16 +296,73 @@ class Comparing(unittest.TestCase):
                                   "effect": {"name": "Light", "formId": "0x0001EA6C"}, "magnitude": 1})
         self.assertEqual(snapshot.diff(self.before, self.after()), ["effect added: Candlelight / Light"])
 
+    def stage_58_and_a_letter(self):
+        self.game.quest["stage"] = 58
+        self.game.quest["done"].add(58)
+        self.game.items.append({"formId": "0x05000802", "name": "Dusk Letter", "count": 1})
+        return snapshot.changes(self.before, self.after())
+
     def test_expectations(self):
-        lines = [f"{QUEST}: stage 58 set and done (was at stage 20)", "item added: Dusk Letter x1"]
-        self.assertEqual(snapshot.unexpected(lines, ["stage 58 set"], only=False), [])
-        self.assertEqual(snapshot.unexpected(lines, [f"{QUEST} stage 58 set", "Dusk Letter"], only=True), [])
-        problems = snapshot.unexpected(lines, ["stage 58 set"], only=True)
+        found = self.stage_58_and_a_letter()
+        lines = [f"{QUEST}: stage 58 set (was at stage 20)", f"{QUEST}: stage 58 done", "item added: Dusk Letter x1"]
+        self.assertEqual([c.line for c in found], lines)
+        self.assertEqual(snapshot.unexpected(found, ["stage 58 set"], only=False), [])
+        self.assertEqual(snapshot.unexpected(found, [f"{QUEST} stage 58 set", "stage 58 done", "Dusk Letter"], only=True), [])
+        self.assertEqual(snapshot.unexpected(found, ["stage 58", "item added: Dusk Letter x1"], only=True), [])
+        problems = snapshot.unexpected(found, ["stage 58 set", "stage 58 done"], only=True)
         self.assertEqual(problems, ["also changed: item added: Dusk Letter x1"])
-        problems = snapshot.unexpected(lines, ["stage 5 set"], only=False)     # whole words: 5 isn't 58
+        problems = snapshot.unexpected(found, ["stage 5 set"], only=False)     # whole words: 5 isn't 58
         self.assertEqual(problems, ["didn't change: stage 5 set"])
         self.assertEqual(snapshot.unexpected([], [], only=True), [])
-        self.assertEqual(snapshot.unexpected(lines, [], only=True), ["also changed: " + l for l in lines])
+        self.assertEqual(snapshot.unexpected(found, [], only=True), ["also changed: " + l for l in lines])
+
+    def test_set_and_done_are_two_changes(self):
+        found = self.stage_58_and_a_letter()
+        self.assertEqual(snapshot.unexpected(found, ["stage 58 done"], only=False), [])
+        self.assertEqual(snapshot.unexpected(found, ["stage 58 set", "Dusk Letter"], only=True),
+                         [f"also changed: {QUEST}: stage 58 done"])
+
+    def test_what_it_was_before_isnt_the_change(self):
+        """The "(was ...)" part of a line says what it was: an expected change never matches there."""
+        found = self.stage_58_and_a_letter()
+        self.assertEqual(snapshot.unexpected(found, ["stage 20"], only=False), ["didn't change: stage 20"])
+        self.assertEqual(snapshot.unexpected(found, ["stage 20", "stage 58 done", "Dusk Letter"], only=True),
+                         ["didn't change: stage 20", f"also changed: {QUEST}: stage 58 set (was at stage 20)"])
+        before = self.after()
+        self.game.quest["objectives"] = [{"index": 10, "state": 3}, {"index": 20, "state": 3}]
+        found = snapshot.changes(before, self.after())
+        self.assertEqual([c.line for c in found], [f"{QUEST}: objective 20 completed (was shown)"])
+        self.assertEqual(snapshot.unexpected(found, ["shown"], only=True),
+                         ["didn't change: shown", f"also changed: {QUEST}: objective 20 completed (was shown)"])
+        self.assertEqual(snapshot.unexpected(found, ["objective 20 completed"], only=True), [])
+        del self.game.items[1]
+        found = snapshot.changes(before, self.after())
+        self.assertEqual(snapshot.unexpected(found, ["item gone: Moth Lamp", "objective 20 completed"], only=True), [])
+
+    def test_an_items_name_matches_whole(self):
+        """Gold isn't a Gold Necklace."""
+        self.game.items.append({"formId": "0x00087835", "name": "Gold Necklace", "count": 1})
+        found = snapshot.changes(self.before, self.after())
+        self.assertEqual([c.line for c in found], ["item added: Gold Necklace x1"])
+        for want in ("Gold", "item added: Gold", "Necklace", "item added: Gold x1"):
+            with self.subTest(want=want):
+                self.assertEqual(snapshot.unexpected(found, [want], only=True),
+                                 [f"didn't change: {want}", "also changed: item added: Gold Necklace x1"])
+        for want in ("Gold Necklace", "item added: Gold Necklace", "item added: gold necklace x1", "Gold Necklace x1"):
+            with self.subTest(want=want):
+                self.assertEqual(snapshot.unexpected(found, [want], only=True), [])
+        self.game.items[0]["count"] = 105           # and Gold itself is still found by its name
+        found = snapshot.changes(self.before, self.after())
+        self.assertEqual(snapshot.unexpected(found, ["Gold", "Gold Necklace"], only=True), [])
+        self.assertEqual(snapshot.unexpected(found, ["item Gold: 100 -> 105", "item added: Gold Necklace"], only=True), [])
+
+    def test_an_effects_name_matches_whole(self):
+        self.game.effects = []
+        found = snapshot.changes(self.before, self.after())
+        self.assertEqual(snapshot.unexpected(found, ["effect gone: Moth"], only=False), ["didn't change: effect gone: Moth"])
+        for want in ("effect gone: Moth Blessing", "Moth Blessing / MPM_MothBlessingEffect", "MPM_MothBlessingEffect"):
+            with self.subTest(want=want):
+                self.assertEqual(snapshot.unexpected(found, [want], only=True), [])
 
     def test_files(self):
         folder = tempfile.mkdtemp(prefix="mpm-snap-")
@@ -292,8 +412,9 @@ class TestStep(unittest.TestCase):
         return ok
 
     def test_stage_58_set_nothing_else(self):
-        ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": True})
-        self.assertTrue(ok)
+        ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set", "stage 58 done"],
+                             "only": True})
+        self.assertTrue(ok, self.printed)
         self.assertTrue(os.path.isfile(os.path.join(self.out, "snapshot before.json")))
         with open(os.path.join(self.out, "snapshot after.txt"), encoding="utf-8") as f:
             self.assertIn("stage 58 set", f.read())
@@ -306,6 +427,69 @@ class TestStep(unittest.TestCase):
         ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": True},
                             change=also_lamp)
         self.assertFalse(ok)
+
+    def test_stage_58_covers_set_and_done(self):
+        self.assertTrue(self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58"], "only": True}),
+                        self.printed)
+
+    def test_done_is_a_change_of_its_own(self):
+        ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": True})
+        self.assertFalse(ok)
+        self.assertIn(f"also changed: {QUEST}: stage 58 done", self.printed)
+
+    def test_the_stage_it_was_at_isnt_a_change(self):
+        ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 20"]})
+        self.assertFalse(ok)
+        self.assertIn("didn't change: stage 20", self.printed)
+
+    def test_a_quest_from_the_tests_forms(self):
+        """{quest} is filled in where it names the quest (also as the key of "quests") and in "changes"."""
+        test = {"name": "by form", "forms": {"quest": [PLUGIN, "0xD62"]},
+                "steps": [{"snapshot": "before", "quests": {"{quest}": [10, 20, 58]}},
+                          {"tool": "console", "args": {"command": "setstage {quest} 58", "capture": True}},
+                          {"snapshot": "after", "since": "before",
+                           "changes": ["{quest} stage 58 set", "{quest}: stage 58 done"], "only": True}]}
+        original = self.game.tool
+
+        def tool(name, options):
+            if name == "console" and options.get("command", "").startswith("setstage"):
+                self.set_58(self.game)
+                return {"lines": []}
+            return original(name, options)
+        self.game.tool = tool
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            ok = ingame.run_test(self.game, test, self.out, self.out)
+        self.assertTrue(ok, printed.getvalue())
+        self.assertFalse([c for c in self.game.calls if "{quest}" in str(c)], "{quest} was sent to the game as it is")
+        self.assertIn(("console", {"command": "sqv FE000D62", "capture": True}), self.game.calls)
+        before = snapshot.load(os.path.join(self.out, "snapshot before.json"))["quests"][QUEST_ID]
+        self.assertEqual(before["stage"], 20)
+        self.assertEqual(before["stages_done"], {"10": True, "20": True, "58": False})
+        self.assertEqual(before["objectives"], {"10": "completed", "20": "shown"})
+        self.assertEqual(before["aliases"], {"Courier": "'Jonna' (0001AA62)", "Book": ""})
+
+    def load(self, *steps, forms=None):
+        """ingame.load_tests on a mod.json with one test of these steps."""
+        folder = tempfile.mkdtemp(prefix="mpm-snapmod-")
+        test = {"name": "t", "steps": list(steps), **({"forms": forms} if forms else {})}
+        write(os.path.join(folder, "mod.json"), json.dumps({"stage_tests": False, "tests": [test]}))
+        return ingame.load_tests(folder)
+
+    def test_an_alias_that_isnt_in_forms_is_refused_before_the_run(self):
+        forms = {"quest": [PLUGIN, "0xD62"]}
+        self.load({"snapshot": "a", "quests": {"{quest}": [10]}},
+                  {"snapshot": "b", "since": "a", "changes": ["{quest} stage 10 done"]}, forms=forms)
+        bad = [
+            [{"snapshot": "a", "quests": {"{oops}": [10]}}],                    # as the key of "quests"
+            [{"snapshot": "a", "quests": ["{oops}"]}],
+            [{"snapshot": "a", "quests": [QUEST]}, {"snapshot": "b", "since": "a", "changes": ["{oops} stage 10 done"]}],
+        ]
+        for steps in bad:
+            with self.subTest(steps=steps):
+                with self.assertRaises(mo2sync.Refused) as e:
+                    self.load(*steps, forms=forms)
+                self.assertIn("{oops} isn't one of its \"forms\"", str(e.exception))
 
     def test_an_expected_change_missing_fails(self):
         ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 60 set"]})
@@ -353,6 +537,7 @@ class TestStep(unittest.TestCase):
             [{"snapshot": "a", "quests": [QUEST]}, {"snapshot": "b", "since": "a", "changes": "stage 5"}],
             [{"snapshot": "a/b", "quests": [QUEST]}],
             [{"snapshot": "a", "quests": [QUEST], "colour": 1}],
+            [{"snapshot": "a", "quests": [QUEST]}, {"snapshot": "b", "since": "a", "changes": [": ->"]}],   # no word in it
         ]
         for steps in bad:
             with self.subTest(steps=steps), self.assertRaises(mo2sync.Refused):

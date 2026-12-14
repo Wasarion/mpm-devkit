@@ -226,8 +226,11 @@ class FakeGame:
     """A pretend DevBench, in memory: the quest's state, the console's sqv lines and each actor's state."""
 
     def __init__(self, running=True, completed=False, stage=20, done=(0, 10, 20), objectives=None, sqv=None,
-                 scenes=None, actors=None, up=True, loaded=True):
+                 scenes=None, actors=None, up=True, loaded=True, known="yes"):
         self.running, self.completed, self.stage, self.done = running, completed, stage, set(done)
+        # does the game have the quest? "yes"; "error": DevBench refuses each call on it (its plugin is off);
+        # "nothing": DevBench answers each call on it with nothing (the kit hasn't seen which of the two it does)
+        self.known = known
         self.objectives = objectives if objectives is not None else {10: (True, True), 20: (True, False)}
         self.sqv = sqv if sqv is not None else [
             "MPM_TQ_Quest (FE000800)", "Stage: 20",
@@ -264,6 +267,10 @@ class FakeGame:
 
     def _papyrus(self, o):
         f, me, args = o["function"], o["self"]["form"], o.get("args", [])
+        if self.known != "yes" and me.startswith("MPM_TQ_"):       # the quest and its scene, by editor ID
+            if self.known == "error":
+                raise ingame.Failed(f"papyrus answered 404: no form '{me}'")
+            return None
         if f == "IsRunning":
             return self.running
         if f == "IsCompleted":
@@ -321,9 +328,17 @@ class Base(unittest.TestCase):
                        mock.patch.object(ingame, "DevBench", return_value=game))
 
     def findings(self, text: str) -> list:
-        """The numbered findings, in the order printed."""
+        """The numbered findings (what's wrong), in the order printed."""
         part = text.split("What's wrong", 1)[1] if "What's wrong" in text else ""
         return [line.strip() for line in part.splitlines() if line.strip()[:2].rstrip(".").isdigit()]
+
+    def under(self, text: str, heading: str) -> list:
+        """The lines printed under a heading, up to the next empty line."""
+        lines = text.splitlines()
+        if heading not in lines:
+            return []
+        rest = lines[lines.index(heading) + 1:]
+        return [line.strip() for line in (rest[:rest.index("")] if "" in rest else rest)]
 
 
 class ReadsThePlugin(Base):
@@ -417,6 +432,61 @@ class QuestNotStarted(Base):
         game = FakeGame(running=False, completed=True, stage=200, done=(0, 10, 20, 30, 200))
         code, text = self.run_cli(game)
         self.assertIn("completed", self.findings(text)[0])
+
+
+class TheGameDoesntKnowTheQuest(Base):
+    """Its plugin is off in Mod Dev (or the game runs an older build of it): nothing about the quest can be
+    read. That isn't "nothing found wrong"."""
+
+    def check(self, game):
+        code, text = self.run_cli(game)
+        self.assertEqual(code, 1, text)
+        self.assertNotIn("Nothing found wrong", text)
+        found = self.findings(text)
+        self.assertEqual(len(found), 1, text)
+        self.assertIn("the game doesn't know this quest", found[0])
+        self.assertIn("is its plugin on in Mod Dev?", found[0])
+        self.assertIn("Running: can't tell; completed: can't tell; stage: can't tell", text)
+        self.assertNotIn("What comes next", text)
+        self.assertTrue(game.only_read(), game.calls)
+
+    def test_devbench_refuses_every_call_on_it(self):
+        self.check(FakeGame(known="error", sqv=[]))
+
+    def test_devbench_answers_every_call_on_it_with_nothing(self):
+        self.check(FakeGame(known="nothing", sqv=["Unknown quest"]))
+
+
+class AHealthyQuest(Base):
+    """A quest that runs as it should has later stages to come: that isn't something wrong."""
+    HEALTHY = dict(objectives={10: (True, False)})      # objective 10 shown, its marker on a filled alias
+
+    def test_nothing_wrong_and_the_next_stage_under_its_own_heading(self):
+        code, text = self.run_cli(FakeGame(**self.HEALTHY))
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing found wrong.", text)
+        self.assertNotIn("What's wrong", text)
+        self.assertEqual(self.under(text, "What comes next"),
+                         ["the next stage is 30: it is set in: TIF__00000813.psc"])
+
+    def test_the_next_stage_isnt_among_whats_wrong(self):
+        code, text = self.run_cli(FakeGame())           # objective 20 is shown and has no marker
+        self.assertEqual(code, 1, text)
+        self.assertTrue(self.findings(text), text)
+        self.assertFalse([f for f in self.findings(text) if "next stage" in f], text)
+        self.assertEqual(self.under(text, "What comes next"),
+                         ["the next stage is 30: it is set in: TIF__00000813.psc"])
+
+    def test_a_scene_line_that_may_just_be_playing_is_worth_a_look_not_wrong(self):
+        """The scene waits on Luna's line and Luna stands free: likely the line is being said right now."""
+        code, text = self.run_cli(FakeGame(scenes={"MPM_TQ_DuskScene": (True, set())}, **self.HEALTHY))
+        self.assertEqual(code, 0, text)
+        self.assertIn("Nothing found wrong.", text)
+        self.assertNotIn("What's wrong", text)
+        look = self.under(text, "Worth a look (may be nothing)")
+        self.assertEqual(len(look), 1, text)
+        self.assertIn("phase 1 waits on Luna's line", look[0])
+        self.assertIn("Luna is free", look[0])
 
 
 class AliasEmpty(Base):

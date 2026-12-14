@@ -8,14 +8,13 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, ingame, mo2live, ready  # noqa: E402
-import helpers  # noqa: E402,F401  (one scratch folder for the test run, removed at the end)
+from helpers import serve  # noqa: E402  (helpers also gives the test run one scratch folder, removed at the end)
 
 TOKEN = "t0k3n-for-tests"
 
@@ -61,7 +60,7 @@ class FakePlugin:
                 self._send(200, json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}).encode(), proof)
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        serve(self.httpd)
         port = self.httpd.server_address[1]
         self.mo2_dir = tempfile.mkdtemp(prefix="mpm-mo2exe-")
         self.mo2_exe = os.path.join(self.mo2_dir, "ModOrganizer.exe")

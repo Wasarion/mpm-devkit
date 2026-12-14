@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from unittest import mock
@@ -67,6 +68,32 @@ def fake_tools_run_on_windows():
     that test file. The kit's own code is unchanged; on Linux nothing changes."""
     if os.name == "nt":
         patcher = mock.patch("subprocess.run", _run_fakes_with_python)
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
+
+
+def serve(server) -> None:
+    """Starts a server for a test (a pretend DevBench or MO2 plugin, or the studio's own) in a thread
+    of its own.
+    Left to itself, serve_forever() looks only twice a second whether it was asked to stop, so each
+    server.shutdown() at the end of a test waited up to half a second: with some 150 pretend servers
+    in a test run, over a minute in all. Here it looks every 0.01 s. What the server answers, and
+    when, doesn't change."""
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+
+
+def short_waits_for_a_pretend_game() -> None:
+    """Call from setUpModule, in a test file that runs `mpm test` or `mpm test-save` against a pretend
+    game. For the rest of that test file, two of the kit's waits for the real game are short:
+    - gate.GAP, the safety gate's pause between its two looks at the game's frame counter, before
+      every call that acts on the game (0.3 s in the kit);
+    - ingame.SAVE_LOAD_SECONDS, how long a test save may take to load (120 s in the kit): a quarter
+      of it, at most 2 s, is also the pause before each look at whether the save has loaded.
+    A pretend game answers at once, so every test checks what it checked before, only sooner. The
+    kit's own values don't change, and a test that sets one of these itself (mock.patch) still
+    gets its own value."""
+    from mpm import gate, ingame
+    for patcher in (mock.patch.object(gate, "GAP", 0.01), mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.4)):
         patcher.start()
         unittest.addModuleCleanup(patcher.stop)
 

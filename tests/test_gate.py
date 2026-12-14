@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, gate, ingame, mo2sync, papyrus_log  # noqa: E402
-from helpers import run_mpm  # noqa: E402
+from helpers import run_mpm, serve  # noqa: E402
 from test_dialogue_ingame import PROMPT, FakeGame as FakeJonna  # noqa: E402
 from test_greetings import GREETING, SOLVIG, FakeGreeter  # noqa: E402
 from test_ingame import FakeDevBench  # noqa: E402
@@ -89,7 +89,7 @@ class FakeGame:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        serve(self.server)
 
     def frame_now(self) -> int:
         return self.frame if self.frame < 0 else self.frame + int(self.clock() * self.FPS)

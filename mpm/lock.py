@@ -55,6 +55,7 @@ QUIET_MINUTES = 30
 MUTEX_STALE_SECONDS = 30        # a lock.json.writing older than this was left by a writer that died
 MUTEX_PATIENCE_SECONDS = 45     # how long a writer waits for its turn: longer than the line above, so a
                                 # writer that died just before we came is waited out, not given up on
+MUTEX_PAUSE_MOST = 0.1          # seconds: the longest pause before trying again while another writer writes
 RUNS = {                        # what a lock may guard, and the programs that mean it is still in use
     "game": ("SkyrimSE.exe", "skse64_loader.exe"),
     "ck": ("CreationKit.exe",),
@@ -290,7 +291,7 @@ class Ledger:
                                       "the lock, or one died. If no mpm runs, delete that file (and "
                                       f"{CLEARING} next to it, if it is there).") from None
                 time.sleep(pause)
-                pause = min(pause * 2, 0.1)
+                pause = min(pause * 2, MUTEX_PAUSE_MOST)
         try:
             os.write(fd, str(os.getpid()).encode())
             os.close(fd)

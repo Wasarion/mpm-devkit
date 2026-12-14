@@ -10,9 +10,13 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, ingame, mo2sync, papyrus_log, ready  # noqa: E402
-from helpers import run_mpm, write  # noqa: E402
+from helpers import run_mpm, short_waits_for_a_pretend_game, write  # noqa: E402
 from test_ingame import BOOK, FakeDevBench, mo2_instance  # noqa: E402
 from test_savegame import ess  # noqa: E402
+
+
+def setUpModule():
+    short_waits_for_a_pretend_game()
 
 BASE = "Save9_test"
 GLADE = "MPM_C-Glade"

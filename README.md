@@ -227,6 +227,8 @@ py -W error::ResourceWarning -m unittest discover -s tests
 
 Shared pieces for the tests are in `tests/helpers.py`: fake plugins, scripts, textures, archives and repos, `git` for a test repo, and `run_mpm`, which runs a command as you would and gives back its exit code and what it printed.
 
+The tests should stay quick (under two minutes on the PC). The kit waits for the real game, xEdit and other sessions in many places, and a pretend one answers at once, so a test makes those waits short instead of sitting them out: it sets the module's value for that test (`mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.5)`), and the kit's own value doesn't change. `tests/helpers.py` has two helpers for it: `serve(server)` starts a pretend server that stops at once when the test ends, and `short_waits_for_a_pretend_game()` is for a test file that runs `mpm test` against a pretend game. To see the slowest tests, add `--durations 20` to the command above.
+
 ## Adding a command
 
 Add one file to `mpm/commands/`, with `NAME`, `HELP`, `add_arguments(parser)` and `run(args, cfg)`. Nothing else needs to change. Its runs are written in the journal on their own; a command that only reads the journal says `RECORDED = False`. Add its tests to `tests/`.

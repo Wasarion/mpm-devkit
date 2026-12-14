@@ -18,6 +18,14 @@ from mpm import plugin as plugin_reader  # noqa: E402
 from helpers import plugin, write  # noqa: E402
 
 
+def setUpModule():
+    """The pretend xEdit answers at once: for this test file, watch() doesn't pace itself as it does
+    for the real one (0.3 s between looks, 2 s between reads, 1 s before a close)."""
+    patcher = mock.patch.multiple(xedit, LOOK_PAUSE=0.01, READ_PAUSE=0.05, CLOSE_PAUSE=0.01)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 @dataclass
 class Button:
     text: str

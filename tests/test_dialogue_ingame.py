@@ -11,8 +11,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, dialogue, dialogue_tests, ingame, mo2sync, papyrus_log  # noqa: E402
-from helpers import run_mpm, write  # noqa: E402
+from helpers import run_mpm, short_waits_for_a_pretend_game, write  # noqa: E402
 from test_ingame import FakeDevBench, mo2_instance  # noqa: E402
+
+
+def setUpModule():
+    short_waits_for_a_pretend_game()
 
 PROMPT = "Have you seen any moths tonight?"
 TEXT = """# Quest: MPM_DP_Quest

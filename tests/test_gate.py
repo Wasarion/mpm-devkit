@@ -236,10 +236,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.fake.sent("console"), [])     # never sent
 
     def test_not_running_is_its_own_error(self):
-        db = ingame.DevBench("http://127.0.0.1:9", timeout=2, gate=gate.Gate(say=self.said.append, **FAST))
+        # (Windows takes about 2 s to say that nobody listens at an address: the time-out is longer than that)
+        db = ingame.DevBench("http://127.0.0.1:9", timeout=10, gate=gate.Gate(say=self.said.append, **FAST))
         with self.assertRaises(gate.NotRunning) as caught:
             db.tool("console", {"command": "tgm"})
         self.assertIn("isn't running", str(caught.exception))
+        self.assertNotIn("within", str(caught.exception))       # nobody there: not a time-out
         self.assertNotIsInstance(caught.exception, gate.Busy)
 
     def test_a_game_that_never_answers_in_time_isnt_called_not_running(self):
@@ -555,7 +557,7 @@ class CommandTests(unittest.TestCase):
         self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
         self.log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
 
-    def tests(self, tests):
+    def write_tests(self, tests):
         with open(os.path.join(self.repo, "moth", "mod.json"), "w", encoding="utf-8") as f:
             json.dump({"tests": [{"name": name, "steps": steps} for name, steps in tests.items()]}, f)
 
@@ -593,7 +595,7 @@ class CommandTests(unittest.TestCase):
     def test_a_game_that_dies_mid_run_fails_its_tests_and_still_ends_with_the_summary(self):
         # it ended with "Refused", exit 2, and no summary when the first call after the crash was one that acts
         console = lambda command: {"tool": "console", "args": {"command": command}}     # noqa: E731
-        self.tests({"god mode": [console("tgm")],
+        self.write_tests({"god mode": [console("tgm")],
                     "second": [console("tcl"), console("tfc")],     # the game dies after tcl
                     "third": [console("tm")],
                     "fourth": [{"tool": "inspect", "args": {"kind": "state"}}]})

@@ -172,6 +172,7 @@ PICK_TRIES = 3
 MENU_POLL = 0.1
 KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
+ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
 
 # time and place
 CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
@@ -202,12 +203,29 @@ class Failed(Exception):
     pass
 
 
+class Gone(Failed):
+    """The game answered earlier in this run and then stopped answering: it may have crashed. The test
+    it happens in fails, and the tests after it aren't tried (run_test)."""
+
+
+def timed_out(error) -> bool:
+    """Did this call run out of time (somebody is there, but didn't answer: a frozen game), rather than
+    find nobody at DevBench's address (a game that has closed)? urllib wraps some errors: then it's the
+    error's "reason" that says."""
+    return isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError)
+
+
 # --- DevBench ----------------------------------------------------------------------------------------
 class DevBench:
-    """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save)."""
+    """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save).
+    answered: True once the game has answered a call of this run. From then on, a call that gets no
+    answer means the game stopped (Gone, a failed test), not that it was never started (a refused run).
+    gone: why, once the game has stopped answering; after that no call is sent any more."""
 
     def __init__(self, url: str, timeout: float = 120, gate=None):
         self.url, self.timeout, self.gate = url.rstrip("/"), timeout, gate
+        self.answered = False
+        self.gone = ""
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -215,8 +233,10 @@ class DevBench:
                                      headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                self.answered = True
                 return r.status, json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
+            self.answered = True        # an error is an answer too: DevBench is there
             try:
                 text = e.read().decode("utf-8", "replace")
             finally:
@@ -237,13 +257,45 @@ class DevBench:
                           "Start the game from MO2 (Mod Dev profile) and load a save.")
         return answer
 
+    def _alive(self) -> bool:
+        """One quick look: does DevBench still answer at all? (/api/health needs no turn of the game's
+        own main thread, so it answers even while the game is busy.)"""
+        try:
+            DevBench(self.url, timeout=min(self.timeout, ALIVE_WAIT))._ask("GET", "/api/health")
+        except OSError:
+            return False
+        return True
+
+    def _no_answer(self, what: str, error) -> Failed:
+        """The error to raise for a call that got no answer, in a run where the game answered before.
+        Gone when DevBench doesn't answer a quick look either; else only this one call failed."""
+        late = timed_out(error)
+        if self._alive():
+            how = f"within {self.timeout:g} s" if late else f"({error})"
+            return Failed(f"{what} got no answer {how}, though the game still answers")
+        if late:
+            self.gone = (f"the game stopped answering: it may have crashed, or be frozen "
+                         f"(no answer from {self.url} within {self.timeout:g} s)")
+        else:
+            self.gone = f"the game stopped answering: it may have crashed (nothing answers at {self.url} any more)"
+        return Gone(self.gone)
+
     def tool(self, name: str, options: dict) -> dict:
+        if self.gone:               # it stopped answering earlier in this run: don't wait for it again
+            raise Gone(self.gone)
         if self.gate is not None:
-            self.gate.before(self, name, options)
+            try:
+                self.gate.before(self, name, options)
+            except mo2sync.Refused as e:    # the gate's NotRunning: DevBench didn't answer its look at the game
+                if not self.answered:
+                    raise                   # and never did in this run: the game isn't running (exit code 2)
+                raise self._no_answer("the safety gate's look at the game", getattr(e, "error", None)) from None
         try:
             code, answer = self._ask("POST", f"/api/tool/{name}", options)
         except OSError as e:
-            raise Failed(f"DevBench stopped answering ({e}): did the game close?")
+            if not self.answered:
+                raise Failed(f"DevBench stopped answering ({e}): did the game close?")
+            raise self._no_answer(name, e) from None
         if code != 200:
             why = answer.get("error") or answer.get("reason") or json.dumps(answer)[:300]
             raise Failed(f"{name} answered {code}: {why}")
@@ -1211,6 +1263,11 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
     record = record or _NoRecord()
     record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0)
                       + (1 if test.get("save") else 0))
+    if getattr(db, "gone", ""):     # the game stopped answering in an earlier test: said there, not tried again
+        why = "not run: the game stopped answering in an earlier test"
+        print(f"  FAILED: {why}")
+        record.fail(why)
+        return False
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
@@ -1292,6 +1349,8 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
+        if getattr(db, "gone", ""):     # nobody there to close a conversation with
+            return False
         if any(k in step for step in test["steps"] for k in ("talk", "pick", "greet")):
             try:
                 bye(db)         # don't leave the next test in the middle of a conversation

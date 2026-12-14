@@ -41,7 +41,7 @@ DevBench skill. Only the ideas are used, written again in Python for the kit; no
 import time
 
 from . import mo2sync
-from .ingame import OWNER       # the owner pick() presses its keys as
+from .ingame import OWNER, timed_out    # OWNER: the owner pick() presses its keys as
 
 WAIT = 60.0         # seconds a call waits for the game to be free
 POLL = 1.0          # seconds between looks
@@ -93,7 +93,12 @@ class Busy(Exception):
 
 
 class NotRunning(mo2sync.Refused):
-    """DevBench doesn't answer: the game isn't running. Exit code 2."""
+    """DevBench doesn't answer: the game isn't running. Exit code 2.
+    error: what the look failed with (DevBench.tool reads it, for a game that stops mid-run)."""
+
+    def __init__(self, text: str, error=None):
+        super().__init__(text)
+        self.error = error
 
 
 def acts(name: str, options: dict) -> bool:
@@ -173,9 +178,13 @@ class Gate:
     def _look(self, db, method: str, path: str, body=None):
         try:
             return db._ask(method, path, body)
-        except OSError:
+        except OSError as e:
+            if timed_out(e):        # somebody is at the address, but gave no answer in time
+                raise NotRunning(f"the game didn't answer DevBench's look within {db.timeout:g} s ({db.url}): it is "
+                                 "frozen, still starting, or has crashed. Look at the game; start it again from "
+                                 "MO2 (Mod Dev profile) if it's gone.", e) from None
             raise NotRunning(f"the game isn't running with DevBench ({db.url} doesn't answer). "
-                             "Start the game from MO2 (Mod Dev profile) and load a save.")
+                             "Start the game from MO2 (Mod Dev profile) and load a save.", e) from None
 
     def _skip(self, check: str, why: str) -> None:
         if check not in self.skipped:

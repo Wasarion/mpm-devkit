@@ -4,9 +4,10 @@ Runs a mod's tests (the "tests" in its mod.json) in the running game, through De
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
 See mpm/ingame.py for how to write tests. The files the tests change ("test_files" in mod.json)
 are backed up first and put back afterwards (mpm/testfiles.py); --restore tries again for a run
-that couldn't put them back. Exit codes: 0 all passed, 1 some failed (or a file wasn't put back),
-2 refused (also: the game isn't running), 3 the game stayed busy (loading, paused, a menu open,
-a kill move: see mpm/gate.py), so wait and run it again.
+that couldn't put them back. Exit codes: 0 all passed, 1 some failed (or a file wasn't put back; also
+when the game stops answering during the tests, a crash: that test fails, the rest aren't tried, and the
+run still ends with its summary), 2 refused (also: the game isn't running at the start), 3 the game
+stayed busy (loading, paused, a menu open, a kill move: see mpm/gate.py), so wait and run it again.
 """
 import os
 import time

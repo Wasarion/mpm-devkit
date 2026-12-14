@@ -10,8 +10,9 @@ and only like this:
   saves only when every step passed;
 - the files the mod's tests change ("test_files" in mod.json) are backed up first and put back
   afterwards, as after its tests (mpm/testfiles.py).
-Exit codes: 0 done (or shown), 1 a step or the save failed, 2 refused (also: the game isn't running),
-3 the game stayed busy (see mpm/gate.py), so nothing was saved: wait and run it again.
+Exit codes: 0 done (or shown), 1 a step or the save failed (also: the game stopped answering on the
+way, a crash), 2 refused (also: the game isn't running at the start), 3 the game stayed busy (see
+mpm/gate.py), so nothing was saved: wait and run it again.
 """
 import os
 import time

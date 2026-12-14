@@ -18,15 +18,20 @@ holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
 When the wait runs out it stops the run with Busy, which names what blocked it: mpm test and
 mpm test-save then end with exit code 3 (the game is busy: wait, and run it again). When DevBench
 doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't running: start it,
-retrying alone won't help).
+retrying alone won't help). Its message tells "nobody at DevBench's address" from "no answer in time"
+(a frozen game). That is for a game that never answered in this run. One that answered and then
+stopped has died mid-run: DevBench.tool (mpm/ingame.py) makes that the failure of the test it happens
+in (ingame.Gone), the tests after it aren't tried, and the run ends as usual: summary, exit code 1.
 
 Calls that only read are never gated: they're safe at any time, and the steps that wait for the game
 read while it is busy. That includes the console commands that only print (PRINT_COMMANDS: sqv <quest>,
 which a "snapshot" step sends for each quest); every other console command acts. What reads is listed
 below, tool by tool, and kept narrow: a burst of screenshots, inspect's "draws", a Get.../Is.../Has...
-function on a script type that isn't the game's own, and anything the kit doesn't know all act. Some calls that act must not be gated either, or they would wait for
-themselves forever: closing a menu, answering the game's question while a save loads, and the steps
-whose whole point is to act on an open menu. They're in ALLOWED, each with its reason.
+function on a script type that isn't the game's own, and anything the kit doesn't know all act.
+
+Some calls that act must not be gated either, or they would wait for themselves forever: closing a
+menu, answering the game's question while a save loads, and the steps whose whole point is to act on
+an open menu. They're in ALLOWED, each with its reason; of the key presses only pick's own go through.
 
 What DevBench answers was seen on this PC (5 Dec, DevBench for SE): /api/health {"frame": 9301,
 "lastLifecycle": "postLoadGame", "pendingTasks": 0, ...}; menu list {"openMenus": ["HUD Menu",

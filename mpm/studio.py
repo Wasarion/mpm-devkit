@@ -11,8 +11,9 @@ only reads: it never changes a file and never starts a program. It shows
     - each mod in the moth-priest-mods clone: its version, the release checks, its plugins
       (how much of the light range they use, the header's next object ID);
     - the Papyrus log's entries about our mods (as `mpm papyrus-log show`);
-    - each mod's newest `mpm test` run: its tests, their steps, where one failed, its
-      screenshots (from the run's results.json, see mpm/testrun.py), also while it runs;
+    - each mod's newest `mpm test` run: its tests, their steps, where one failed, what the quest
+      doctor found at that failure (mpm/doctor_on_failure.py), its screenshots (from the run's
+      results.json, see mpm/testrun.py), also while it runs;
     - each mod's dialogue written as text: its topics and lines, which have a voice file,
       and each line's test and its last result (mpm/dialogue_state.py);
     - the quest doctor: a button for each mod whose plugin is there as Spriggit text. A click runs

@@ -132,8 +132,9 @@ class PretendGame:
             return 404, {"code": 404, "error": str(e)}
 
     def after_the_failure(self) -> list:
-        """The calls that came after the failing step (STUCK's GetStageDone 30)."""
-        at = max(i for i, (n, b) in enumerate(self.calls) if n == "papyrus" and b.get("args") == [30])
+        """The calls that came after the failing step (STUCK's GetStageDone 30: the first time it is asked;
+        the doctor asks it again)."""
+        at = min(i for i, (n, b) in enumerate(self.calls) if n == "papyrus" and b.get("args") == [30])
         return self.calls[at + 1:]
 
 

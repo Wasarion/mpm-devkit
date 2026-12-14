@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, gate, ingame, mo2sync, papyrus_log  # noqa: E402
-from helpers import run_mpm  # noqa: E402
+from helpers import run_mpm, serve  # noqa: E402
 
 FAST = dict(wait=3.0, poll=0.05, gap=0.05)
 
@@ -59,7 +59,7 @@ class FakeGame:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        serve(self.server)
 
     def answer(self, name, body):
         if name == "menu" and body.get("action") == "list":
@@ -168,7 +168,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.fake.sent("console"), [])     # never sent
 
     def test_not_running_is_its_own_error(self):
-        db = ingame.DevBench("http://127.0.0.1:9", timeout=2, gate=gate.Gate(say=self.said.append, **FAST))
+        # nothing listens on port 9. Windows takes 2 s to say so (Linux says it at once): don't wait for that
+        db = ingame.DevBench("http://127.0.0.1:9", timeout=0.3, gate=gate.Gate(say=self.said.append, **FAST))
         with self.assertRaises(gate.NotRunning) as caught:
             db.tool("console", {"command": "tgm"})
         self.assertIn("isn't running", str(caught.exception))

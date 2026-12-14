@@ -10,6 +10,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
 import test_ingame  # noqa: E402  (the module, so its tests aren't found here again)
+from helpers import short_waits_for_a_pretend_game  # noqa: E402
+
+
+def setUpModule():
+    short_waits_for_a_pretend_game()
 
 
 def game_calls(fake):

@@ -380,7 +380,8 @@ from mpm import lock
 l = lock.Ledger({where!r}, running=lambda runs: False)
 mode = sys.argv[1]
 if mode == "race":
-    while time.time() < float(sys.argv[3]):
+    print("ready", flush=True)
+    while not os.path.exists(sys.argv[3]):      # the test makes this file once every racer is ready
         time.sleep(0.001)
     try:
         l.take(sys.argv[2], "game", pid=os.getpid())
@@ -426,8 +427,12 @@ class TwoAtOnce(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(where, lock.CLEARING)))
 
     def race(self, where):
-        start = str(time.time() + 3)          # all of them try at the same moment
-        racers = [python(where, "race", f"session {n}", start) for n in range(8)]
+        go = os.path.join(tempfile.mkdtemp(prefix="mpm-lock-race-go-"), "go")
+        racers = [python(where, "race", f"session {n}", go) for n in range(8)]
+        for p in racers:
+            p.stdout.readline()               # "ready": its Python has started and loaded the kit
+        with open(go, "w"):                   # all of them try at the same moment
+            pass
         results = [finish(p) for p in racers]
         for code, out, err in results:
             self.assertEqual(code, 0, err)
@@ -458,10 +463,14 @@ class TwoAtOnce(unittest.TestCase):
                 errors.append(e)
 
         threads = [threading.Thread(target=work, args=(f"T{n}",)) for n in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(120)
+        # While one thread writes the ledger, the others try again after a pause that grows to 0.1 s:
+        # most of this test's time was those pauses. With a short one they try more often (so they
+        # get in each other's way more, not less) and the test takes a third of the time.
+        with mock.patch.object(lock, "MUTEX_PAUSE_MOST", 0.005):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(120)
         self.assertEqual(errors, [])
         self.assertEqual(most[0], 1)
         status = l.status()

@@ -1,3 +1,4 @@
+import functools
 import io
 import os
 import shutil
@@ -23,14 +24,20 @@ def read(path):
         return f.read()
 
 
-def mods_repo():
-    """moth-priest-mods with one mod, 'book' (plugin, texture, script), committed."""
+@functools.cache        # made once per test run: git is slow to start, and some 50 tests want this repo
+def _first_mods_repo():
     repo = fake_repo()
     write(os.path.join(repo, "book", "mod", "Source", "Scripts", "MPM_BookScript.psc"), SCRIPT_CRLF)
     git(repo, "init", "-q")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "book")
     return repo
+
+
+def mods_repo():
+    """moth-priest-mods with one mod, 'book' (plugin, texture, script), committed.
+    Each test gets its own: a copy of the first one made, .git folder and all."""
+    return shutil.copytree(_first_mods_repo(), tempfile.mkdtemp(prefix="mpm-test-"), dirs_exist_ok=True)
 
 
 def mo2(wip_files=None, mod_dev="+", step_guide="-"):

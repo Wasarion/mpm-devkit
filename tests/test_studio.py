@@ -4,7 +4,6 @@ import os
 import socket
 import sys
 import tempfile
-import threading
 import time
 import types
 import unittest
@@ -17,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, doctor, ingame, journal, lock, snapshot, studio, testrun  # noqa: E402
 from mpm.commands import quest_doctor as doctor_command  # noqa: E402
 from mpm.commands import studio as studio_command  # noqa: E402
-from helpers import fake_repo, run_mpm, write  # noqa: E402
+from helpers import fake_repo, run_mpm, serve, write  # noqa: E402
 
 OURS = ("[12/05/2026 - 10:24:01AM] error: Cannot call Cast() on a None object, aborting function call\r\n"
         "stack:\r\n\t[Active effect 1].MPM_DuskDreamsEffect.OnEffectStart() - \"MPM_DuskDreamsEffect.psc\" Line 12\r\n")
@@ -362,7 +361,7 @@ class Server(unittest.TestCase):
         self.studio, self.folder = make_studio(OURS)
         a_run(self.folder)
         self.server = studio.make_server(self.studio, 0)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        serve(self.server)
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def tearDown(self):

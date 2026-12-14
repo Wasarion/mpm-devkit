@@ -308,6 +308,12 @@ def save_blocker(running) -> str:
 
 # ---------------------------------------------------------------- the run
 
+# How watch() paces itself, in seconds. The tests make them short: their pretend xEdit answers at once.
+LOOK_PAUSE = 0.3        # between two looks at xEdit's windows
+READ_PAUSE = 2.0        # between two reads of the Messages pane and the exception log
+CLOSE_PAUSE = 1.0       # after the script is done, before closing a --save run's window
+
+
 @dataclass
 class Report:
     script: str
@@ -358,7 +364,7 @@ def watch(system, report: Report, rules: list, timeout: float, exception_log: st
                                  + "; ".join(repr(w.title) for w in unknown) + " (see unknown_*.bmp)")
                 break
             if time.time() >= next_read:
-                next_read = time.time() + 2.0
+                next_read = time.time() + READ_PAUSE
                 if watcher.main:
                     text = system.messages(watcher.main)
                     failed = messages_outcome(text)
@@ -375,7 +381,7 @@ def watch(system, report: Report, rules: list, timeout: float, exception_log: st
                     report.outcome = "done"     # read-only: kill, never close (a close would save)
                     break
                 if watcher.main:
-                    time.sleep(1.0)             # let xEdit come back from the script
+                    time.sleep(CLOSE_PAUSE)     # let xEdit come back from the script
                     system.close(watcher.main)  # a normal close: xEdit saves the changed plugins
                     closing = time.time()
             if time.time() - start > timeout:
@@ -387,7 +393,7 @@ def watch(system, report: Report, rules: list, timeout: float, exception_log: st
                         with open(os.path.join(run_dir, "timeout_main_window.bmp"), "wb") as f:
                             f.write(picture)
                 break
-            time.sleep(0.3)
+            time.sleep(LOOK_PAUSE)
         else:
             # xEdit ended by itself: after our close in a --save run that's how it should be
             if report.outcome == "pending":

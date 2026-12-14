@@ -2,14 +2,18 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, ingame, mo2sync, papyrus_log, testrun  # noqa: E402
-from helpers import run_mpm, write  # noqa: E402
+from helpers import run_mpm, serve, short_waits_for_a_pretend_game, write  # noqa: E402
+
+
+def setUpModule():
+    short_waits_for_a_pretend_game()
+
 
 PLUGIN = "Moth Priest - Test Moth.esp"
 MOTHS = {"name": "moths at night",
@@ -64,7 +68,7 @@ class FakeDevBench:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        serve(self.server)
 
     def close(self):
         self.server.shutdown()

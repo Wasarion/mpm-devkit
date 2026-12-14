@@ -10,7 +10,7 @@ import platform
 import tempfile
 from contextlib import nullcontext
 
-from .. import plugin, programs, xedit
+from .. import lock, plugin, programs, xedit
 
 NAME = "xedit"
 HELP = "run an xEdit script on one of our plugins, unattended, through MO2's Mod Dev profile"
@@ -25,6 +25,8 @@ def add_arguments(p):
                    help="fills {{NAME}} in the script template (can be given more than once)")
     p.add_argument("--timeout", type=float, default=600, help="seconds before the run is stopped (default 600)")
     p.add_argument("--out", help="where the run folders go (default: a folder in your temp folder)")
+    p.add_argument("--owner", help="your name for the PC's lock (see mpm lock; default: MPM_LOCK_OWNER, "
+                                   "else \"mpm xedit\")")
 
 
 def _params(pairs: list) -> dict:
@@ -79,6 +81,16 @@ def run(args, cfg) -> int:
     except (xedit.Refused, ValueError) as e:
         print(f"Refused: {e}")
         return 2
+    # One game, CK or xEdit at a time on this PC (mpm lock): taken here, released when the run ends.
+    try:
+        with lock.hold(cfg, args.owner or lock.default_owner("mpm xedit"), "xedit"):
+            return _run(args, cfg, profile, path, report, xedit_args, xedit_windows)
+    except (lock.Busy, lock.LedgerError) as e:
+        print(f"Refused: {e}")
+        return 2
+
+
+def _run(args, cfg, profile, path, report, xedit_args, xedit_windows) -> int:
     print(f"{report.script} on {args.plugin} ({'may save' if args.save else 'read-only'}), from {path}")
     print(f"  run folder: {report.run_dir}")
     command = xedit.mo2_command(cfg.mo2, cfg.mo2_instance, cfg.xedit, xedit_args)

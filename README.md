@@ -177,6 +177,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`corner`](docs/commands.md#corner) | The Moth window: a small window in a corner of the screen that shows what the kit is doing | on the PC where the kit is set up |
 | [`studio`](docs/commands.md#studio) | A page in your browser that shows what's going on while we make a mod | on the PC where the kit is set up |
 | [`journal`](docs/commands.md#journal) | The latest mpm runs and what came of them (every run is written down) | on the PC where the kit is set up |
+| [`lock`](docs/commands.md#lock) | One game, Creation Kit or xEdit at a time on this PC: Claude sessions take the lock before starting one, and release it after | on the PC where the kit is set up |
 
 **Working on a mod**
 
@@ -232,6 +233,8 @@ Today only Python's standard library is used. Another language (C++, Rust…) ma
 ## Credits
 
 The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index and navmesh door layouts are from xEdit's record definitions (`wbDefinitionsTES5.pas`; only the layout is used, no code).
+
+`mpm lock` (`mpm/lock.py`) follows the ideas of the shared claims ledger and launch queue in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License; `tools/shared_claims.py`, `tools/skyrim-launch.py`): a holder with its process id, its start time and its last activity, releasing someone else's lock only when its process is gone, no game runs and it has been quiet, and a first-come queue. Written again in our own words and code; nothing is copied.
 
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
 

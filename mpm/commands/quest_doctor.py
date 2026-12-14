@@ -8,7 +8,7 @@ is most likely wrong, first. See mpm/quest_doctor.py.
 
 Read only: it never changes the game, the mod or the plugin. Without the game it shows the plugin's part and
 says so. The one file it writes is its own note in the builds folder: what the console answered to
-`sqv <quest>`, as builds\\quest-doctor\\sqv <quest>.txt (the kit hasn't seen sqv's real layout yet: mpm/sqv.py).
+`sqv <quest>`, as builds\\quest-doctor\\sqv <quest>.txt (what the console really answered; read by mpm/sqv.py).
 Exit codes: 0 nothing found wrong (or the game isn't running: only the plugin's part), 1 something found,
 2 refused (no such mod, quest or Spriggit text).
 """

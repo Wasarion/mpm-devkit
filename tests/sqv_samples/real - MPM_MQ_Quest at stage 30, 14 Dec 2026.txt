@@ -1,0 +1,51 @@
+--- Papyrus ---------------------------------
+QF_MPM_MQ_Quest_00000D65:
+	Script state = ""
+	::Alias_AmbushMarker_var = alias AmbushMarker on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Aurelian_var = alias Aurelian on quest MPM_MQ_Quest (FE046D65)
+	::Alias_CultSword1_var = alias CultSword1 on quest MPM_MQ_Quest (FE046D65)
+	::Alias_CultSword2_var = alias CultSword2 on quest MPM_MQ_Quest (FE046D65)
+	::Alias_CultSword3_var = alias CultSword3 on quest MPM_MQ_Quest (FE046D65)
+	::Alias_CultWrit_var = alias CultWrit on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Dexion_var = alias Dexion on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Luna_var = alias luna on quest MPM_MQ_Quest (FE046D65)
+	::Alias_LunaLetter_var = alias LunaLetter on quest MPM_MQ_Quest (FE046D65)
+	::Alias_MillMarker_var = alias MillMarker on quest MPM_MQ_Quest (FE046D65)
+	::Alias_MorthalLoc_var = alias MorthalLoc on quest MPM_MQ_Quest (FE046D65)
+	::Alias_MorthalMarker_var = alias MorthalMarker on quest MPM_MQ_Quest (FE046D65)
+	::Alias_MothPriest_var = alias MothPriest on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Player_var = alias Player on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Solvig_var = alias Solvig on quest MPM_MQ_Quest (FE046D65)
+	::Alias_SolvigLetter_var = alias SolvigLetter on quest MPM_MQ_Quest (FE046D65)
+	::Alias_Ulpius_var = alias Ulpius on quest MPM_MQ_Quest (FE046D65)
+	::Alias_UlpiusGuard_var = alias UlpiusGuard on quest MPM_MQ_Quest (FE046D65)
+	::Alias_WhisperMarker_var = alias WhisperMarker on quest MPM_MQ_Quest (FE046D65)
+	::MPM_MQ_AmbushScene_var =  (FE0460E3)
+	::MPM_MQ_CultAmbushFaction_var =  (FE0460D6)
+	::MPM_MQ_WingDustScene_var =  (FE0460E4)
+	::playerFaction_var =  (00000DB1)
+- 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)-
+REF 'luna'-> '' (FE046D64)
+LOC 'MorthalLoc'-> '' (00018A53)
+REF 'MorthalMarker'-> '' (000177B0)
+REF 'Player'-> '' (00000014)
+REF 'WhisperMarker'-> '' (FF000E90)
+REF 'SolvigLetter'-> NONE
+REF 'MillMarker'-> '' (FE046016)
+REF 'Solvig'-> '' (FE046092)
+REF 'Dexion'-> '' (02007B88)
+REF 'Aurelian'-> '' (FE0460BE)
+REF 'MothPriest'-> NONE
+REF 'LunaLetter'-> NONE
+REF 'AmbushMarker'-> '' (FE0460DA)
+REF 'Ulpius'-> '' (FF000E77)
+REF 'CultSword1'-> '' (FF000E7A)
+REF 'CultSword2'-> '' (FF000E91)
+REF 'CultSword3'-> '' (FF000E99)
+REF 'CultWrit'-> '' (FF000E79)
+REF 'UlpiusGuard'-> NONE
+--- Quest state -----------------------------
+Enabled?			Yes
+State:			Running
+Current stage:	30
+Priority:		60

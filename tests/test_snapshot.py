@@ -377,6 +377,75 @@ class Comparing(unittest.TestCase):
             snapshot.load(os.path.join(folder, "half.json"))
 
 
+class OnlyOneLooked(unittest.TestCase):
+    """Something only one of the two snapshots looked at is not a change: the kit can't tell.
+    Seen in the game on 14 Dec 2026: 'live-a' was taken with no stages to check, 'live-b' with stages 30 and
+    32, and the diff said "stage 30 done". Stage 30 was done all along: the first snapshot just hadn't looked."""
+
+    def setUp(self):
+        self.game = FakeGame()
+
+    def take(self, *stages):
+        return snapshot.take(self.game, {QUEST: list(stages)})
+
+    def test_a_stage_only_the_later_one_looked_at_is_no_change(self):
+        before, after = self.take(), self.take(20)             # stage 20 was done all along
+        self.assertEqual(snapshot.diff(before, after), [])
+        self.assertEqual(snapshot.not_compared(before, after, "live-a", "live-b"),
+                         [f"{QUEST}: stage 20: only 'live-b' looked at it, so no change can be told"])
+
+    def test_as_in_the_game_on_14_dec(self):
+        """live-a: --quest MPM_MQ_Quest at stage 30; then setstage 32; live-b: --quest MPM_MQ_Quest:30,32."""
+        self.game.quest.update(stage=30, done={10, 20, 30}, objectives=[{"index": 30, "state": 1}])
+        before = self.take()
+        self.game.quest.update(stage=32, done={10, 20, 30, 32},
+                               objectives=[{"index": 30, "state": 3}, {"index": 32, "state": 1}])
+        after = self.take(30, 32)
+        self.assertEqual(snapshot.diff(before, after),
+                         [f"{QUEST}: stage 32 set (was at stage 30)",
+                          f"{QUEST}: objective 30 completed (was shown)", f"{QUEST}: objective 32 shown"])
+        self.assertEqual(snapshot.not_compared(before, after, "live-a", "live-b"),
+                         [f"{QUEST}: stages 30 and 32: only 'live-b' looked at them, so no change can be told"])
+
+    def test_a_stage_only_the_earlier_one_looked_at(self):
+        before, after = self.take(10, 20, 58), self.take(20)
+        self.assertEqual(snapshot.diff(before, after), [])
+        self.assertEqual(snapshot.not_compared(before, after, "a", "b"),
+                         [f"{QUEST}: stages 10 and 58: only 'a' looked at them, so no change can be told"])
+
+    def test_stages_both_looked_at_are_compared_as_before(self):
+        before = self.take(10, 20, 58)
+        self.game.quest["done"] = {20, 58}
+        after = self.take(10, 20, 58, 60)
+        self.assertEqual(snapshot.diff(before, after), [f"{QUEST}: stage 58 done", f"{QUEST}: stage 10 no longer done"])
+        self.assertEqual(snapshot.not_compared(before, after, "a", "b"),
+                         [f"{QUEST}: stage 60: only 'b' looked at it, so no change can be told"])
+
+    def test_the_same_stages_on_both_sides_leave_nothing_to_say(self):
+        self.assertEqual(snapshot.not_compared(self.take(10, 20, 58), self.take(10, 20, 58), "a", "b"), [])
+        self.assertEqual(snapshot.not_compared(self.take(), self.take(), "a", "b"), [])
+
+    def test_a_quest_only_one_of_them_looked_at(self):
+        before, after = self.take(10), self.take(10)
+        after["quests"]["MPM_TQ_Quest"] = copy.deepcopy(after["quests"][QUEST])
+        self.assertEqual(snapshot.diff(before, after), [])
+        self.assertEqual(snapshot.not_compared(before, after, "a", "b"),
+                         ["MPM_TQ_Quest: only 'b' looked at it, so no change can be told"])
+        self.assertEqual(snapshot.diff(after, before), [])
+        self.assertEqual(snapshot.not_compared(after, before, "b", "a"),
+                         ["MPM_TQ_Quest: only 'b' looked at it, so no change can be told"])
+
+    def test_aliases_only_one_of_them_could_read(self):
+        before = self.take(10)
+        self.game._sqv = lambda: ["a layout the kit doesn't know"]
+        after = self.take(10)
+        self.assertIsNone(after["quests"][QUEST]["aliases"])
+        self.assertEqual(snapshot.diff(before, after), [])
+        self.assertEqual(snapshot.not_compared(before, after, "a", "b"),
+                         [f"{QUEST}: aliases: only 'a' could read them, so no change can be told"])
+        self.assertEqual(snapshot.not_compared(after, after, "b", "b2"), [])     # neither could: nothing to compare
+
+
 def step_test(*steps):
     return {"name": "stage 58", "steps": list(steps)}
 
@@ -392,8 +461,8 @@ class TestStep(unittest.TestCase):
         game.quest["stage"] = 58
         game.quest["done"].add(58)
 
-    def run_steps(self, *after_steps, change=None):
-        before = {"snapshot": "before", "quests": {QUEST: [10, 20, 58]}}
+    def run_steps(self, *after_steps, change=None, before_stages=(10, 20, 58)):
+        before = {"snapshot": "before", "quests": {QUEST: list(before_stages)}}
         setter = {"tool": "console", "args": {"command": f"setstage {QUEST} 58", "capture": True}}
         original = self.game.tool
 
@@ -441,6 +510,34 @@ class TestStep(unittest.TestCase):
         ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 20"]})
         self.assertFalse(ok)
         self.assertIn("didn't change: stage 20", self.printed)
+
+    def test_a_stage_only_the_later_snapshot_looks_at_is_no_change(self):
+        """"before" looks at stages 10 and 20, "after" also at 58: whether stage 58 got done can't be told."""
+        after = {"snapshot": "after", "since": "before", "quests": {QUEST: [10, 20, 58]}}
+        told = f"{QUEST}: stage 58: only 'after' looked at it, so no change can be told"
+        ok = self.run_steps({**after, "changes": ["stage 58 set"], "only": True}, before_stages=(10, 20))
+        self.assertTrue(ok, self.printed)
+        self.assertIn(told, self.printed)
+        with open(os.path.join(self.out, "snapshot after.txt"), encoding="utf-8") as f:
+            kept = f.read()
+        self.assertIn("stage 58 set", kept)
+        self.assertIn(told, kept)
+        self.assertNotIn("stage 58 done", kept)
+
+    def test_expecting_a_change_that_cant_be_told_fails_and_says_why(self):
+        ok = self.run_steps({"snapshot": "after", "since": "before", "quests": {QUEST: [10, 20, 58]},
+                             "changes": ["stage 58 set", "stage 58 done"], "only": True}, before_stages=(10, 20))
+        self.assertFalse(ok)
+        self.assertIn("didn't change: stage 58 done", self.printed)
+        self.assertIn(f"{QUEST}: stage 58: only 'after' looked at it, so no change can be told", self.printed)
+
+    def test_the_same_stages_on_both_sides_say_nothing_more(self):
+        ok = self.run_steps({"snapshot": "after", "since": "before", "changes": ["stage 58 set", "stage 58 done"],
+                             "only": True})
+        self.assertTrue(ok, self.printed)
+        self.assertNotIn("looked at", self.printed)
+        with open(os.path.join(self.out, "snapshot after.txt"), encoding="utf-8") as f:
+            self.assertNotIn("looked at", f.read())
 
     def test_a_quest_from_the_tests_forms(self):
         """{quest} is filled in where it names the quest (also as the key of "quests") and in "changes"."""
@@ -574,6 +671,28 @@ class Command(unittest.TestCase):
         code, text = self.cli("diff", "before", "after")
         self.assertEqual(code, 0, text)
         self.assertIn("stage 58 set (was at stage 20)", text)
+
+    def test_diff_of_snapshots_that_looked_at_different_stages(self):
+        """As in the game on 14 Dec 2026: the first taken without stages, the second with them."""
+        self.assertEqual(self.cli("take", "live-a", "--quest", QUEST)[0], 0)
+        self.game.quest["stage"] = 58
+        self.game.quest["done"].add(58)
+        self.assertEqual(self.cli("take", "live-b", "--quest", f"{QUEST}:20,58")[0], 0)
+        code, text = self.cli("diff", "live-a", "live-b")
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"  {QUEST}: stage 58 set (was at stage 20)\n", text)
+        self.assertNotIn("done", text)                      # not "stage 20 done": it was done all along
+        self.assertIn(f"  {QUEST}: stages 20 and 58: only 'live-b' looked at them, so no change can be told\n", text)
+        self.assertIn("1 change(s) in what both looked at.", text)
+        self.assertEqual(text.count("only 'live-b' looked at"), 1, text)       # said once
+        code, text = self.cli("diff", "live-a", "live-a")
+        self.assertIn("Nothing changed.", text)
+        self.assertNotIn("looked at", text)
+        self.game.quest["stage"] = 20
+        self.assertEqual(self.cli("take", "live-c", "--quest", f"{QUEST}:20")[0], 0)
+        code, text = self.cli("diff", "live-c", "live-b")
+        self.assertIn(f"  {QUEST}: stage 58: only 'live-b' looked at it, so no change can be told\n", text)
+        self.assertIn("1 change(s) in what both looked at.", text)
 
     def test_never_over_a_snapshot_without_force(self):
         self.assertEqual(self.cli("take", "before", "--quest", QUEST)[0], 0)

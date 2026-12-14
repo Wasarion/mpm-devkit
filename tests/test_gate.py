@@ -31,7 +31,7 @@ class FakeGame:
     def __init__(self):
         self.calls = []             # (tool, options) of every POST, the gate's own looks included
         self.health_looks = 0       # how often /api/health was asked
-        self.frame = 100            # the frame at clock 0; below 0: no save is loaded
+        self.frame = 100            # the frame at clock 0; below 0: no save is loaded (never seen in the game)
         self.clock = time.monotonic
         self.lifecycle = "postLoadGame"
         self.health_code = 200
@@ -609,7 +609,15 @@ class GateTests(unittest.TestCase):
         self.assertLess(order.index(("menu", "close")), order.index(("game", "load")))
 
     def test_a_load_from_the_main_menu_still_goes_at_once(self):
-        # no save loaded yet: frames don't advance, the Main Menu is "blocking", and nothing is closed
+        # no save loaded yet, as seen in the game on 14 Dec 2026: the frames go on, the Main Menu is
+        # "blocking", and nothing is closed
+        self.fake.blocked_by = ["Main Menu"]
+        self.fake.open_menus = ["Cursor Menu", "Mist Menu", "Fader Menu", "Main Menu"]
+        self.loads_at_once(lambda name, body: None)
+        self.assertEqual([b for b in self.fake.sent("menu") if b.get("action") == "close"], [])
+
+    def test_a_load_goes_at_once_whatever_the_frame_counter_says(self):
+        # frames that stand still, or below 0 (never seen in the game): a load doesn't wait for them either
         self.fake.blocked_by = ["Main Menu"]
         self.fake.open_menus = ["Main Menu", "Mist Menu", "Cursor Menu"]
         self.fake.frame = -1
@@ -646,25 +654,29 @@ class GateTests(unittest.TestCase):
 
 class ScriptedHealth:
     """A DevBench whose /api/health answers come from a list, one frame number a look: no server, no
-    waiting, so a test says exactly what the gate's two looks see."""
+    waiting, so a test says exactly what the gate's two looks see.
+    lifecycle, menus: what /api/health's "lastLifecycle" and the menu list say (in the game, with a save
+    loaded and no menu open, unless a test gives others)."""
     url = "http://pretend"
 
-    def __init__(self, frames):
+    def __init__(self, frames, lifecycle="postLoadGame", menus=None):
         self.frames = list(frames)
+        self.lifecycle = lifecycle
+        self.menus = menus or {"openMenus": ["HUD Menu"], "messageBoxOpen": False}
 
     def _ask(self, method, path, body=None):
         if path == "/api/health":
-            return 200, {"frame": self.frames.pop(0), "lastLifecycle": "postLoadGame"}
+            return 200, {"frame": self.frames.pop(0), "lastLifecycle": self.lifecycle}
         if body.get("action") == "list":
-            return 200, {"openMenus": ["HUD Menu"], "messageBoxOpen": False}
+            return 200, self.menus
         return 200, {"called": True, "returned": False}        # Actor.IsInKillMove
 
 
 class TwoLooks(unittest.TestCase):
     """The gate looks at the frame counter twice: the game moves on only when the second look is later."""
 
-    def busy(self, frames) -> str:
-        db = ScriptedHealth(frames)
+    def busy(self, frames, **game) -> str:
+        db = ScriptedHealth(frames, **game)
         why = gate.Gate(gap=0, say=lambda text: None).busy(db)
         self.assertEqual(db.frames, [], "the gate looks at /api/health exactly twice")
         return why
@@ -676,7 +688,20 @@ class TwoLooks(unittest.TestCase):
         self.assertIn("frames don't advance (frame 100)", self.busy([100, 100]))
 
     def test_no_save_is_loaded(self):
+        """A frame below 0 was never seen in the game: the check is kept, it costs nothing."""
         self.assertIn("no save is loaded", self.busy([-1, -1]))
+
+    def test_the_main_menu_as_the_game_showed_it(self):
+        """Seen on 14 Dec 2026: at the main menu the frames go on (833, then 1409) and "lastLifecycle" is
+        "dataLoaded". What says no save is loaded is the menu list: the Main Menu is in "blockedBy"."""
+        menus = {"openMenus": ["Cursor Menu", "Mist Menu", "Fader Menu", "Main Menu"],
+                 "blockedBy": [{"name": "Main Menu",
+                                "hint": "the game is at the main menu; load a save with game action=load or loadLast"}]}
+        self.assertEqual(self.busy([833, 1409], lifecycle="dataLoaded", menus=menus), "a menu is open: Main Menu")
+
+    def test_the_game_while_it_starts_as_it_was_seen(self):
+        """Seen on 14 Dec 2026: frame 0 and no "lastLifecycle" yet. The gate reads frames that stand still."""
+        self.assertIn("frames don't advance (frame 0)", self.busy([0, 0], lifecycle=None))
 
 
 class SlowGate:

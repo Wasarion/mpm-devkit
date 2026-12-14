@@ -22,11 +22,15 @@ What one holds (JSON, schema 1):
     effects     the player's active magic effects (inspect effects): {"spell / effect": how many}
 
 Which readings were seen in the game: GetStage and GetStageDone (the "stage" test step, 8 Dec); IsRunning,
-IsCompleted and menu list's "Loading Menu" (the tests made from stages.md and loading test saves). Not yet:
-the inspect quests/inventory/effects answers (their fields are from DevBench's own description of the tool),
-GetFormID matched against the journal's form IDs, the layout of sqv's alias lines (read loosely, by
-mpm/sqv.py), and /api/health's "lastLifecycle". So that the first run in the game shows sqv's real layout,
-its raw lines are kept next to each snapshot, as "<snapshot> sqv <quest>.txt" (keep_sqv).
+IsCompleted and menu list's "Loading Menu" (the tests made from stages.md and loading test saves). Seen in
+the game on 14 Dec 2026 (Skyrim SE 1.7.104.0, DevBench 1.41.0), with mpm snapshot take on MPM_MQ_Quest, a
+quest of a light plugin (FE046D65): its objectives from the journal ({"30": "shown"}), so GetFormID does
+match the journal's form IDs; its 19 aliases from sqv, 15 filled and 4 empty (the real answer is a sample in
+tests/sqv_samples); 30 kinds of item (inspect inventory) and 10 effects (inspect effects). At the main menu
+the menu list has "Main Menu" among its "openMenus" and inspect state says "playerLoaded": false, as
+_settled expects. Not seen yet: /api/health's "lastLifecycle" as "preLoadGame" (seen there: "dataLoaded" at
+the main menu, null while the game starts). sqv's raw lines are still kept next to each snapshot, as
+"<snapshot> sqv <quest>.txt" (keep_sqv): they show what the console really answered.
 
 In a test (mod.json), a "snapshot" step takes one, and one with "since" compares it with an earlier one:
     {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}}
@@ -44,6 +48,14 @@ don't count: "stage 58 set", "MPM_MQ_Quest: stage 58" and "stage 58" are all fou
 - half a name: an item's, a spell's or an effect's name is one piece, so "Gold" isn't found in
   "item added: Gold Necklace x1" ("Gold Necklace" is, and "Gold" in "item added: Gold x5").
 A stage that is set and now done is two changes, "stage 58 set" and "stage 58 done" ("stage 58" finds both).
+
+Only what both snapshots looked at is compared. A stage is "done" or "no longer done" only when both asked
+about that stage. What only one of them looked at (a stage, a whole quest, or the aliases when one of the
+two couldn't read them) is no change: the kit can't tell. It is said once, on a line of its own
+(not_compared): "MPM_MQ_Quest: stage 30: only 'live-b' looked at it, so no change can be told". Why: on
+14 Dec 2026 a snapshot taken without stages was compared with one taken with stages 30 and 32, and the diff
+said "stage 30 done", though stage 30 was done before both. Such a line is not a change, so a test's
+"changes" never finds it and "only": true doesn't fail on it.
 
 The idea (a snapshot before and after, refusing one taken during a load, a diff that ignores what always
 changes, such as an effect's elapsed time) comes from game_snapshot.py in WingedGuardian's
@@ -155,7 +167,8 @@ def _objective_state(state) -> str:
 def parse_aliases(lines: list):
     """The aliases in sqv's answer: {name: who fills it, as sqv wrote it; "" if nobody; None if the kit can't
     tell for that alias}. None if the answer lists no alias the kit can read. The reading is mpm/sqv.py's
-    (the layout of sqv in Skyrim SE hasn't been seen by the kit yet)."""
+    (sqv's real layout was seen on 14 Dec 2026: there the game writes no name, so a filled alias is
+    "'' (FF000E77)")."""
     found = sqv.read_aliases(lines)
     if found is None:
         return None
@@ -251,8 +264,10 @@ def _quest_changes(name: str, a: dict, b: dict) -> list:
         say("completed" if b.get("completed") else "no longer completed")
     if a.get("stage") != b.get("stage"):
         say(f"stage {b.get('stage')} set", was=f"was at stage {a.get('stage')}")
+    # Only the stages both snapshots asked about: a stage one of them didn't look at is in not_compared.
+    # "is False" and not "not ...": a stage that isn't in the other snapshot is not a stage that wasn't done.
     done_a, done_b = a.get("stages_done") or {}, b.get("stages_done") or {}
-    for s in sorted((s for s in done_b if done_b[s] and not done_a.get(s)), key=int):
+    for s in sorted((s for s in done_b if done_b[s] and done_a.get(s) is False), key=int):
         say(f"stage {s} done")      # a line of its own, also for the stage just set: "set" and "done" are two changes
     for s in sorted((s for s in done_a if done_a[s] and done_b.get(s) is False), key=int):
         say(f"stage {s} no longer done")
@@ -287,15 +302,13 @@ def _quest_changes(name: str, a: dict, b: dict) -> list:
 
 
 def changes(a: dict, b: dict) -> list:
-    """What changed from snapshot a to snapshot b, as a list of Change; [] when nothing did."""
+    """What changed from snapshot a to snapshot b, as a list of Change; [] when nothing did.
+    Only what both looked at: a quest or a stage in one of them alone is not a change (see not_compared)."""
     found = []
     qa, qb = a.get("quests") or {}, b.get("quests") or {}
     for name in qa:
         if name in qb:
             found += _quest_changes(name, qa[name], qb[name])
-        else:
-            found.append(Change(f"{name}: not in the later snapshot"))
-    found += [Change(f"{name}: not in the earlier snapshot") for name in qb if name not in qa]
     ia, ib = a.get("items") or {}, b.get("items") or {}
     for key in sorted(set(ia) | set(ib), key=lambda k: (ib.get(k) or ia.get(k))["name"].lower()):
         was, now = (ia.get(key) or {}).get("count", 0), (ib.get(key) or {}).get("count", 0)
@@ -322,6 +335,39 @@ def changes(a: dict, b: dict) -> list:
 def diff(a: dict, b: dict) -> list:
     """What changed from snapshot a to snapshot b, one plain line each; [] when nothing did."""
     return [change.line for change in changes(a, b)]
+
+
+def _stages(stages) -> str:
+    """Stages in words: "stage 30", "stages 30 and 32", "stages 10, 20 and 58"."""
+    numbers = [str(s) for s in sorted(stages, key=int)]
+    if len(numbers) == 1:
+        return f"stage {numbers[0]}"
+    return "stages " + ", ".join(numbers[:-1]) + " and " + numbers[-1]
+
+
+def not_compared(a: dict, b: dict, a_name: str, b_name: str) -> list:
+    """What only one of the two snapshots looked at, one plain line each; [] when both looked at the same.
+    These are not changes: the snapshot that didn't look can't say what it was, so the kit can't tell.
+    a_name, b_name: what the two snapshots are called, to say which one looked ("live-a", "live-b")."""
+    lines = []
+
+    def only(what: str, who: str, did: str = "looked at", many: bool = False):
+        lines.append(f"{what}: only '{who}' {did} {'them' if many else 'it'}, so no change can be told")
+    qa, qb = a.get("quests") or {}, b.get("quests") or {}
+    for name in list(qa) + [q for q in qb if q not in qa]:
+        if name not in qa or name not in qb:
+            only(name, a_name if name in qa else b_name)
+            continue
+        done_a, done_b = qa[name].get("stages_done") or {}, qb[name].get("stages_done") or {}
+        for mine, others, who in ((done_a, done_b, a_name), (done_b, done_a, b_name)):
+            alone = [s for s in mine if s not in others]
+            if alone:
+                only(f"{name}: {_stages(alone)}", who, many=len(alone) > 1)
+        # aliases: None when sqv's answer had none the kit could read (take). Neither could: nothing to compare.
+        read_a, read_b = isinstance(qa[name].get("aliases"), dict), isinstance(qb[name].get("aliases"), dict)
+        if read_a != read_b:
+            only(f"{name}: aliases", a_name if read_a else b_name, did="could read", many=True)
+    return lines
 
 
 def _found(want: str, change: Change) -> bool:
@@ -356,7 +402,7 @@ def save(snap: dict, path: str, force: bool = False) -> None:
 
 def keep_sqv(raw: dict, snap: dict, path: str, told=()) -> list:
     """Keeps each quest's sqv lines, as the console gave them (raw, from take), next to the snapshot at path
-    (its .json): "<snapshot> sqv <quest>.txt". The kit hasn't seen sqv's real layout yet; these files show it.
+    (its .json): "<snapshot> sqv <quest>.txt". They show what the console really answered, when a reading looks wrong.
     Returns what to tell: a line for each quest with no alias the kit could read in the answer (not for the
     quests in told: that was said already)."""
     notes = []
@@ -455,9 +501,13 @@ def step(db, step: dict, taken: dict, out_dir: str) -> str:
         return f"snapshot '{name}' taken{notes}"
     found = changes(earlier, snap)
     lines = [change.line for change in found]
+    untold = not_compared(earlier, snap, step["since"], name)   # what only one of the two looked at: no change
     with open(os.path.join(out_dir, f"snapshot {name}.txt"), "w", encoding="utf-8") as f:
         f.write(f"Changes since '{step['since']}':\n" + ("".join(f"  {l}\n" for l in lines) or "  nothing\n"))
-    shown = f"snapshot '{name}' since '{step['since']}': " + ("; ".join(lines) or "nothing changed")
+        if untold:
+            f.write("Not compared:\n" + "".join(f"  {l}\n" for l in untold))
+    shown = f"snapshot '{name}' since '{step['since']}': " + ("; ".join(lines) or "nothing changed") + \
+        "".join(f"; {l}" for l in untold)
     problems = unexpected(found, step.get("changes", []), step.get("only", False))
     if problems:
         raise Problem(f"{shown}. Not as expected: " + "; ".join(problems) + notes)

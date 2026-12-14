@@ -1,0 +1,21 @@
+[
+ ["luna", "filled", "0xFE046D64", ""],
+ ["MorthalLoc", "filled", "0x00018A53", ""],
+ ["MorthalMarker", "filled", "0x000177B0", ""],
+ ["Player", "filled", "0x00000014", ""],
+ ["WhisperMarker", "filled", "0xFF000E90", ""],
+ ["SolvigLetter", "empty", "", ""],
+ ["MillMarker", "filled", "0xFE046016", ""],
+ ["Solvig", "filled", "0xFE046092", ""],
+ ["Dexion", "filled", "0x02007B88", ""],
+ ["Aurelian", "filled", "0xFE0460BE", ""],
+ ["MothPriest", "empty", "", ""],
+ ["LunaLetter", "empty", "", ""],
+ ["AmbushMarker", "filled", "0xFE0460DA", ""],
+ ["Ulpius", "filled", "0xFF000E77", ""],
+ ["CultSword1", "filled", "0xFF000E7A", ""],
+ ["CultSword2", "filled", "0xFF000E91", ""],
+ ["CultSword3", "filled", "0xFF000E99", ""],
+ ["CultWrit", "filled", "0xFF000E79", ""],
+ ["UlpiusGuard", "empty", "", ""]
+]

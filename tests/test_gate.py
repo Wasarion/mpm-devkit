@@ -310,6 +310,101 @@ class GateTests(unittest.TestCase):
         self.assertEqual(db.gone, "")
         self.assertEqual(db.tool("inspect", {"kind": "state"}), {"playerLoaded": True})
 
+    # --- menus left open when a test ends ----------------------------------------------------------
+    READ_BOOK = {"tool": "menu", "args": {"action": "readBook", "formId": "0x800"}}
+    FAILS = {"tool": "inspect", "args": {"kind": "state"}, "expect": {"playerLoaded": False}}
+    LOOKS = {"tool": "inspect", "args": {"kind": "state"}}
+
+    def closes(self):
+        return [b["name"] for b in self.fake.sent("menu") if b.get("action") == "close"]
+
+    def test_a_menu_left_open_by_a_failed_test_is_closed(self):
+        # only the dialogue was closed, and only after talk/pick/greet: a Book Menu stayed, and the next
+        # test's first call that acts waited 60 s behind it and ended the whole run (Busy)
+        ok, text = self.run_test([self.READ_BOOK, self.FAILS])
+        self.assertFalse(ok, text)
+        self.assertEqual(self.fake.blocked_by, [])
+        self.assertIn("closed the Book Menu", text)
+        started = time.monotonic()
+        self.db.tool("console", {"command": "tgm"})         # the next test's first step
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(self.said, [])
+
+    def test_a_menu_left_open_by_a_passed_test_is_closed_too(self):
+        ok, text = self.run_test([self.READ_BOOK])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.closes(), ["Book Menu"])
+        self.assertIn("closed the Book Menu", text)
+        self.assertTrue(text.rstrip().endswith("passed"), text)
+
+    def test_every_blocking_menu_is_closed(self):
+        self.fake.blocked_by = ["Book Menu", "ContainerMenu", "BarterMenu"]
+        self.fake.open_menus = ["HUD Menu", "Book Menu", "ContainerMenu", "BarterMenu", "Cursor Menu"]
+        ok, text = self.run_test([self.LOOKS])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.closes(), ["Book Menu", "ContainerMenu", "BarterMenu"])
+        self.assertIn("closed the Book Menu, ContainerMenu and BarterMenu", text)
+        self.assertEqual(self.fake.open_menus, ["HUD Menu", "Cursor Menu"])
+
+    def test_a_dialogue_left_open_is_closed_whatever_the_steps_were(self):
+        # (some DevBench may list it only among the open menus)
+        self.fake.open_menus = ["HUD Menu", "Dialogue Menu"]
+        ok, text = self.run_test([self.FAILS])
+        self.assertFalse(ok, text)
+        self.assertEqual(self.closes(), ["Dialogue Menu"])
+
+    def test_with_no_menu_open_nothing_is_closed_or_said(self):
+        ok, text = self.run_test([self.LOOKS])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.closes(), [])
+        self.assertEqual(len([b for b in self.fake.sent("menu") if b.get("action") == "list"]), 1)   # one look
+        self.assertNotIn("close", text)
+
+    def test_the_main_menu_and_a_loading_screen_are_never_closed(self):
+        for menus in (["Main Menu", "Mist Menu", "Fader Menu", "Cursor Menu"], ["Loading Menu", "Fader Menu"]):
+            with self.subTest(menus):
+                self.fake.blocked_by, self.fake.open_menus = list(menus), list(menus)
+                ok, text = self.run_test([self.LOOKS])
+                self.assertTrue(ok, text)
+                self.assertEqual(self.closes(), [])
+                self.assertEqual(self.fake.open_menus, menus)
+
+    def test_a_message_box_is_left_alone_and_what_is_under_it_too(self):
+        # the game's questions are answered by the code that knows them (load_save: No, and Yes only to
+        # "continue loading?"); closing one could answer it some other way
+        self.fake.message_box = True
+        self.fake.blocked_by = ["MessageBoxMenu", "Book Menu"]
+        self.fake.open_menus = ["HUD Menu", "Book Menu", "MessageBoxMenu"]
+        ok, text = self.run_test([self.FAILS])
+        self.assertFalse(ok, text)
+        self.assertEqual(self.closes(), [])
+        self.assertEqual([b for b in self.fake.sent("menu") if b.get("action") == "accept"], [])
+        self.assertIn("a message box is open", text)
+        self.fake.message_box, self.fake.blocked_by = False, ["MessageBoxMenu"]     # named, without the flag
+        self.assertIn("a message box is open", ingame.close_menus(self.db))
+        self.assertEqual(self.closes(), [])
+
+    def test_a_menu_that_wont_close_is_asked_a_few_times_and_said(self):
+        self.fake.stuck = {"Book Menu"}
+        self.fake.blocked_by = ["Book Menu", "ContainerMenu"]
+        self.fake.open_menus = ["HUD Menu", "Book Menu", "ContainerMenu"]
+        with mock.patch.object(ingame, "CLOSE_WAIT", 0.1):
+            ok, text = self.run_test([self.LOOKS])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.closes().count("Book Menu"), ingame.CLOSE_TRIES)
+        self.assertEqual(self.closes().count("ContainerMenu"), 1)
+        self.assertIn("closed the ContainerMenu", text)
+        self.assertIn("couldn't close the Book Menu", text)
+
+    def test_a_game_that_dies_as_a_test_ends_is_said_there(self):
+        self.fake.dies_after = "tgm"
+        ok, text = self.run_test([{"tool": "console", "args": {"command": "tgm"}}])
+        self.assertTrue(ok, text)                           # its steps all passed
+        self.assertIn("the game stopped answering: it may have crashed", text)
+        ok, text = self.run_test([self.LOOKS])
+        self.assertFalse(ok, text)
+        self.assertIn("FAILED: not run", text)
+
     # --- reads never wait ------------------------------------------------------------------------
     def test_reads_never_wait(self):
         self.fake.blocked_by = ["Tutorial Menu"]
@@ -591,6 +686,18 @@ class CommandTests(unittest.TestCase):
         code, text = self.run_cli("http://127.0.0.1:9")
         self.assertEqual(code, 2, text)
         self.assertIn("isn't running", text)
+
+    def test_a_menu_left_open_by_a_failed_test_doesnt_end_the_run(self):
+        # it ended with Busy, exit 3, at the next test's first call that acts (a mod without "test_save")
+        self.write_tests({"reads the book": [{"tool": "menu", "args": {"action": "readBook", "formId": "0x800"}},
+                                             {"tool": "inspect", "args": {"kind": "state"}, "expect": {"playerLoaded": False}}],
+                          "second": [{"tool": "console", "args": {"command": "tcl"}}]})
+        code, text = self.run_cli(self.fake.url)
+        self.assertEqual(code, 1, text)
+        self.assertNotIn("Busy", text)
+        self.assertIn("closed the Book Menu", text)
+        self.assertIn("1 passed, 1 failed", text)
+        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tcl"])
 
     def test_a_game_that_dies_mid_run_fails_its_tests_and_still_ends_with_the_summary(self):
         # it ended with "Refused", exit 2, and no summary when the first call after the crash was one that acts

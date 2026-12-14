@@ -2,9 +2,9 @@
 
 Every command of the MPM dev kit, in the order you'd meet them. `py mpm.py <command> -h` shows a command's options too. Back to the [README](../README.md).
 
-- **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal)
+- **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal), [`lock`](#lock)
 - **Working on a mod:** [`deploy`/`pull`](#deploy-and-pull), [`build`](#build), [`compile`](#compile), [`textures`](#textures), [`pack`](#pack), [`dialogue`](#dialogue), [`voice`](#voice), [`spriggit`](#spriggit), [`vanilla`](#vanilla), [`xedit`](#xedit), [`papyrus-log`](#papyrus-log)
-- **Testing and releasing:** [`test`](#test), [`lint`](#lint), [`quest-doctor`](#quest-doctor), [`release`](#release)
+- **Testing and releasing:** [`test`](#test), [`snapshot`](#snapshot), [`lint`](#lint), [`quest-doctor`](#quest-doctor), [`release`](#release)
 - **[MO2 while it runs](#mo2-while-it-runs)**: how the kit talks to MO2 while it's open.
 
 # Setting up, and keeping an eye on things
@@ -124,6 +124,31 @@ Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, wi
 The journal is on where the kit is set up on a PC (it has `mpm.local.json`): in a `journal` folder next to `mpm.py`. `"journal"` in `mpm.local.json` puts it elsewhere, and `"journal": ""` turns it off. It's never in the repo (git ignores it), so the paths in it stay on your PC. Reading the journal isn't written in it, and a journal that can't be written never stops a command.
 
 # Working on a mod
+
+## `lock`
+
+```
+py mpm.py lock take --owner "dusk-wing session" --for game   # before starting the game
+py mpm.py lock status                                         # who has it, who waits
+py mpm.py lock release --owner "dusk-wing session"            # once the game has closed
+py mpm.py lock take --owner "quest session" --for ck --wait 1800   # wait up to 30 min for your turn
+py mpm.py lock release-stale --by "quest session"             # a lock someone forgot (only when stale)
+```
+
+Several Claude sessions can work on this PC at once. Only one of them may run the game, the Creation Kit or xEdit at a time: two of them on the same MO2 profile hold each other's files open, or one saves over the other. The lock says whose turn it is. It's one small file for the whole PC, `%LOCALAPPDATA%\mpm-devkit\lock\lock.json`, outside every repo, so every clone of the kit shares it (the `lock_dir` setting, or `MPM_LOCK_DIR`, moves it). Every take and release is written in `lock-log.jsonl` next to it.
+
+- **take** makes it yours, and records your name, what you run (`--for game`, `ck` or `xedit`; default `game`), a process id (`--pid`, default the one that ran mpm) and the time. Taking it again with the same name only marks it as still in use: do that now and then in a long session. If someone else has it, it refuses (exit code 2) and names them. With `--wait SECONDS` you join a queue instead and get it when it's your turn: first come, first served.
+- **release** gives it back. Only the name that took it can release it.
+- **release-stale** releases a lock someone forgot. Only when all three are true: its process has gone, nobody has used it for 30 minutes, and no program of its kind is open (`SkyrimSE.exe` or `skse64_loader.exe` for the game, `CreationKit.exe`, `SSEEdit.exe`). Anything the kit can't tell counts as "still in use". `take` releases a stale lock by the same rules.
+- **`mpm xedit` takes it on its own** (`--owner`, or the `MPM_LOCK_OWNER` environment variable; default "mpm xedit"), and releases it when xEdit has finished, also when the run fails. If you already hold the lock under the same name, it uses yours and leaves it held.
+
+**A Claude session that starts the game or the CK itself** (MO2's `run_executable` tool, which the kit can't see) takes the lock by hand first, and releases it after the program has closed:
+
+```
+py mpm.py lock take --owner "<this session's name>" --for game     # refused? wait, or ask; never start anyway
+# ... run_executable, play the test, close the game ...
+py mpm.py lock release --owner "<this session's name>"
+```
 
 ## `deploy` and `pull`
 
@@ -510,7 +535,36 @@ Supper at Solvig's, with these steps:
  ]}
 ```
 
+**Snapshots: what changed.** A `snapshot` step reads what the game holds now, and a later one says what changed since:
+
+```json
+{"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}}
+{"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 58", "capture": true}}
+{"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": true}
+```
+
+- A snapshot holds our quests (each one's stage, whether it runs or is completed, the stages listed done or not, its objectives as the journal shows them, and its aliases and who fills them), the player's items with their counts, and the player's active magic effects. See [`snapshot`](#snapshot) for which of these readings are seen in the game yet.
+- `"quests"` is a list of quests (`["MPM_MQ_Quest"]`), or each quest with the stages to check as done. A quest is its editor ID, a form ID or an alias from `"forms"`. A snapshot with `"since"` reads the same quests as the earlier one.
+- `"changes"`: each must be among what changed (whole words; case and `:` don't count, so `"stage 5 set"` doesn't match stage 58). `"only": true`: nothing else may change. `"changes": [], "only": true`: nothing may change at all. Without either, the step only writes down what changed.
+- What changed is written in plain words, one change a line: `MPM_MQ_Quest: stage 58 set and done (was at stage 20)`, `MPM_MQ_Quest: objective 58 shown`, `MPM_MQ_Quest: alias Courier filled: 'Jonna' (0001AA62)`, `item added: Dusk Letter x1`, `item Gold: 100 -> 90`, `effect gone: Moth Blessing / MPM_MothBlessingEffect`. An effect's time running down isn't a change.
+- It only reads: the game isn't saved or changed. While the game is loading, at its main menu or has no save loaded, the step fails instead of keeping half a snapshot.
+- Each snapshot is kept with the test's results, as `snapshot before.json`, and what changed as `snapshot after.txt`.
+
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
+
+## `snapshot`
+
+```
+py mpm.py snapshot take before --quest MPM_MQ_Quest:10,20,58     # now, as builds\snapshots\before.json
+py mpm.py snapshot take after --quest MPM_MQ_Quest:10,20,58
+py mpm.py snapshot diff before after                             # what changed, in plain words
+```
+
+The same snapshot as the `snapshot` step in a [test](#test), taken by hand while you play: our quests (stage, running, completed, the stages you list done or not, objectives, aliases), the player's items and their active magic effects, read through DevBench. It only reads: the game isn't saved or changed. It needs MO2 on the Mod Dev profile and a save loaded, and is refused while the game is loading (also when a load starts while it is being taken: it never writes half a snapshot). A snapshot of the same name is never written over without `--force`. `--quest` can be given more than once.
+
+Which readings are seen in the game yet (14 Dec): the stage and stages done, running and completed are the same Papyrus calls as the `stage` step and the tests made from `stages.md`. Not yet seen in the game: the journal's objectives, the inventory and the effects (DevBench's `inspect` kinds `quests`, `inventory`, `effects`, as DevBench describes them), and the aliases, read from the console's `sqv`, whose layout is read loosely. If one of them reads wrong, the snapshot file shows it.
+
+The idea comes from `game_snapshot.py` in WingedGuardian's [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) (MIT License), written again for the kit.
 
 ## `lint`
 

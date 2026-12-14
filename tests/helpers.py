@@ -44,6 +44,7 @@ def _one_scratch_folder_per_run():
     tempfile.tempdir = run                      # tempfile.mkdtemp() and gettempdir() use it from now on
     for name in ("TMP", "TEMP", "TMPDIR"):      # and the programs the tests start
         os.environ[name] = run
+    os.environ["MPM_LOCK_DIR"] = os.path.join(run, "lock")     # never the PC's real lock (mpm/lock.py)
     atexit.register(_remove_run_folder, run)
 
 

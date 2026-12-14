@@ -110,6 +110,11 @@ either too short or too long):
   works where DevBench's E key didn't, 7 Dec); "go": false activates from where the player stands.
   Unlike "talk" and "greet" it doesn't wait for a menu or a line: use "heard", "stage" or "scene" after it.
 
+Snapshots (14 Dec, mpm/snapshot.py): {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}} reads
+our quests' stages, objectives and aliases, the player's items and magic effects (it only reads, and fails
+while the game loads); {"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": true}
+reads them again and checks what changed. Both are kept with the test's results.
+
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
 its own results. Afterwards it reads what the Papyrus log gained during the tests and counts
@@ -126,7 +131,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, mo2live, mo2sync, papyrus_log
+from . import config, mo2live, mo2sync, papyrus_log, snapshot
 from .build import RECIPE      # mod.json: the tests are in it too
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
@@ -141,7 +146,7 @@ FORM = re.compile(r"\{(\w+)\}")
 NEVER = {("game", "save"), ("game", "delete"), ("recordings", "delete")}
 SAVE_COMMANDS = {"save", "savegame", "qs", "quicksave", "autosave"}
 KINDS = ("tool", "screenshot", "talk", "topic", "pick", "bye", "greet", "time", "where",
-         "stage", "scene", "listen", "heard", "activate")
+         "stage", "scene", "listen", "heard", "activate", "snapshot")
 
 # the dialogue menu, as SKSE's UI functions see it
 DIALOGUE = "Dialogue Menu"
@@ -293,6 +298,9 @@ def _check_step(test: str, step) -> None:
     if kind in ("stage", "scene", "listen", "heard", "activate"):
         _check_waiting(test, kind, step)
         return
+    if kind == "snapshot":
+        snapshot.check_step(test, step, _bad)
+        return
     if kind == "bye":
         if step["bye"] is not True:
             _bad(f"test '{test}': \"bye\" is true (it closes the dialogue)")
@@ -403,6 +411,7 @@ def _check_test_steps(test: str, steps: list) -> None:
             listening = True
         if "heard" in step and not listening:
             _bad(f"test '{test}': a \"heard\" step needs a \"listen\" step before it (from where to listen)")
+    snapshot.check_order(test, steps, _bad)
 
 
 def load_tests(folder: str) -> list:
@@ -457,7 +466,7 @@ def load_tests(folder: str) -> list:
         for step in test["steps"]:
             named = [step[k] for k in ("talk", "greet", "where", "near", "stage", "scene", "activate")
                      if isinstance(step.get(k), str)]
-            for text in [*_strings_in(step.get("args", {})), *named]:
+            for text in [*_strings_in(step.get("args", {})), *named, *_strings_in(step.get("quests", {}))]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
                         _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
@@ -1112,6 +1121,8 @@ def _what(step: dict, forms: dict) -> str:
         return f"heard '{step['heard']}'?" if step.get("said", True) else f"not heard '{step['heard']}'?"
     if "activate" in step:
         return f"activate {_fill(step['activate'], forms)}"
+    if "snapshot" in step:
+        return f"snapshot '{step['snapshot']}'" + (f" since '{step['since']}'" if "since" in step else "")
     return "bye"
 
 
@@ -1196,6 +1207,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                       + (1 if test.get("save") else 0))
     forms = {}
     listener = None
+    snapshots = {}      # the test's "snapshot" steps, by name
     try:
         if test.get("save"):
             record.step(f"load the test save {test['save']}")
@@ -1221,6 +1233,14 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 print(f"  {number}. screenshot -> {kept}")
                 record.shot(kept)
                 record.ok()
+                continue
+            if "snapshot" in step:
+                try:
+                    shown = snapshot.step(db, _fill(step, forms), snapshots, out_dir)
+                except snapshot.Problem as e:
+                    raise Failed(str(e))
+                print(f"  {number}. {shown}")
+                record.ok(shown)
                 continue
             if any(k in step for k in ("stage", "scene", "listen", "heard", "activate")):
                 if "listen" in step:

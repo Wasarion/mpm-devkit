@@ -4,11 +4,21 @@ Snapshots (mpm/snapshot.py) and mpm quest-doctor (mpm/quest_doctor.py) both ask 
 DevBench, because Papyrus can't reach a quest's aliases from outside the quest. Both read the answer here, so
 there is one place to fix when the layout turns out different.
 
-The kit has NOT seen the game's real text yet (14 Dec). What is publicly known: sqv prints the quest's state
-and stage, its script variables, and one line per alias that looks roughly like
-    REF 'Luna' -> 'Luna' (FE046D64)        filled: who fills it, and that reference's form ID
-    REF 'Letter' -> NONE                   empty
-So the reader is loose about everything around that:
+The game's real text was seen on 14 Dec 2026 (Skyrim SE 1.7.104.0, through DevBench 1.41.0). The whole answer
+is a test sample: tests/sqv_samples/"real - MPM_MQ_Quest at stage 30, 14 Dec 2026.txt". sqv prints three parts:
+    --- Papyrus ---------------------------------
+    QF_MPM_MQ_Quest_00000D65:
+        ::Alias_Luna_var = alias luna on quest MPM_MQ_Quest (FE046D65)     a script variable: not an alias line
+    - 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)-
+    REF 'luna'-> '' (FE046D64)             filled: that reference's form ID (the game writes no name: '')
+    LOC 'MorthalLoc'-> '' (00018A53)       a location alias
+    REF 'SolvigLetter'-> NONE              empty
+    --- Quest state -----------------------------
+    Current stage:  30
+The alias's name is in single quotes, and its case can differ from the plugin's ('luna' for the alias Luna:
+find doesn't mind the case). The reader was written before this was seen, from what was publicly known, and
+it stays loose about everything around the arrow, so a layout that differs a little still reads, or says
+"can't tell":
 - an alias line has "->". Left of it is the alias's name, in quotes or as the last word ("REF" or "LOC"
   before it is its kind). Right of it is who fills it;
 - filled:  a form ID (8 hex digits, with or without 0x or brackets) is right of the arrow;
@@ -16,14 +26,14 @@ So the reader is loose about everything around that:
 - unknown: anything else ("can't tell"): nothing after the arrow, a name without a form ID, a form ID of
   zeros, or the same alias written twice with different answers. Never "empty" on a guess: an alias wrongly
   said to be empty sends us looking for a bug that isn't there;
-- when the answer has a heading with "alias" in it ("-- QUEST ALIASES ---", "Aliases:"), only the lines
-  under it are read (a script variable can be named like an alias); with no such heading, every line with
-  "->" is read.
+- when the answer has a heading with "alias" in it (the game's "- 19 Aliases for quest 'X' (...)-", or
+  "-- QUEST ALIASES ---", "Aliases:"), only the lines under it are read (a script variable can be named like
+  an alias); with no such heading, every line with "->" is read.
 
-The raw lines are kept as a text file each time (keep), so the first run in the game shows the real layout.
-To make that a test: copy the file into tests/sqv_samples/ with a .json next to it (see tests/test_sqv.py).
-That DevBench hands the console's lines back as {"lines": [...]} is from its own description of the tool,
-and not seen yet either: when an answer has no lines, the file shows the whole answer instead.
+The raw lines are kept as a text file each time (keep): it shows what the console really answered when a
+reading looks wrong. To make one a test: copy the file into tests/sqv_samples/ with a .json next to it (see
+tests/test_sqv.py). That DevBench hands the console's lines back as {"lines": [...]} was seen on 14 Dec 2026
+too; when an answer has no lines, the file shows the whole answer instead.
 """
 import json
 import os
@@ -51,8 +61,10 @@ class Alias:
 
 
 def _heading(text: str) -> bool:
-    """A line that starts a part of the answer: "-- QUEST ALIASES ---", "=== Scripts ===", "Aliases:"."""
-    return bool(HEADING.match(text)) or (text.endswith(":") and ARROW not in text)
+    """A line that starts a part of the answer: "-- QUEST ALIASES ---", "=== Scripts ===", "Aliases:", and the
+    game's own "- 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)-" (one dash at each end)."""
+    return bool(HEADING.match(text)) or (text.endswith(":") and ARROW not in text) \
+        or (text.startswith("-") and text.endswith("-"))
 
 
 def _alias_line(text: str, under_aliases: bool):

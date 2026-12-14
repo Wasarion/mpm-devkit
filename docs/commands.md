@@ -4,7 +4,7 @@ Every command of the MPM dev kit, in the order you'd meet them. `py mpm.py <comm
 
 - **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal), [`lock`](#lock)
 - **Working on a mod:** [`deploy`/`pull`](#deploy-and-pull), [`build`](#build), [`compile`](#compile), [`textures`](#textures), [`pack`](#pack), [`dialogue`](#dialogue), [`voice`](#voice), [`spriggit`](#spriggit), [`vanilla`](#vanilla), [`xedit`](#xedit), [`papyrus-log`](#papyrus-log)
-- **Testing and releasing:** [`test`](#test), [`snapshot`](#snapshot), [`lint`](#lint), [`quest-doctor`](#quest-doctor), [`release`](#release)
+- **Testing and releasing:** [`game`](#game), [`test`](#test), [`snapshot`](#snapshot), [`lint`](#lint), [`quest-doctor`](#quest-doctor), [`release`](#release)
 - **[MO2 while it runs](#mo2-while-it-runs)**: how the kit talks to MO2 while it's open.
 
 # Setting up, and keeping an eye on things
@@ -151,7 +151,7 @@ Several Claude sessions can work on this PC at once. Only one of them may run th
 - **release-stale** releases a lock someone forgot. Only when all three are true: its process has gone, nobody has used it for 30 minutes, and no program of its kind is open (`SkyrimSE.exe` or `skse64_loader.exe` for the game, `CreationKit.exe`, `SSEEdit.exe`). Anything the kit can't tell counts as "still in use". `take` releases a stale lock by the same rules.
 - **`mpm xedit` takes it on its own** (`--owner`, or the `MPM_LOCK_OWNER` environment variable; default "mpm xedit (N)", N being that run's process id, so two runs at once never share a name), and releases it when xEdit has finished, also when the run fails. If your session already holds the lock under the same name, it uses yours and leaves it held.
 
-**A Claude session that starts the game or the CK itself** (MO2's `run_executable` tool, which the kit can't see) takes the lock by hand first, and releases it after the program has closed:
+**For the game, [`game start` and `game stop`](#game) take and release it for you.** A Claude session that starts the game another way, or the CK (MO2's `run_executable` tool, which the kit can't see), takes the lock by hand first, and releases it after the program has closed:
 
 ```
 py mpm.py lock take --owner "<this session's name>" --for game     # refused? wait, or ask; never start anyway
@@ -414,6 +414,28 @@ It sets `bEnableLogging`, `bEnableTrace` and `bLoadDebugInformation` in a `[Papy
 
 # Testing and releasing
 
+## `game`
+
+```
+py mpm.py game start                      # take the lock, have MO2 start the game, wait for the main menu
+py mpm.py game status                     # is it running, at the main menu or in a save, who has the lock
+py mpm.py game stop                       # quit the game (nothing is saved), release the lock
+py mpm.py game start --owner "dusk-wing session"     # with your session's own name for the lock
+py mpm.py game stop --owner "dusk-wing session"
+py mpm.py game stop --kill                # if the game can't be asked to quit, or doesn't go
+```
+
+Starts the game for a test session and quits it again, so that a session needn't remember each step (take the lock, check the profile, start SKSE, wait, ..., quit, wait, release). MO2 must be open, with its Moth Priest plugin, on the **Mod Dev** profile. [`test --start-game`](#test) does start, the tests and stop in one go.
+
+- **start** first checks, and refuses (exit code 2, nothing started) unless all of this holds: MO2 runs with its Moth Priest plugin, it has the Mod Dev profile open (the kit never switches MO2's profile: do that yourself), the plugin isn't set to look-only, and no game, Creation Kit or xEdit is running. Then it takes the [lock](#lock) for the game, asks MO2 to run the game's entry in its list of executables, and waits until [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326) answers in the game, the main menu shows and the game has loaded its data (the menu opens early, behind the logo): about 40 seconds on the PC, 3 minutes at most. It loads no save and changes no file.
+- **Which entry:** the one titled `SKSE` in MO2's list of executables. If yours has another title, set `"game_executable"` in `mpm.local.json` to it. A title that isn't in MO2's list is refused, and so is an entry that doesn't run the game (`skse64_loader.exe` or `SkyrimSE.exe`).
+- **If the start goes wrong** after the lock was taken (MO2 says no or doesn't answer, no game shows up, the game closes again), the lock is released again, unless you held it before. If a game is running but never reached the main menu, the lock stays yours and the message says so: `game stop` quits it.
+- **stop** sends the console's `qqq` through DevBench: the game ends within a few seconds and never saves. It waits until the game's process has gone, then releases the lock if it's yours. If DevBench doesn't answer, or the game is still there after a minute, it says so and leaves the lock held (exit code 1). It stops a process only with `--kill`, and then only the game's own, `SkyrimSE.exe`. A stopped game saves nothing either. A game that another session holds the lock for isn't quit (exit code 2). When no game is running, `stop` only releases your lock.
+- **status** only reads: "The game is running, at the main menu (no save is loaded)." and "Lock: free." or who has it.
+- **The owner name** is your session's own name for the lock: `--owner`, else the `MPM_LOCK_OWNER` environment variable, else "mpm game (session N)", N being the process id of your session's own program (the one the lock follows: see [lock](#lock)). That last one is the same for every command of one session, so `stop` finds the lock `start` took. From another window, give the same `--owner`.
+
+Exit codes: 0 done, 1 it went wrong after the game was asked to start or to quit, 2 refused. See `mpm/game.py`.
+
 ## `test-save`
 
 ```
@@ -444,11 +466,12 @@ Makes the test saves a mod's mod.json lists, so its tests can start near their p
 py mpm.py test duskwing-moth --list                     # the mod's tests (the game needn't run)
 py mpm.py test duskwing-moth                            # runs them all in the game
 py mpm.py test duskwing-moth --test "moths at night"    # only that one
+py mpm.py test main-quest --start-game                  # start the game first if it isn't running, quit it afterwards
 py mpm.py test --restore                                # put back the test files of a run that couldn't
 py mpm.py test --restore --force                        # also a stopped run's file that has changed since (a copy is kept)
 ```
 
-Runs a mod's tests in the game while you have it open: start the game from MO2 (Mod Dev profile) and load a save first. It talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326), an SKSE plugin that is on in Mod Dev and answers on `http://127.0.0.1:8920` (only this PC can reach it) while the game runs. The tests are in the mod's `mod.json`, next to its build steps:
+Runs a mod's tests in the game while you have it open: start the game from MO2 (Mod Dev profile) and load a save first. With `--start-game` the kit does that part itself: when the game isn't running, it starts it as [`game start`](#game) does (MO2 open on Mod Dev, the lock taken), runs the tests, and quits it as `game stop` does when the run ends, also when a test fails or the run is refused or busy; the exit code stays the run's own. The game starts at its main menu and no save is loaded for you, so each test must load a save of its own (`"save"` on the test, or the mod's `"test_save"`); otherwise it refuses before starting anything. When the game is running already, the tests run in it as without the flag, and it is left running. `--owner` names the lock's owner, as for `game start`. Without `--start-game`, `test` never starts anything. It talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/181326), an SKSE plugin that is on in Mod Dev and answers on `http://127.0.0.1:8920` (only this PC can reach it) while the game runs. The tests are in the mod's `mod.json`, next to its build steps:
 
 ```json
 {"tests": [
@@ -728,7 +751,7 @@ mpm reads MO2's files on disk, so it works whether MO2 is open or not. While MO2
 - **hello**: is MO2 running with the plugin? This shows nothing in MO2.
 - **status**: the profile MO2 has open right now. Its ini only says which profile it opens at start. Used by `ready` and `test`.
 - **refresh**: after `deploy` puts files into a mod.
-- **run**: `xedit` asks MO2 to start xEdit from MO2's own list of executables (only a title in that list can be started), so MO2 needn't be closed for it.
+- **run**: `xedit` asks MO2 to start xEdit from MO2's own list of executables (only a title in that list can be started), so MO2 needn't be closed for it. `game start` (and `test --start-game`) ask it to start the game the same way.
 
 It finds the plugin through the `"mo2"` setting: `plugins\mo2_mcp\connection.json` next to `ModOrganizer.exe` is there while MO2 runs. The plugin first proves it's really MO2 on that port, and only then does mpm send it the token. The token is new at every MO2 start, lives in your own `LOCALAPPDATA`, and is never printed or kept. Everything stays on 127.0.0.1.
 

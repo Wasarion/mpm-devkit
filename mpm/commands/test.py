@@ -1,4 +1,4 @@
-"""mpm test <mod> [--test NAME] [--list] [--no-doctor]  |  mpm test --restore [--force]
+"""mpm test <mod> [--test NAME] [--list] [--no-doctor] [--start-game]  |  mpm test --restore [--force]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
@@ -11,11 +11,14 @@ that couldn't put them back. For a run that was stopped it first shows what it w
 --force does it. Exit codes: 0 all passed, 1 some failed, or a test file wasn't put back (that
 outranks 2 and 3), 2 refused (also: the game isn't running), 3 the game stayed busy (loading,
 paused, a menu open, a kill move: see mpm/gate.py), so wait and run it again.
+--start-game: when the game isn't running, the kit starts it first (through the open MO2, with the
+lock) and quits it when the run ends, however it ends; the exit code stays the run's own. When the
+game is running already, the tests run in it and it is left running. See mpm/game.py.
 """
 import os
 import time
 
-from .. import build, doctor_on_failure, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
+from .. import build, doctor_on_failure, game, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -27,6 +30,10 @@ def add_arguments(p):
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
     p.add_argument("--no-doctor", action="store_true",
                    help="don't ask the quest doctor when a test fails (it only reads, and takes a few seconds)")
+    p.add_argument("--start-game", action="store_true",
+                   help="if the game isn't running: start it first (as py mpm.py game start) and quit it "
+                        "afterwards; each test must then load a save of its own")
+    p.add_argument("--owner", help="with --start-game: your name for the PC's lock (as for py mpm.py game start)")
     p.add_argument("--restore", action="store_true",
                    help="put back the test files of a run that couldn't (a failed restore, a stopped run)")
     p.add_argument("--force", action="store_true",
@@ -35,6 +42,7 @@ def add_arguments(p):
 
 def run(args, cfg) -> int:
     guard = None        # the guard on the test files, once the run has one
+    own_game = game.ForTests(cfg, args.start_game, args.owner or "")    # --start-game; else it does nothing
     try:
         if args.restore:
             return restore(cfg, args.force)
@@ -55,6 +63,7 @@ def run(args, cfg) -> int:
             return 0
         m = mo2sync.instance_mo2(cfg)
         files = testfiles.files_for(folder, testfiles.places(cfg, m))
+        own_game.start(needs_loaded=not all(t.get("save") for t in chosen))
         db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=not all(t.get("save") for t in chosen))
@@ -91,20 +100,26 @@ def run(args, cfg) -> int:
         print("The game wasn't saved: what the tests changed is only in this game session.")
         if os.path.isdir(out):
             print(f"Screenshots and results: {out}")
+        own_game.stop()
         # last, so the journal and the corner window show it
         left = len(guard.report.clashes) + len(guard.report.failed)
         print(f"{passed} passed, {failed} failed" + (f", and {len(errors)} Papyrus error(s)" if errors else "")
               + (f", and {left} test file(s) not put back." if left else "."))
         return 1 if failed or errors or not guard.report.ok else 0
     except mo2sync.Refused as e:
+        own_game.stop()
         print(f"Refused: {e}")
         return testfiles.exit_code(2, guard)        # 1 when a test file wasn't put back
     except gate.Busy as e:          # the safety gate waited, and the game stayed busy
+        own_game.stop()
         print(f"Busy: {e}")
         return testfiles.exit_code(3, guard)
     except ingame.Failed as e:      # DevBench answered with an error, or stopped answering
+        own_game.stop()
         print(f"Stopped: {e}")
         return 1
+    finally:
+        own_game.stop()             # also when the run ends in a way nobody expected (does nothing twice)
 
 
 def restore(cfg, force: bool = False) -> int:

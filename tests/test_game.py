@@ -1,0 +1,576 @@
+"""mpm game start|stop|status, and mpm test --start-game: the kit starts and quits the game itself.
+
+Nothing real is started or stopped. Three pretend things stand in for the PC:
+- the pretend Moth Priest plugin of test_mo2live.py (MO2): a "run" of its SKSE entry only tells the
+  pretend PC that the game's process is there now;
+- the pretend DevBench of test_ingame.py (the game): its menu list shows the Main Menu until a save
+  is loaded, and the console's qqq ends the pretend process;
+- PretendPc: which programs count as running (game.is_open), and which process a --kill stops.
+The lock is a scratch folder of its own for every test.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mpm import config, game, ingame, lock, mo2live, mo2sync, papyrus_log  # noqa: E402
+from helpers import run_mpm, short_waits_for_a_pretend_game, write  # noqa: E402
+from test_ingame import BOOK, FakeDevBench, mo2_instance  # noqa: E402
+from test_mo2live import EXECUTABLES, FakePlugin  # noqa: E402
+from test_savegame import ess  # noqa: E402
+
+AT_MAIN_MENU = ["Cursor Menu", "Mist Menu", "Fader Menu", "Main Menu"]     # seen in the game, 14 Dec 2026
+NOBODY = "http://127.0.0.1:9"       # no DevBench answers here (see Base.nobody_answers)
+SAVE = "Save9_test"
+
+
+def setUpModule():
+    short_waits_for_a_pretend_game()
+
+
+class PretendPc:
+    """running: the kinds of program that are open ("game", "ck", "xedit"). killed: the process ids a
+    --kill stopped. qqq_works: does the console's qqq end the game's process? starts_in: how many
+    looks at the menu list the game needs before its Main Menu shows. loaded: is a save loaded?"""
+
+    def __init__(self):
+        self.running, self.killed = set(), []
+        self.qqq_works, self.starts_in, self.loaded = True, 0, False
+        self.reaches_menu = True
+
+    def is_open(self, kind):
+        return kind in self.running
+
+    def game_pids(self):
+        return [777] if "game" in self.running else []
+
+    def kill(self, pid):
+        self.killed.append(pid)
+        self.running.discard("game")
+        return True
+
+    # what the pretend DevBench answers
+    def menu(self, body):
+        if body.get("action") != "list":
+            return 200, {"queued": True}
+        if self.loaded:
+            return 200, {"openMenus": ["HUD Menu"], "messageBoxOpen": False}
+        if self.starts_in > 0 or not self.reaches_menu:
+            self.starts_in -= 1
+            return 504, {"error": "the game's main thread didn't take the task"}      # still starting
+        return 200, {"openMenus": AT_MAIN_MENU, "blockedBy": [{"name": "Main Menu"}], "messageBoxOpen": False}
+
+    def console(self, body):
+        if body.get("command") == "qqq" and self.qqq_works:
+            self.running.discard("game")
+            self.loaded = False
+        return 200, {"queued": True, "completed": True, "lines": []}
+
+    def load(self, body):
+        if body.get("action") == "load":
+            self.loaded = True
+        return 200, {"queued": True}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.pc = PretendPc()
+        self.fake = FakeDevBench()
+        self.addCleanup(self.fake.close)
+        self.fake.answers.update(menu=self.pc.menu, console=self.pc.console, game=self.pc.load)
+        self.fake.answers["inspect"] = lambda body: (200, {"playerLoaded": self.pc.loaded})
+        self.lock_dir = tempfile.mkdtemp(prefix="mpm-game-lock-")
+        self.ledger = lock.Ledger(self.lock_dir)
+        self.cfg = config.Config(devbench=self.fake.url, lock_dir=self.lock_dir,
+                                 builds=tempfile.mkdtemp(prefix="mpm-builds-"))
+        self.mo2 = None
+        self.held_when_asked = []
+
+    def plugin(self, **kw):
+        """MO2 open with its Moth Priest plugin. A run of its SKSE entry "starts" the pretend game."""
+        def on_run(title, args):
+            self.held_when_asked.append(self.holder())
+            self.pc.running.add("game")
+        kw.setdefault("on_run", on_run)
+        self.mo2 = FakePlugin(**kw)
+        self.addCleanup(self.mo2.close)
+        self.cfg.mo2 = self.mo2.mo2_exe
+        return self.mo2
+
+    def holder(self):
+        return self.ledger.status()["holder"]
+
+    def nobody_answers(self):
+        """DevBench doesn't answer for the rest of this test. Windows takes 2 s to say that nobody
+        is at an address, so one look gets only 0.2 s here (in the kit: game.LOOK_SECONDS, 10 s)."""
+        self.cfg.devbench = NOBODY
+        patcher = mock.patch.object(game, "LOOK_SECONDS", 0.2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_cli(self, *argv, patches=()):
+        return run_mpm(list(argv), self.cfg,
+                       mock.patch.object(game, "is_open", self.pc.is_open),
+                       mock.patch.object(game, "game_pids", self.pc.game_pids),
+                       mock.patch.object(game, "kill", self.pc.kill), *patches)
+
+    def asked_to_run(self):
+        return [arguments for tool, arguments in self.mo2.asked if tool == "run_executable"]
+
+    def console_commands(self):
+        return [body.get("command") for name, body in self.fake.calls if name == "console"]
+
+
+class Start(Base):
+    def test_takes_the_lock_asks_mo2_and_waits_for_the_main_menu(self):
+        self.plugin()
+        self.pc.starts_in = 2           # the main menu shows at the third look
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked_to_run(), [{"executable": "SKSE"}])     # MO2's own arguments, none of ours
+        held = self.holder()
+        self.assertEqual((held["owner"], held["runs"]), ("tester", "game"))
+        self.assertEqual(held["pid"], lock.session_process())       # follows the session, as `mpm lock take`
+        self.assertEqual(self.held_when_asked[0]["owner"], "tester")        # taken before MO2 was asked
+        self.assertIn("main menu", text)
+        self.assertIn("game stop", text)
+
+    def test_the_main_menu_counts_only_once_the_games_data_is_loaded(self):
+        # the game opens its Main Menu early, behind the logo, while its data still loads
+        self.plugin()
+        looks = []
+
+        def menu(body):
+            looks.append(self.fake.health.get("lastLifecycle"))
+            if len(looks) == 3:
+                self.fake.health = {"frame": 120, "lastLifecycle": "dataLoaded"}    # from the next look on
+            return self.pc.menu(body)
+        self.fake.health = {"frame": 3, "lastLifecycle": "inputLoaded"}
+        self.fake.answers["menu"] = menu
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(looks, ["inputLoaded"] * 3 + ["dataLoaded"])
+
+    def test_at_main_menu(self):
+        loaded = {"frame": 9301, "lastLifecycle": "dataLoaded"}
+        self.assertTrue(game.at_main_menu(loaded, AT_MAIN_MENU))
+        self.assertTrue(game.at_main_menu({"ok": True}, AT_MAIN_MENU))      # a DevBench that doesn't say
+        self.assertFalse(game.at_main_menu({"frame": 3, "lastLifecycle": "inputLoaded"}, AT_MAIN_MENU))
+        self.assertFalse(game.at_main_menu(loaded, AT_MAIN_MENU + ["Loading Menu"]))
+        self.assertFalse(game.at_main_menu(loaded, ["HUD Menu"]))
+        self.assertFalse(game.at_main_menu(loaded, None))
+        self.assertFalse(game.at_main_menu(None, None))
+
+    def test_loads_no_save_and_sends_the_game_nothing_that_acts(self):
+        self.plugin()
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(set(self.fake.tools_called()), {"menu"})
+        self.assertEqual({body.get("action") for _, body in self.fake.calls}, {"list"})
+        self.assertNotIn("switch_profile", self.mo2.calls)
+
+    def test_the_setting_names_another_entry_of_mo2s_list(self):
+        self.plugin(executables=EXECUTABLES + [
+            {"title": "Skyrim Special Edition", "binary": "X:/Steam/Skyrim Special Edition/SkyrimSE.exe",
+             "arguments": "", "working_dir": ""}])
+        self.cfg.game_executable = "Skyrim Special Edition"
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked_to_run(), [{"executable": "Skyrim Special Edition"}])
+
+    def test_the_setting_defaults_to_skse(self):
+        self.assertEqual(config.Config().game_executable, "SKSE")
+        self.assertEqual(config.load(os.path.join(tempfile.mkdtemp(), "none.json"), env={}).game_executable, "SKSE")
+        path = os.path.join(tempfile.mkdtemp(), "mpm.local.json")
+        write(path, json.dumps({"game_executable": "Skyrim Special Edition"}))
+        self.assertEqual(config.load(path, env={}).game_executable, "Skyrim Special Edition")
+
+    def refused(self, *argv, why):
+        code, text = self.run_cli("game", "start", "--owner", "tester", *argv)
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text)
+        self.assertIn(why, text)
+        if self.mo2:
+            self.assertEqual(self.asked_to_run(), [])
+        self.assertIsNone(self.holder())
+        return text
+
+    def test_refused_when_mo2_is_closed(self):
+        self.cfg.mo2 = os.path.join(tempfile.mkdtemp(), "ModOrganizer.exe")
+        self.refused(why="MO2 isn't running with its Moth Priest plugin")
+
+    def test_refused_on_another_profile_which_is_never_switched(self):
+        self.plugin(profile="Step Guide 3.0")
+        text = self.refused(why="Step Guide 3.0")
+        self.assertIn("Mod Dev", text)
+        self.assertEqual(self.mo2.calls, ["get_status"])
+
+    def test_refused_when_mo2_has_another_instance_open_than_the_kits(self):
+        self.plugin(instance_dir="C:/Elsewhere/ModOrganizer/Another Game")
+        self.refused(why="Another Game")
+
+    def test_refused_when_moth_priest_is_look_only(self):
+        self.plugin(read_only=True)
+        self.refused(why="look-only")
+
+    def test_refused_while_the_game_the_ck_or_xedit_runs(self):
+        self.plugin()
+        for kind, word in (("game", "game is already running"), ("ck", "Creation Kit"), ("xedit", "xEdit")):
+            with self.subTest(kind):
+                self.pc.running = {kind}
+                self.refused(why=word)
+        self.pc.running = set()
+
+    def test_refused_for_a_title_that_is_not_in_mo2s_list(self):
+        self.plugin()
+        self.cfg.game_executable = "SKSE64"
+        text = self.refused(why="SKSE64")
+        self.assertIn("game_executable", text)
+        self.assertIn("xEdit", text)            # the titles MO2 does have
+
+    def test_refused_for_an_entry_that_is_not_the_game(self):
+        self.plugin()
+        self.cfg.game_executable = "xEdit"
+        self.refused(why="SSEEdit.exe")
+
+    def test_refused_while_another_session_has_the_lock(self):
+        self.plugin()
+        self.ledger.take("dusk-wing session", "ck", pid=os.getpid())
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused: dusk-wing session has it for the Creation Kit", text)
+        self.assertEqual(self.asked_to_run(), [])
+        self.assertEqual(self.holder()["owner"], "dusk-wing session")
+
+    def test_mo2_saying_no_releases_the_lock(self):
+        self.plugin(run_error="Refused: the user said no")
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 2, text)
+        self.assertIn("the user said no", text)
+        self.assertIsNone(self.holder())
+
+    def test_mo2_not_answering_in_time_fails_plainly_and_releases_the_lock(self):
+        self.plugin(run_takes=0.6, on_run=lambda title, args: None)
+        with mock.patch.object(mo2live, "RUN_ANSWER_SECONDS", 0.2), mock.patch.object(mo2live, "SAY_WAITING_AFTER", 0.05):
+            code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 1, text)
+        self.assertIn("MO2 may be asking you to allow it", text)
+        self.assertIn("didn't answer", text)
+        self.assertIn("answer No", text)
+        self.assertIsNone(self.holder())
+
+    def test_no_game_process_showing_up_releases_the_lock(self):
+        self.plugin(on_run=lambda title, args: None)        # MO2 says it started it; no process appears
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 1, text)
+        self.assertIn("no game process", text)
+        self.assertIn("MO2 says", text)
+        self.assertIsNone(self.holder())
+
+    def test_a_game_that_runs_but_never_reaches_the_main_menu_keeps_the_lock(self):
+        self.plugin()
+        self.pc.reaches_menu = False
+        with mock.patch.object(game, "START_SECONDS", 0.3):
+            code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 1, text)
+        self.assertIn("didn't reach the main menu", text)
+        self.assertEqual(self.holder()["owner"], "tester")      # a game is running: the lock stays
+        self.assertIn("game stop", text)
+
+    def test_a_game_that_closes_again_while_starting_releases_the_lock(self):
+        self.plugin()
+        self.pc.reaches_menu = False
+        looks = []
+
+        def is_open(kind):
+            looks.append(kind)
+            return kind == "game" and "game" in self.pc.running and looks.count("game") < 4
+        code, text = self.run_cli("game", "start", "--owner", "tester",
+                                  patches=[mock.patch.object(game, "is_open", is_open)])
+        self.assertEqual(code, 1, text)
+        self.assertIn("closed again", text)
+        self.assertIsNone(self.holder())
+
+    def test_a_lock_this_owner_took_by_hand_is_kept_when_the_start_fails(self):
+        self.plugin(run_error="Refused: not now")
+        self.ledger.take("tester", "game", pid=lock.session_process())
+        code, text = self.run_cli("game", "start", "--owner", "tester")
+        self.assertEqual(code, 2, text)
+        self.assertEqual(self.holder()["owner"], "tester")
+
+    def test_the_default_owner_is_the_same_for_every_command_of_one_session(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MPM_LOCK_OWNER", None)
+            with mock.patch.object(lock, "session_process", return_value=4321):
+                self.assertEqual(game.default_owner(), "mpm game (session 4321)")
+            with mock.patch.object(lock, "session_process", return_value=None):
+                self.assertEqual(game.default_owner(), "mpm game")
+            os.environ["MPM_LOCK_OWNER"] = "dusk-wing session"
+            self.assertEqual(game.default_owner(), "dusk-wing session")
+
+
+class Stop(Base):
+    def setUp(self):
+        super().setUp()
+        self.pc.running = {"game"}
+        self.ledger.take("tester", "game", pid=lock.session_process())
+
+    def test_quits_with_qqq_waits_for_the_process_and_releases_the_lock(self):
+        code, text = self.run_cli("game", "stop", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.console_commands(), ["qqq"])
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+        self.assertEqual(self.pc.killed, [])
+        self.assertIn("released", text)
+
+    def test_it_never_saves(self):
+        self.pc.loaded = True
+        code, text = self.run_cli("game", "stop", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.fake.tools_called(), ["console"])     # one call: no save, no menu, no key
+        self.assertEqual(self.console_commands(), ["qqq"])
+        self.assertIn("nothing is saved", text)
+
+    def test_when_the_game_is_not_running_it_only_releases_the_lock(self):
+        self.pc.running = set()
+        code, text = self.run_cli("game", "stop", "--owner", "tester")
+        self.assertEqual(code, 0, text)
+        self.assertIn("isn't running", text)
+        self.assertEqual(self.fake.calls, [])
+        self.assertIsNone(self.holder())
+
+    def test_a_game_another_session_holds_the_lock_for_is_not_quit(self):
+        code, text = self.run_cli("game", "stop", "--owner", "someone else")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text)
+        self.assertIn("tester", text)
+        self.assertEqual(self.fake.calls, [])
+        self.assertEqual(self.pc.running, {"game"})
+        self.assertEqual(self.holder()["owner"], "tester")
+
+    def test_a_game_nobody_holds_the_lock_for_is_quit(self):
+        self.ledger.release("tester")
+        code, text = self.run_cli("game", "stop", "--owner", "someone else")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.console_commands(), ["qqq"])
+        self.assertIsNone(self.holder())
+
+    def test_devbench_not_answering_is_said_and_the_lock_stays_held(self):
+        self.nobody_answers()
+        code, text = self.run_cli("game", "stop", "--owner", "tester")
+        self.assertEqual(code, 1, text)
+        self.assertIn("DevBench doesn't answer", text)
+        self.assertIn("--kill", text)
+        self.assertEqual(self.holder()["owner"], "tester")
+        self.assertEqual(self.pc.killed, [])                # no process is stopped without --kill
+        self.assertEqual(self.pc.running, {"game"})
+
+    def test_a_process_that_stays_is_said_and_the_lock_stays_held(self):
+        self.pc.qqq_works = False
+        code, text = self.run_cli("game", "stop", "--owner", "tester")
+        self.assertEqual(code, 1, text)
+        self.assertIn("still running", text)
+        self.assertEqual(self.holder()["owner"], "tester")
+        self.assertEqual(self.pc.killed, [])
+
+    def test_kill_stops_only_the_games_own_process_and_only_when_asked(self):
+        self.pc.qqq_works = False
+        code, text = self.run_cli("game", "stop", "--owner", "tester", "--kill")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.console_commands(), ["qqq"])  # asked nicely first
+        self.assertEqual(self.pc.killed, [777])             # game_pids(): SkyrimSE.exe's, nothing else
+        self.assertIsNone(self.holder())
+
+    def test_kill_when_devbench_does_not_answer(self):
+        self.nobody_answers()
+        code, text = self.run_cli("game", "stop", "--owner", "tester", "--kill")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.pc.killed, [777])
+        self.assertIsNone(self.holder())
+
+    def test_the_games_own_process_is_skyrimse_exe(self):
+        self.assertEqual(game.GAME_EXE, "SkyrimSE.exe")
+        self.assertEqual(game.QUIT, "qqq")
+
+
+class Status(Base):
+    def status(self):
+        code, text = self.run_cli("game", "status")
+        self.assertEqual(code, 0, text)
+        self.assertLessEqual(len(text.strip().splitlines()), 2, text)
+        return text
+
+    def test_not_running_and_the_lock_free(self):
+        text = self.status()
+        self.assertIn("isn't running", text)
+        self.assertIn("Lock: free", text)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_at_the_main_menu_with_the_lock_held(self):
+        self.pc.running = {"game"}
+        self.ledger.take("tester", "game", pid=os.getpid())
+        text = self.status()
+        self.assertIn("main menu", text)
+        self.assertIn("tester has it for the game", text)
+
+    def test_in_a_save(self):
+        self.pc.running = {"game"}
+        self.pc.loaded = True
+        self.assertIn("a save is loaded", self.status())
+
+    def test_running_but_devbench_does_not_answer(self):
+        self.pc.running = {"game"}
+        self.nobody_answers()
+        self.assertIn("DevBench doesn't answer", self.status())
+
+    def test_it_only_reads(self):
+        self.plugin()
+        self.pc.running = {"game"}
+        self.pc.loaded = True
+        self.status()
+        self.assertEqual(self.mo2.calls, [])
+        self.assertEqual({(name, body.get("action") or body.get("kind")) for name, body in self.fake.calls},
+                         {("menu", "list"), ("inspect", "state")})
+        self.assertIsNone(self.holder())
+
+
+class TestStartGame(Base):
+    """py mpm.py test <mod> --start-game: start -> the tests -> stop, when the game isn't running."""
+
+    def setUp(self):
+        super().setUp()
+        self.plugin()
+        self.repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        self.mod = os.path.join(self.repo, "main-quest")
+        os.makedirs(os.path.join(self.mod, "mod"))
+        self.instance = mo2_instance()
+        profile = os.path.join(self.instance.instance_dir, "profiles", "Mod Dev")
+        write(os.path.join(profile, "settings.ini"), "[General]\nLocalSaves=true\n")
+        write(os.path.join(profile, "saves", SAVE + ".ess"), ess(["Skyrim.esm"]))
+        self.log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
+        write(self.log, "")
+        self.cfg.mods_repo = self.repo
+        self.cfg.screenshots = tempfile.mkdtemp(prefix="mpm-shots-")
+        self.recipe([BOOK])
+
+    def recipe(self, tests, save=SAVE):
+        data = {"tests": tests}
+        if save:
+            data["test_save"] = save
+        write(os.path.join(self.mod, "mod.json"), json.dumps(data))
+
+    def run_tests(self, *argv, owner=("--owner", "tester")):
+        return self.run_cli("test", "main-quest", "--no-doctor", *argv, *owner, patches=[
+            mock.patch.object(mo2sync, "instance_mo2", return_value=self.instance),
+            mock.patch.object(papyrus_log, "log_path", return_value=self.log)])
+
+    def loads(self):
+        return [b["name"] for n, b in self.fake.calls if n == "game" and b.get("action") == "load"]
+
+    def test_starts_the_game_runs_the_tests_and_quits_it(self):
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked_to_run(), [{"executable": "SKSE"}])
+        self.assertEqual(self.loads(), [SAVE])                      # the test loaded its own save
+        self.assertEqual(self.console_commands()[-1], "qqq")        # and the game was quit, last of all
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+        self.assertEqual(self.held_when_asked[0]["owner"], "tester")
+        self.assertEqual(text.strip().splitlines()[-1], "1 passed, 0 failed.")      # still the last line
+
+    def test_the_lock_is_held_for_the_whole_run(self):
+        during = []
+        book = self.fake.answers["menu"]
+
+        def menu(body):
+            if body.get("action") == "readBook":
+                during.append(self.holder())
+            return book(body)
+        self.fake.answers["menu"] = menu
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual([h and h["owner"] for h in during], ["tester"])
+
+    def test_failing_tests_keep_their_exit_code_and_the_game_is_still_quit(self):
+        self.recipe([dict(BOOK, steps=[{"tool": "inspect", "args": {"kind": "state"},
+                                        "expect": {"playerLoaded": False}}])])
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 1, text)
+        self.assertIn("0 passed, 1 failed", text.strip().splitlines()[-1])
+        self.assertEqual(self.console_commands()[-1], "qqq")
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+
+    def test_a_refused_run_still_quits_the_game_it_started(self):
+        # the tests' own readiness check refuses (MO2's ini names another profile) after the game started
+        self.instance = mo2_instance(profile="Step Guide 3.0")
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text.strip().splitlines()[-1])
+        self.assertEqual(self.console_commands(), ["qqq"])
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+
+    def test_a_busy_game_keeps_exit_code_3_and_is_still_quit(self):
+        from mpm import gate
+        with mock.patch.object(gate.Gate, "before", side_effect=gate.Busy("a menu is open: Journal Menu")):
+            code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 3, text)
+        self.assertEqual(self.console_commands(), ["qqq"])
+        self.assertIsNone(self.holder())
+
+    def test_a_start_that_is_refused_runs_no_test(self):
+        self.pc.running = {"ck"}
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Creation Kit", text)
+        self.assertEqual(self.asked_to_run(), [])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_a_test_without_a_save_is_refused_before_the_game_starts(self):
+        self.recipe([BOOK], save=None)
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 2, text)
+        self.assertIn("loads no save", text)
+        self.assertEqual(self.asked_to_run(), [])
+        self.assertEqual(self.pc.running, set())
+
+    def test_a_game_that_runs_already_is_used_and_left_running(self):
+        self.pc.running = {"game"}
+        self.pc.loaded = True
+        code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked_to_run(), [])
+        self.assertNotIn("qqq", self.console_commands())
+        self.assertEqual(self.pc.running, {"game"})
+        self.assertEqual(text.count("already running"), 1)
+        self.assertIsNone(self.holder())                    # as today: mpm test itself takes no lock
+
+    def test_the_owner_defaults_as_for_game_start(self):
+        with mock.patch.dict(os.environ, {"MPM_LOCK_OWNER": "dusk-wing session"}):
+            code, text = self.run_tests("--start-game", owner=())
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.held_when_asked[0]["owner"], "dusk-wing session")
+        self.assertIsNone(self.holder())
+
+    def test_without_the_flag_nothing_is_started_or_quit(self):
+        code, text = self.run_tests()       # as today: the tests run in whatever answers at DevBench's address
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.mo2.calls, ["get_status"])    # as today: only which profile MO2 has open
+        self.assertNotIn("qqq", self.console_commands())
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+
+    def test_list_starts_nothing(self):
+        code, text = self.run_tests("--list", "--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.mo2.asked, [])
+        self.assertEqual(self.pc.running, set())
+
+
+if __name__ == "__main__":
+    unittest.main()

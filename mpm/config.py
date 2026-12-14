@@ -40,6 +40,9 @@ profile's Skyrim.ini (sScreenShotBaseName).
 "corner": which corner of the screen `mpm corner` opens in: top-left (the default), top-right,
 bottom-left or bottom-right. Once you drag the window somewhere, it opens there next time.
 
+"game_executable": the title, in MO2's list of executables, of the entry that starts the game for
+`mpm game start` and `mpm test --start-game`. Default: "SKSE".
+
 "lock_dir" (or MPM_LOCK_DIR): the folder of the lock that lets one game, Creation Kit or xEdit run at
 a time on this PC, shared by every clone of the kit (see mpm/lock.py). Default:
 %LOCALAPPDATA%\\mpm-devkit\\lock.
@@ -91,6 +94,7 @@ class Config:
     papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     lock_dir: str = ""      # the lock's folder for the whole PC; "" = %LOCALAPPDATA%\mpm-devkit\lock (mpm/lock.py)
+    game_executable: str = "SKSE"   # the game's entry in MO2's list of executables, for mpm game start
     source: str = ""        # where the settings came from, for `mpm doctor`
     unknown: list = field(default_factory=list)  # (setting, the known one it may mean) in mpm.local.json
     problem: str = ""       # why mpm.local.json can't be used (only for `mpm doctor`, which runs anyway)
@@ -176,6 +180,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         papyrus_imports=[p for p in data.get("papyrus_imports", []) if p],
         texconv=data.get("texconv", ""),
         lock_dir=env.get("MPM_LOCK_DIR") or data.get("lock_dir", ""),
+        game_executable=data.get("game_executable") or "SKSE",
         source=path if data else "",
         unknown=_unknown(data),
     )

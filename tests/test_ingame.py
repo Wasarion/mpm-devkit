@@ -467,6 +467,34 @@ class Tests(unittest.TestCase):
         with open(ini, "rb") as f:
             self.assertEqual(f.read(), before)
 
+    def stopped_run_with_a_file_in_use(self, stopped):
+        """A test changes the ini, then the run stops with `stopped`. Returns the exit code and what was printed
+        when the file could be put back, and when it couldn't (it was in use)."""
+        from mpm import testfiles
+        ini = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "Skyrim.ini")
+        self.recipe([BOOK], test_files=["{profile}/Skyrim.ini"])
+
+        def run_test(*args):
+            write(ini, "[General]\nbAlwaysActive=1\n")
+            raise stopped
+        with mock.patch.object(ingame, "run_test", side_effect=run_test):
+            fine = self.run_cli("moth")
+            with mock.patch.object(testfiles, "_put", side_effect=PermissionError("the file is in use")):
+                return fine, self.run_cli("moth")
+
+    def test_a_file_not_put_back_shows_in_the_exit_code_of_a_busy_run(self):
+        from mpm import gate
+        (code, text), (code_in_use, text_in_use) = self.stopped_run_with_a_file_in_use(gate.Busy("the game is loading"))
+        self.assertEqual(code, 3, text)                 # all put back: the code says the game was busy
+        self.assertEqual(code_in_use, 1, text_in_use)   # a file not put back outranks it
+        self.assertIn("NOT put back", text_in_use)
+
+    def test_a_file_not_put_back_shows_in_the_exit_code_of_a_refused_run(self):
+        (code, text), (code_in_use, text_in_use) = self.stopped_run_with_a_file_in_use(ingame.Refused("not like this"))
+        self.assertEqual(code, 2, text)
+        self.assertEqual(code_in_use, 1, text_in_use)
+        self.assertIn("NOT put back", text_in_use)
+
     def test_a_save_is_never_a_test_file(self):
         self.recipe([BOOK], test_files=["{profile}/saves/MPM_C-Glade.ess"])
         code, text = self.run_cli("moth")
@@ -479,7 +507,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("Nothing to put back", text)
 
-    def test_restore_puts_back_a_stopped_runs_files(self):
+    def test_restore_puts_back_a_stopped_runs_files_only_with_force(self):
+        # before 14 Dec --restore put the file back at once; a killed run's backup may be days old, so now it
+        # shows what it would replace, and --force does it (keeping a copy of what it replaces)
         from mpm import testfiles
         ini = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "Skyrim.ini")
         with open(ini, "rb") as f:
@@ -489,10 +519,18 @@ class Tests(unittest.TestCase):
         write(ini, "[General]\nbAlwaysActive=1\n")
         with mock.patch.object(testfiles, "_alive", return_value=False):
             code, text = self.run_cli("--restore")
+            self.assertEqual(code, 1, text)
+            self.assertIn("mpm test moth", text)
+            self.assertIn("bAlwaysActive=1", text)
+            self.assertIn("--restore --force", text)
+            with open(ini, "rb") as f:
+                self.assertEqual(f.read(), b"[General]\nbAlwaysActive=1\n")
+            code, text = self.run_cli("--restore", "--force")
         self.assertEqual(code, 0, text)
-        self.assertIn("mpm test moth", text)
         with open(ini, "rb") as f:
             self.assertEqual(f.read(), before)
+        [journal] = os.listdir(journals)                            # what it replaced is kept, and it says where
+        self.assertIn(os.path.join(journals, journal), text)
 
     def test_a_mod_is_needed_without_restore(self):
         code, text = self.run_cli()

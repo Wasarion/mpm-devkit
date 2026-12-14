@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -29,8 +30,14 @@ def change(path, old, new):
     write(path, read(path).replace(old, new))
 
 
-def dead(pid):
+def dead(pid, started):
     return False
+
+
+def kept_copy(report, path):
+    """What was in path just before it was put back, from the copy the report names."""
+    [copy] = [c for p, c in report.replaced if p == path]
+    return read(copy)
 
 
 class Guard(unittest.TestCase):
@@ -61,6 +68,13 @@ class Guard(unittest.TestCase):
                 raise RuntimeError("a step failed")
         self.assertEqual(read(self.ini), INI)
 
+    def test_the_run_says_which_files_it_backed_up(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed), testfiles.guarded(self.journals, [self.ini], "mpm test moth"):
+            pass
+        self.assertIn("Backed up 1 file(s)", printed.getvalue())
+        self.assertIn(self.ini, printed.getvalue())
+
     def test_put_back_when_the_run_is_stopped(self):
         with self.assertRaises(KeyboardInterrupt):
             with contextlib.redirect_stdout(io.StringIO()), testfiles.guarded(self.journals, [self.ini], "mpm test moth"):
@@ -68,16 +82,51 @@ class Guard(unittest.TestCase):
                 raise KeyboardInterrupt
         self.assertEqual(read(self.ini), INI)
 
-    def test_a_change_the_game_made_without_a_seal_is_undone(self):
+    def test_a_change_nobody_recorded_is_undone_and_what_was_there_is_kept(self):
+        # before 14 Dec this only asked that the file was put back. Nobody called wrote(), so the kit can't
+        # tell whose change it was: the file still goes back, but what it replaced is never thrown away.
         guard = self.start()
         change(self.ini, "sLanguage=ENGLISH", "sLanguage=GERMAN")     # the game wrote it; nobody called wrote()
-        self.assertTrue(guard.finish().ok)
+        report = guard.finish()
+        self.assertTrue(report.ok)
         self.assertEqual(read(self.ini), INI)
+        self.assertEqual(report.restored, [self.ini])
+        self.assertEqual(kept_copy(report, self.ini), INI.replace("sLanguage=ENGLISH", "sLanguage=GERMAN"))
+        [(_, copy)] = report.replaced
+        self.assertIn(copy, "\n".join(report.lines()))          # the output says exactly where it is
+        self.assertEqual(testfiles.pending(self.journals), [])  # and the run's files count as put back
+
+    def test_another_sessions_edit_during_the_run_is_not_lost(self):
+        # session B changes a line while A's tests run; A's tests never touch the file (review, 14 Dec)
+        guard = self.start()
+        change(self.ini, "fGamma=1.0", "fGamma=1.4")
+        theirs = read(self.ini)
+        report = guard.finish()
+        self.assertEqual(read(self.ini), INI)                   # put back: it can't be told from a test's change
+        self.assertEqual(kept_copy(report, self.ini), theirs)   # but B's version is still on the PC
+
+    def test_a_file_the_game_made_is_removed_and_kept(self):
+        new = os.path.join(self.place, "SKSE", "Plugins", "made.ini")
+        guard = self.start(new)
+        write(new, "[A]\nb=1\n")                                # the game made it; nobody called wrote()
+        report = guard.finish()
+        self.assertTrue(report.ok)
+        self.assertFalse(os.path.exists(new))
+        self.assertEqual(kept_copy(report, new), "[A]\nb=1\n")
 
     def test_an_untouched_file_is_left_alone(self):
-        report = self.start().finish()
+        guard = self.start()
+        with mock.patch.object(testfiles, "_put") as put:
+            report = guard.finish()
+        put.assert_not_called()                                 # not written again, not even with the same bytes
         self.assertEqual(read(self.ini), INI)
         self.assertEqual(report.unchanged, [self.ini])
+        self.assertEqual(report.replaced, [])
+        text = "\n".join(report.lines())
+        self.assertIn("Left alone", text)
+        self.assertIn(self.ini, text)
+        self.assertNotIn("Put back", text)
+        self.assertEqual(os.listdir(self.journals), [])          # nothing to keep
 
     def test_a_file_the_test_made_is_removed(self):
         new = os.path.join(self.place, "SKSE", "Plugins", "made.ini")
@@ -189,17 +238,82 @@ class Guard(unittest.TestCase):
         self.assertEqual(read(self.ini), INI.replace("fGamma=1.0", "fGamma=1.4"))
         self.assertEqual(testfiles.pending(self.journals), [])
 
-    def test_a_run_that_was_killed_is_put_back_later(self):
+    def test_a_run_that_was_killed_is_put_back_only_with_force(self):
+        # before 14 Dec this asked that --restore put the file back at once. A killed run's journal may be
+        # days old, and the file may hold edits made since: now it shows what it would replace and waits.
         self.start()                                            # and never finished: the process was killed
         change(self.ini, "bAlwaysActive=0", "bAlwaysActive=1")
-        reports = testfiles.restore_pending(self.journals, alive=dead)
-        self.assertTrue(reports[0].ok)
+        live = read(self.ini)
+        [report] = testfiles.restore_pending(self.journals, alive=dead)
+        self.assertFalse(report.ok)
+        self.assertEqual(read(self.ini), live)                  # nothing changed
+        self.assertEqual([h[0] for h in report.held], [self.ini])
+        text = "\n".join(report.lines())
+        self.assertIn(self.ini, text)
+        self.assertIn("bAlwaysActive=1", text)                  # what would go
+        self.assertIn("bAlwaysActive=0", text)                  # what would come back
+        self.assertIn("--restore --force", text)
+        self.assertEqual(len(testfiles.pending(self.journals)), 1)      # still waiting
+        [report] = testfiles.restore_pending(self.journals, alive=dead, force=True)
+        self.assertTrue(report.ok)
         self.assertEqual(read(self.ini), INI)
+        self.assertEqual(kept_copy(report, self.ini), live)     # and what it replaced is kept
+        self.assertEqual(testfiles.pending(self.journals), [])
+
+    def test_a_killed_runs_file_that_is_as_before_needs_no_force(self):
+        self.start()                                            # killed, and nothing changed the file
+        [report] = testfiles.restore_pending(self.journals, alive=dead)
+        self.assertTrue(report.ok)
+        self.assertEqual(report.unchanged, [self.ini])
+        self.assertEqual(testfiles.pending(self.journals), [])
+        self.start().finish()                                   # the next run isn't refused
+
+    def test_a_killed_runs_recorded_change_needs_no_force(self):
+        guard = self.start()
+        change(self.ini, "bAlwaysActive=0", "bAlwaysActive=1")
+        guard.wrote(self.ini)                                   # the test's change is known; then the run was killed
+        change(self.ini, "fGamma=1.0", "fGamma=1.4")            # someone else, days later
+        [report] = testfiles.restore_pending(self.journals, alive=dead)
+        self.assertTrue(report.ok)
+        self.assertEqual(read(self.ini), INI.replace("fGamma=1.0", "fGamma=1.4"))
+
+    def journal(self):
+        [folder] = testfiles.pending(self.journals)
+        with open(os.path.join(folder, testfiles.JOURNAL), encoding="utf-8") as f:
+            return folder, json.load(f)
+
+    def test_a_killed_run_whose_process_number_was_reused_is_not_still_running(self):
+        self.start()
+        folder, data = self.journal()
+        self.assertTrue(data["pid_started"])                    # when this process started
+        data["pid_started"] = "another time"                    # the same number, but a program started at another time
+        with open(os.path.join(folder, testfiles.JOURNAL), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        skipped = []
+        reports = testfiles.restore_pending(self.journals, skipped=skipped)       # the real check, on this process
+        self.assertEqual(skipped, [])
+        self.assertEqual(len(reports), 1)
+
+    def test_a_run_still_going_is_known_by_its_process_and_start_time(self):
+        guard = self.start()
+        skipped = []
+        self.assertEqual(testfiles.restore_pending(self.journals, skipped=skipped), [])   # this process: still going
+        self.assertEqual(len(skipped), 1)
+        guard.finish()
+
+    def test_a_file_that_cant_be_read_at_the_start_is_refused_and_leaves_nothing(self):
+        with mock.patch.object(testfiles, "_read", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(testfiles.Refused) as e:
+                self.start()
+        self.assertIn(self.ini, str(e.exception))
+        self.assertIn("Permission denied", str(e.exception))
+        self.assertEqual(os.listdir(self.journals), [])          # no empty journal folder left behind
+        self.start().finish()                                   # and nothing holds the file
 
     def test_a_run_still_going_is_not_put_back_by_another(self):
         guard = self.start()
         change(self.ini, "bAlwaysActive=0", "bAlwaysActive=1")
-        reports = testfiles.restore_pending(self.journals, alive=lambda pid: True)
+        reports = testfiles.restore_pending(self.journals, alive=lambda pid, started: True)
         self.assertEqual(reports, [])
         self.assertIn("bAlwaysActive=1", read(self.ini))
         guard.finish()
@@ -255,6 +369,18 @@ class Merge(unittest.TestCase):
     def test_a_line_added_next_to_the_tests_is_kept(self):
         self.assertEqual(self.merge("a\nc\n", "a\nb\nc\n", "a\nb\nx\nc\n"), ("a\nx\nc\n", []))
 
+    def test_a_last_line_without_a_newline_is_not_joined_to_the_next(self):
+        # the file ended without a newline; the test added c=3, another session added d=4 after it.
+        # Taking c=3 out again gave "b=2d=4" (review, 14 Dec)
+        self.assertEqual(self.merge("a=1\nb=2", "a=1\nb=2\nc=3\n", "a=1\nb=2\nc=3\nd=4\n"), ("a=1\nb=2\nd=4\n", []))
+
+    def test_it_ends_that_line_the_way_the_file_ends_its_lines(self):
+        self.assertEqual(self.merge("a=1\r\nb=2", "a=1\r\nb=2\r\nc=3\r\n", "a=1\r\nb=2\r\nc=3\r\nd=4\r\n"),
+                         ("a=1\r\nb=2\r\nd=4\r\n", []))
+
+    def test_a_last_line_without_a_newline_stays_so(self):
+        self.assertEqual(self.merge("a\nb", "A\nb", "A\nb"), ("a\nb", []))
+
 
 class FromRecipe(unittest.TestCase):
     def setUp(self):
@@ -288,6 +414,88 @@ class FromRecipe(unittest.TestCase):
         self.recipe(["{game}/SkyrimPrefs.ini"])
         with self.assertRaises(testfiles.Refused):
             testfiles.from_recipe(self.mod, dict(self.places, game=""))
+
+
+class DataUnderMo2(unittest.TestCase):
+    """With MO2 the game's Data folder is put together from the overwrite folder, the profile's mods and the
+    real Data folder. A {data} file is guarded where the game really reads and writes it."""
+    FILE = os.path.join("SKSE", "Plugins", "MothPriest.ini")
+
+    def setUp(self):
+        self.mod = tempfile.mkdtemp(prefix="mpm-mod-")
+        self.inst = tempfile.mkdtemp(prefix="mpm-mo2-")
+        self.game = tempfile.mkdtemp(prefix="mpm-game-")
+        # modlist.txt lists the highest priority first; Off is not on in the profile
+        write(os.path.join(self.inst, "profiles", "Mod Dev", "modlist.txt"), "# by MO2\n+High\n+Low\n-Off\n")
+        self.overwrite = os.path.join(self.inst, "overwrite", self.FILE)
+        self.real = os.path.join(self.game, "Data", self.FILE)
+
+    def in_mod(self, name):
+        return os.path.join(self.inst, "mods", name, self.FILE)
+
+    def files(self, entry="{data}/SKSE/Plugins/MothPriest.ini"):
+        from mpm import mo2sync
+        write(os.path.join(self.mod, "mod.json"), json.dumps({"tests": [], "test_files": [entry]}))
+        where = testfiles.places(types.SimpleNamespace(game_dir=self.game), mo2sync.Mo2(self.inst))
+        return testfiles.from_recipe(self.mod, where)
+
+    def test_the_copy_the_game_sees_is_guarded_not_the_real_data_folder(self):
+        for path in (self.real, self.in_mod("Low"), self.in_mod("High"), self.in_mod("Off")):
+            write(path, "x")
+        # the winning copy, and the overwrite folder: a file the game writes anew lands there
+        self.assertEqual(self.files(), [self.in_mod("High"), self.overwrite])
+
+    def test_a_mod_that_is_off_doesnt_count(self):
+        write(self.in_mod("Off"), "x")
+        write(self.in_mod("Low"), "x")
+        self.assertEqual(self.files(), [self.in_mod("Low"), self.overwrite])
+
+    def test_overwrite_wins_over_every_mod(self):
+        write(self.in_mod("High"), "x")
+        write(self.overwrite, "x")
+        self.assertEqual(self.files(), [self.overwrite])
+
+    def test_only_in_the_real_data_folder(self):
+        write(self.real, "x")
+        self.assertEqual(self.files(), [self.real, self.overwrite])
+
+    def test_a_file_that_is_nowhere_yet_is_guarded_in_overwrite(self):
+        self.assertEqual(self.files(), [self.overwrite])        # where the game would make it
+
+    def test_game_data_is_the_same_folder(self):
+        write(self.in_mod("Low"), "x")
+        self.assertEqual(self.files("{game}/Data/SKSE/Plugins/MothPriest.ini"), [self.in_mod("Low"), self.overwrite])
+
+    def test_the_game_folder_itself_is_real(self):
+        self.assertEqual(self.files("{game}/enbseries.ini"), [os.path.join(self.game, "enbseries.ini")])
+
+    def test_saves_are_still_refused(self):
+        with self.assertRaises(testfiles.Refused):
+            self.files("{data}/Saves/x.ini")
+
+
+class ExitCode(unittest.TestCase):
+    """A test file that wasn't put back shows in the exit code, whatever else ended the run."""
+
+    def guard(self, **report):
+        guard = testfiles.Guard(None, "mpm test moth")
+        guard.report = testfiles.Report()
+        for name, value in report.items():
+            setattr(guard.report, name, value)
+        return guard
+
+    def test_all_put_back_keeps_the_code(self):
+        for code in (0, 2, 3):
+            self.assertEqual(testfiles.exit_code(code, self.guard()), code)
+
+    def test_no_guard_yet_keeps_the_code(self):
+        self.assertEqual(testfiles.exit_code(2, None), 2)                     # refused before anything was backed up
+        self.assertEqual(testfiles.exit_code(3, testfiles.Guard(None, "x")), 3)
+
+    def test_a_file_not_put_back_makes_it_1(self):
+        for code in (0, 2, 3):
+            self.assertEqual(testfiles.exit_code(code, self.guard(failed=[("Skyrim.ini", "in use")])), 1)
+            self.assertEqual(testfiles.exit_code(code, self.guard(clashes=[("Skyrim.ini", "line 2")])), 1)
 
 
 if __name__ == "__main__":

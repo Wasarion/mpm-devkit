@@ -63,6 +63,26 @@ def states(items):
     return {i.rel: i.action for i in items}
 
 
+OLD_PEX = "Scripts/MPM_OldScript.pex"      # the repo had it, then removed it: MO2 still has it
+NEW_PEX = "Scripts/MPM_NewScript.pex"      # the CK made it in MO2: the repo never had it
+VOICE = "Sound/Voice/Test Book.esp/MaleNord/Topic_1.fuz"       # a stand-in voice: lives in MO2 only
+
+
+def removed_from_repo(repo, rel=OLD_PEX, data=b"\xfa\x57\xc0\xde old"):
+    """The repo gets this file (committed), then removes it (committed). Returns its bytes:
+    what an earlier deploy left in MO2."""
+    write(os.path.join(repo, "book", "mod", *rel.split("/")), data)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a script")
+    git(repo, "rm", "-q", f"book/mod/{rel}")
+    git(repo, "commit", "-q", "-m", "the script is gone")
+    return data
+
+
+def in_wip(m, rel):
+    return os.path.join(m.mod_dir(WIP), *rel.split("/"))
+
+
 @unittest.skipUnless(shutil.which("git"), "git isn't installed")
 class Target(unittest.TestCase):
     def test_found_by_its_plugin_in_mod_dev_only(self):
@@ -144,6 +164,101 @@ class Deploy(unittest.TestCase):
         items = mo2sync.deploy(repo, "book", m.mod_dir(WIP), tempfile.mkdtemp())
         self.assertEqual(states(items)["Scripts/MPM_BookScript.pex"], "only_in_mo2")
         self.assertTrue(os.path.isfile(os.path.join(m.mod_dir(WIP), "Scripts", "MPM_BookScript.pex")))
+
+    def test_a_file_the_repo_removed_is_told_from_one_it_never_had(self):
+        # Both are only in MO2. Git still knows the first (the repo removed it: it is left over);
+        # the second was never in the repo (the CK may have made it: pull first).
+        repo = mods_repo()
+        files = same_as_repo(repo)
+        files[OLD_PEX.lower()] = removed_from_repo(repo)       # MO2's folder names may differ in case
+        files[NEW_PEX] = b"\xfa\x57\xc0\xde new"
+        m = mo2(files)
+        items = {i.rel: i for i in mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP))}
+        self.assertEqual(items[OLD_PEX.lower()].action, "only_in_mo2")
+        self.assertTrue(items[OLD_PEX.lower()].repo_had_it)
+        self.assertEqual(items[NEW_PEX].action, "only_in_mo2")
+        self.assertFalse(items[NEW_PEX].repo_had_it)
+
+    def test_prune_moves_what_the_repo_removed_into_the_backup(self):
+        repo = mods_repo()
+        files = same_as_repo(repo)
+        files[OLD_PEX] = removed_from_repo(repo)
+        m = mo2(files)
+        backups = tempfile.mkdtemp(prefix="mpm-backups-")
+        items = mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups, prune=True)
+        self.assertEqual(states(items)[OLD_PEX], "moved_out")
+        self.assertFalse(os.path.exists(in_wip(m, OLD_PEX)))
+        self.assertFalse(os.path.exists(in_wip(m, "Scripts")))             # the folder it left empty goes too
+        self.assertEqual(read(os.path.join(backups, "Scripts", "MPM_OldScript.pex")), files[OLD_PEX])
+        self.assertTrue(os.path.isfile(in_wip(m, "meta.ini")))
+        self.assertTrue(os.path.isfile(in_wip(m, ESP)))                    # what the repo has stays
+
+    def test_prune_is_only_done_when_asked(self):
+        repo = mods_repo()
+        files = same_as_repo(repo)
+        files[OLD_PEX] = removed_from_repo(repo)
+        m = mo2(files)
+        backups = tempfile.mkdtemp(prefix="mpm-backups-")
+        mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups)
+        self.assertEqual(read(in_wip(m, OLD_PEX)), files[OLD_PEX])
+        self.assertEqual(os.listdir(backups), [])
+
+    def test_prune_refuses_a_file_the_repo_never_had(self):
+        # It may be new CK work that wasn't pulled yet. Nothing at all is changed, until --force.
+        repo = mods_repo()
+        files = same_as_repo(repo)
+        files[OLD_PEX] = removed_from_repo(repo)
+        files[NEW_PEX] = b"\xfa\x57\xc0\xde new"
+        del files["textures/book/cover.dds"]                               # something to copy, too
+        m = mo2(files)
+        backups = tempfile.mkdtemp(prefix="mpm-backups-")
+        with self.assertRaises(mo2sync.Refused) as caught:
+            mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups, prune=True)
+        self.assertIn(NEW_PEX, str(caught.exception))
+        self.assertIn("pull", str(caught.exception))
+        self.assertTrue(os.path.isfile(in_wip(m, OLD_PEX)))
+        self.assertTrue(os.path.isfile(in_wip(m, NEW_PEX)))
+        self.assertFalse(os.path.exists(in_wip(m, "textures/book/cover.dds")))
+        self.assertEqual(os.listdir(backups), [])
+        items = mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups, force=True, prune=True)
+        self.assertEqual(states(items)[NEW_PEX], "moved_out")
+        self.assertFalse(os.path.exists(in_wip(m, NEW_PEX)))
+        self.assertEqual(read(os.path.join(backups, "Scripts", "MPM_NewScript.pex")), files[NEW_PEX])
+
+    def test_voices_meta_ini_and_leave_out_live_in_mo2_only(self):
+        # Never called left over, never pruned: MO2's meta.ini, the voices (stand-ins stay on the
+        # PC, by rule), and what the mod's mod.json lists for pull to leave out.
+        repo = mods_repo()
+        write(os.path.join(repo, "book", "mod.json"), '{"pull": {"leave_out": ["Scripts/MPM_Keep*.pex"]}}')
+        files = same_as_repo(repo)
+        files[VOICE] = b"stand-in"
+        files["sound/voice/test book.esp/femalenord/topic_2.fuz"] = b"stand-in"      # any case
+        files["Scripts/MPM_KeepThis.pex"] = b"\xfa\x57\xc0\xde keep"
+        m = mo2(files)
+        plan = states(mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP)))
+        self.assertEqual(plan[VOICE], "kept_in_mo2")
+        self.assertEqual(plan["sound/voice/test book.esp/femalenord/topic_2.fuz"], "kept_in_mo2")
+        self.assertEqual(plan["Scripts/MPM_KeepThis.pex"], "kept_in_mo2")
+        self.assertNotIn("meta.ini", plan)
+        backups = tempfile.mkdtemp(prefix="mpm-backups-")
+        mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups, force=True, prune=True)
+        for rel in (VOICE, "sound/voice/test book.esp/femalenord/topic_2.fuz", "Scripts/MPM_KeepThis.pex", "meta.ini"):
+            self.assertTrue(os.path.isfile(in_wip(m, rel)), rel)
+        self.assertEqual(os.listdir(backups), [])
+
+    def test_a_broken_mod_json_stops_deploy_not_a_count(self):
+        # deploy reads the "leave_out" list and refuses when it can't; mpm ready only counts
+        # (deploy_plan without strict) and goes on with the built-in voices rule.
+        repo = mods_repo()
+        write(os.path.join(repo, "book", "mod.json"), '{"pull": {"leave_out": "Sound/Voice"}}')
+        files = same_as_repo(repo)
+        files[VOICE] = b"stand-in"
+        m = mo2(files)
+        self.assertEqual(states(mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP)))[VOICE], "kept_in_mo2")
+        with self.assertRaises(mo2sync.Refused):
+            mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP), strict=True)
+        with self.assertRaises(mo2sync.Refused):
+            mo2sync.deploy(repo, "book", m.mod_dir(WIP), tempfile.mkdtemp(), prune=True)
 
 
 @unittest.skipUnless(shutil.which("git"), "git isn't installed")
@@ -247,7 +362,8 @@ class Pull(unittest.TestCase):
 @unittest.skipUnless(shutil.which("git"), "git isn't installed")
 class Commands(unittest.TestCase):
     def run_cli(self, command, *argv, running=()):
-        cfg = config.Config(backups=tempfile.mkdtemp(prefix="mpm-backups-"))
+        self.backups = tempfile.mkdtemp(prefix="mpm-backups-")      # a new one for every run
+        cfg = config.Config(backups=self.backups)
         return run_mpm([command, *argv], cfg,
                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
                        mock.patch.object(mo2sync, "running", side_effect=lambda exe: exe in running))
@@ -275,6 +391,92 @@ class Commands(unittest.TestCase):
             code, text = self.run_cli("deploy", self.book, "--to", WIP, "--apply", running=(exe,))
             self.assertEqual(code, 2, text)
         self.assertFalse(os.path.exists(os.path.join(self.mo2.mod_dir(WIP), ESP)))
+
+    def deployed_with_leftovers(self):
+        """The MO2 mod as the repo has it, plus: a script the repo removed since, a script the CK
+        made (never in the repo), and a stand-in voice."""
+        old = removed_from_repo(self.repo)
+        files = dict(same_as_repo(self.repo), **{OLD_PEX: old, NEW_PEX: b"\xfa\x57\xc0\xde new", VOICE: b"stand-in"})
+        for rel, data in files.items():
+            write(in_wip(self.mo2, rel), data)
+
+    def backed_up(self, rel):
+        """Where deploy keeps a file it took out of MO2: <backups>/<when>-deploy-book/<its path>."""
+        folders = os.listdir(self.backups)
+        self.assertEqual(len(folders), 1, folders)
+        self.assertTrue(folders[0].endswith("-deploy-book"), folders)
+        return os.path.join(self.backups, folders[0], *rel.split("/"))
+
+    def test_deploy_lists_files_only_in_mo2_and_leaves_them(self):
+        self.deployed_with_leftovers()
+        for more in ((), ("--apply",)):
+            code, text = self.run_cli("deploy", self.book, *more)
+            self.assertEqual(code, 0, text)
+            self.assertIn("only in MO2", text)
+            self.assertIn(OLD_PEX, text)
+            self.assertIn("the repo removed it", text)
+            self.assertIn(NEW_PEX, text)
+            self.assertIn("never in the repo", text)
+            self.assertIn("py mpm.py pull", text)              # pull first if the CK made it
+            self.assertIn("--prune", text)                     # how to move them out
+            self.assertNotIn("Topic_1.fuz", text)              # a voice is never listed
+            self.assertIn("1 file(s) that live in MO2 only", text)
+            for rel in (OLD_PEX, NEW_PEX, VOICE, "meta.ini"):
+                self.assertTrue(os.path.isfile(in_wip(self.mo2, rel)), rel)
+            self.assertEqual(os.listdir(self.backups), [])
+
+    def test_prune_does_nothing_without_apply(self):
+        self.deployed_with_leftovers()
+        os.remove(in_wip(self.mo2, NEW_PEX))                   # only the file the repo removed is left over
+        code, text = self.run_cli("deploy", self.book, "--prune")
+        self.assertEqual(code, 0, text)
+        self.assertIn(OLD_PEX, text)
+        self.assertIn("a preview", text)
+        self.assertIn("--apply --prune", text)
+        self.assertTrue(os.path.isfile(in_wip(self.mo2, OLD_PEX)))
+        self.assertEqual(os.listdir(self.backups), [])
+
+    def test_prune_with_apply_moves_them_into_the_backup_folder(self):
+        self.deployed_with_leftovers()
+        os.remove(in_wip(self.mo2, NEW_PEX))
+        old = read(in_wip(self.mo2, OLD_PEX))
+        code, text = self.run_cli("deploy", self.book, "--apply", "--prune")
+        self.assertEqual(code, 0, text)
+        self.assertIn("moved out", text)
+        self.assertIn(OLD_PEX, text)
+        self.assertIn(self.backups, text)                      # says where they are kept
+        self.assertFalse(os.path.exists(in_wip(self.mo2, OLD_PEX)))
+        self.assertEqual(read(self.backed_up(OLD_PEX)), old)
+        for rel in (ESP, VOICE, "meta.ini"):                   # the repo's files, the voice and MO2's own stay
+            self.assertTrue(os.path.isfile(in_wip(self.mo2, rel)), rel)
+        self.assertNotIn("Topic_1.fuz", text)
+
+    def test_prune_stops_at_a_file_that_was_never_in_the_repo(self):
+        # The CK may have made it, and it wasn't pulled yet: nothing is moved until --force.
+        self.deployed_with_leftovers()
+        code, text = self.run_cli("deploy", self.book, "--prune")
+        self.assertEqual(code, 1, text)                        # the preview says --apply would stop
+        self.assertIn("--force", text)
+        code, text = self.run_cli("deploy", self.book, "--apply", "--prune")
+        self.assertEqual(code, 2, text)
+        self.assertIn("Refused", text)
+        self.assertIn(NEW_PEX, text)
+        self.assertIn("pull", text)
+        for rel in (OLD_PEX, NEW_PEX):
+            self.assertTrue(os.path.isfile(in_wip(self.mo2, rel)), rel)
+        self.assertEqual(os.listdir(self.backups), [])
+        code, text = self.run_cli("deploy", self.book, "--apply", "--prune", "--force")
+        self.assertEqual(code, 0, text)
+        for rel in (OLD_PEX, NEW_PEX):
+            self.assertFalse(os.path.exists(in_wip(self.mo2, rel)), rel)
+            self.assertTrue(os.path.isfile(self.backed_up(rel)), rel)
+        self.assertTrue(os.path.isfile(in_wip(self.mo2, VOICE)))
+
+    def test_prune_refused_while_the_game_or_ck_runs(self):
+        self.deployed_with_leftovers()
+        code, text = self.run_cli("deploy", self.book, "--apply", "--prune", "--force", running=("SkyrimSE.exe",))
+        self.assertEqual(code, 2, text)
+        self.assertTrue(os.path.isfile(in_wip(self.mo2, OLD_PEX)))
 
     def test_pull_previews_with_the_plugin_changes(self):
         write(os.path.join(self.mo2.mod_dir(WIP), ESP), plugin(light=True, own_ids=(0x800, 0x801), next_id=0x802))

@@ -16,10 +16,17 @@ The rules that keep this safe:
     - pull never replaces a repo file with uncommitted changes (unless --force), and never commits:
       git is the backup, and you look at the changes before committing.
     - Neither deletes a file. MO2's own meta.ini and junk like Thumbs.db are never copied.
-    - pull leaves out what the mod's mod.json lists (files the CK keeps putting into the MO2 mod
-      that the repo doesn't want, like its placeholder voices):
-          {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_Old*.pex"]}}
+    - pull leaves out what the mod's mod.json lists (files that live in the MO2 mod only, which
+      the repo doesn't want, like the CK's placeholder voices):
+          {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_Test*.pex"]}}
       Paths are inside the mod folder, any case. A folder covers everything in it; * is any text.
+    - deploy lists the files that are only in the MO2 mod (the game still loads them), and says
+      which of them the repo no longer has (git still knows the very file: it is left over
+      from an earlier deploy) and which were never in the repo (the CK may have made them: pull
+      first). It leaves them alone. Asked to (prune), it moves them out of the MO2 mod into the
+      backup folder; a file that was never in the repo stops that, unless forced.
+      Never listed and never moved: meta.ini, the voices (Sound/Voice: stand-in voices stay on
+      the PC, by rule) and what mod.json's "leave_out" lists.
     - Text files (scripts...) that differ only in line ends count as the same: git gives Windows
       line ends on checkout, the CK writes Unix ones.
 """
@@ -37,6 +44,7 @@ PROFILE = xedit.PROFILE
 TEXT_ENDINGS = (".psc", ".txt", ".ini", ".json", ".xml", ".md", ".yaml", ".yml", ".csv")
 IGNORED = {"meta.ini"} | release.JUNK_NAMES
 RECIPE = "mod.json"     # the mod's recipe (mpm/build.py); its "pull" part is read here
+MO2_ONLY = ("Sound/Voice",)     # lives in the MO2 mod only, by rule: deploy never calls it left over
 
 
 class Refused(Exception):
@@ -147,10 +155,12 @@ def _known_versions(repo: str, path_in_repo: str) -> set:
 @dataclass
 class Item:
     rel: str        # the file's path in the mod, e.g. "textures/book/cover.dds"
-    action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2;
+    action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2, kept_in_mo2 (a voice,
+                    #         or mod.json's "leave_out": it lives in MO2 only), moved_out (pruned);
                     # pull: copy, replace, same, only_in_repo, left_out (mod.json says so)
     src: str = ""   # where it comes from
     dst: str = ""   # where it goes
+    repo_had_it: bool = False   # only_in_mo2: git knows this very file (the repo had it, and no longer has)
 
 
 def _compare(src_dir: str, dst_dir: str):
@@ -164,12 +174,34 @@ def _compare(src_dir: str, dst_dir: str):
         yield rel, s, d, same
 
 
-def deploy_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
+def _mo2_only(folder: str, strict: bool) -> list:
+    """The patterns of files that live in the MO2 mod only: the voices, and what the mod's mod.json
+    lists for pull to leave out. A broken mod.json stops it (Refused) when strict; else the voices alone."""
+    try:
+        return list(MO2_ONLY) + pull_leave_out(folder)
+    except Refused:
+        if strict:
+            raise
+        return list(MO2_ONLY)
+
+
+def _repo_had(repo: str, mod: str, rel: str, path: str) -> bool:
+    """Is this file, which is only in MO2, a version git has of it (in any branch)? Then the repo had it
+    and no longer has. (icase: MO2's folder names may differ in case; literal: [ and * in a name mean themselves.)"""
+    return git_blob(content_of(path)) in _known_versions(repo, f":(icase,literal){mod}/mod/{rel}")
+
+
+def deploy_plan(repo: str, mod: str, mo2_mod_dir: str, strict: bool = False) -> list:
+    """What deploy would do with every file. strict: a mod.json whose "leave_out" list can't be read
+    stops it (deploy itself asks for that; mpm ready, which only counts, doesn't)."""
     items = []
+    mo2_only = _mo2_only(os.path.join(repo, mod), strict)
     for rel, s, d, same in _compare(os.path.join(repo, mod, "mod"), mo2_mod_dir):
         dst = d or os.path.join(mo2_mod_dir, *rel.split("/"))
-        if s is None:
-            items.append(Item(rel, "only_in_mo2", "", d))
+        if s is None and left_out(rel, mo2_only):
+            items.append(Item(rel, "kept_in_mo2", "", d))       # a voice, or mod.json says so
+        elif s is None:
+            items.append(Item(rel, "only_in_mo2", "", d, repo_had_it=_repo_had(repo, mod, rel, d)))
         elif d is None:
             items.append(Item(rel, "copy", s, dst))
         elif same:
@@ -193,15 +225,42 @@ def _copy(item: Item, backup_dir: str = None) -> None:
             raise OSError(f"the copy of {item.rel} isn't the same as the original")
 
 
-def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool = False) -> list:
-    items = deploy_plan(repo, mod, mo2_mod_dir)
+def _move_out(item: Item, mo2_mod_dir: str, backup_dir: str) -> None:
+    """Moves a file that is only in MO2 into the backup folder (at the same path as in the mod):
+    copied, the copy checked, and only then removed from the MO2 mod. Folders left empty go too."""
+    keep = os.path.join(backup_dir, *item.rel.split("/"))
+    os.makedirs(os.path.dirname(keep), exist_ok=True)
+    shutil.copy2(item.dst, keep)
+    with open(item.dst, "rb") as a, open(keep, "rb") as b:
+        if a.read() != b.read():
+            raise OSError(f"the backup of {item.rel} isn't the same as the original: it was left in MO2")
+    os.remove(item.dst)
+    folder = os.path.dirname(item.dst)
+    while os.path.abspath(folder) != os.path.abspath(mo2_mod_dir) and not os.listdir(folder):
+        os.rmdir(folder)
+        folder = os.path.dirname(folder)
+
+
+def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool = False, prune: bool = False) -> list:
+    """Copies the repo's files into the MO2 mod. prune: also moves the files that are only in MO2
+    into the backup folder (never a voice, meta.ini, or what mod.json's "leave_out" lists)."""
+    items = deploy_plan(repo, mod, mo2_mod_dir, strict=True)
     edited = [i.rel for i in items if i.action == "edited_in_mo2"]
     if edited and not force:
         raise Refused("edited in MO2, and not in the repo: " + ", ".join(edited)
                       + ". Deploying would lose that work: pull it first (mpm pull), or --force.")
+    never = [i.rel for i in items if i.action == "only_in_mo2" and not i.repo_had_it]
+    if prune and never and not force:
+        raise Refused("only in MO2, and never in the repo: " + ", ".join(never)
+                      + ". The CK may have made them: pull first (mpm pull). If they belong in MO2 only, list "
+                        f"them in {RECIPE} (\"pull\": {{\"leave_out\": [...]}}). Or --force, to move them out too.")
     for item in items:
         if item.action in ("copy", "replace", "edited_in_mo2"):
             _copy(item, backup_dir)
+    for item in items:
+        if prune and item.action == "only_in_mo2":
+            _move_out(item, mo2_mod_dir, backup_dir)
+            item.action = "moved_out"
     return items
 
 

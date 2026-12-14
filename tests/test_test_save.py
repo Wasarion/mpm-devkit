@@ -185,6 +185,18 @@ class Saves(unittest.TestCase):
         self.assertEqual(self.saved, [])
         self.assertIn("not saved", text)
 
+    def test_a_conversation_that_keeps_opening_loads_and_saves_nothing(self):
+        # 9 Dec: a load on top of an open conversation broke every force-greet until the game restarted
+        self.recipe(saves={GLADE: GLADE_RECIPE})
+        self.fake.answers["menu"] = lambda body: (200, {"messageBoxOpen": False,
+                                                        "openMenus": ["HUD Menu", "Dialogue Menu"]})
+        with mock.patch.object(ingame, "LOAD_CLOSE_WAIT", 0.2):
+            code, text = self.run_cli("test-save", "main-quest", GLADE, "--apply")
+        self.assertEqual(code, 1, text)
+        self.assertIn("a conversation keeps opening", text)
+        self.assertEqual(self.loads(), [])
+        self.assertEqual(self.saved, [])
+
     def test_a_save_that_never_appears_is_said(self):
         self.recipe(saves={GLADE: GLADE_RECIPE})
         self.write_save = False

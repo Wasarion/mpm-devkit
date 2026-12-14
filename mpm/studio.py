@@ -4,6 +4,8 @@ It's served by Python itself (http.server, no installs), only on this PC (127.0.
 only reads: it never changes a file and never starts a program. It shows
     - which of our programs are open (the game, MO2, the Creation Kit, xEdit) and whether
       Papyrus logging is on;
+    - who has the lock for the game, the Creation Kit or xEdit (mpm/lock.py), or that it's free.
+      It only asks, as `mpm lock status` does: the lock is never taken or released from here;
     - a run that's going right now, with its output as it's printed (from the journal);
     - the journal: the latest runs and what came of them (click one for all it printed);
     - each mod in the moth-priest-mods clone: its version, the release checks, its plugins
@@ -12,24 +14,33 @@ only reads: it never changes a file and never starts a program. It shows
     - each mod's newest `mpm test` run: its tests, their steps, where one failed, its
       screenshots (from the run's results.json, see mpm/testrun.py), also while it runs;
     - each mod's dialogue written as text: its topics and lines, which have a voice file,
-      and each line's test and its last result (mpm/dialogue_state.py).
+      and each line's test and its last result (mpm/dialogue_state.py);
+    - the quest doctor: a button for each mod whose plugin is there as Spriggit text. A click runs
+      `mpm quest-doctor <mod>` inside the studio and shows its report as text. It only reads, like
+      the command (mpm/quest_doctor.py), and it's the one thing the page runs;
+    - the snapshots `mpm snapshot take` kept (their names and when). Taking one stays a command.
 The page (studio_page.html) asks for these as JSON every few seconds:
-    /api/live   programs, running runs, journal, Papyrus (cheap: every 2 s)
+    /api/live   programs, the lock, running runs, journal, Papyrus, snapshots (cheap: every 2 s)
     /api/mods   the mods and their checks (slower: every 30 s)
     /api/dialogue   each mod's dialogue text: topics, lines, voice files, tests (every 10 s)
     /api/setup  what mpm doctor finds on this PC, and which commands can run (every 5 minutes)
     /api/run?id=<id>   everything one run printed (only ids the journal knows)
+    /api/quest-doctor?mod=<mod>[&quest=<editor ID>]   the quest doctor's report, as text (only mods of the repo)
     /api/shot?mod=<mod>&run=<run>&name=<name>   a test run's screenshot (only ones its results list)
 """
+import argparse
 import dataclasses
+import io
 import json
 import os
 import threading
 import time
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, build, dialogue_state, doctor, journal, papyrus_log, plugin, programs, release, testrun, xedit
+from . import VERSION, build, dialogue_state, doctor, journal, lock, papyrus_log, plugin, programs, release, testrun, xedit
+from .commands import quest_doctor as doctor_command
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
 HOST = "127.0.0.1"          # this PC only: nothing on the network can see the page
@@ -43,6 +54,8 @@ DIALOGUE_SECONDS = 8
 SCRIPTS_SECONDS = 60
 SETUP_SECONDS = 300         # doctor runs programs (dotnet, Spriggit, PowerShell): not too often
 MO2_EXE = "ModOrganizer.exe"
+SNAPSHOTS = "snapshots"     # in the builds folder: where `mpm snapshot take` keeps them (mpm/commands/snapshot.py)
+GAME_RUNS = ("test", "test-save")   # runs that act on the game: the quest doctor waits until they have ended
 PICTURES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp"}
 
 
@@ -89,6 +102,54 @@ def _plugins(folder: str) -> list:
     return found
 
 
+def _since(moment: float, now: float) -> str:
+    """'14:02', or '13 Dec 14:02' when that was another day."""
+    then = time.localtime(moment)
+    if then[:3] == time.localtime(now)[:3]:
+        return time.strftime("%H:%M", then)
+    return f"{then.tm_mday} " + time.strftime("%b %H:%M", then)
+
+
+def lock_state(ledger, now: float) -> dict:
+    """Who has the lock for the game, the Creation Kit or xEdit (mpm/lock.py), as `mpm lock status` says it.
+    It only asks: nothing is taken or released here. "state" is free, held, stale (its owner forgot it,
+    anyone may release it) or unknown (the lock file can't be read: that is never shown as free).
+    "text" is the short line both windows show; "detail" is the longer one."""
+    try:
+        status = ledger.status()
+    except (lock.LedgerError, OSError) as e:
+        return {"state": "unknown", "text": "can't be read", "detail": str(e)}
+    waiting = [f"{t.get('owner')} (for the {lock.RUNS_WORDS.get(t.get('runs'), t.get('runs'))})" for t in status["queue"]]
+    queue = f" · {len(waiting)} waiting" if waiting else ""
+    waits = " Waiting: " + ", ".join(waiting) + "." if waiting else ""
+    holder = status["holder"]
+    if not holder:
+        return {"state": "free", "text": "free" + queue,
+                "detail": "Nobody has the lock for the game, the Creation Kit or xEdit." + waits}
+    what = lock.RUNS_WORDS.get(holder.get("runs"), holder.get("runs"))
+    since = _since(float(holder.get("taken") or now), now)
+    stale = status["stale"] == ""       # '' = no reason why it isn't stale
+    why = "Stale: anyone may release it (py mpm.py lock release-stale)." if stale else f"Not stale: {status['stale']}."
+    return {"state": "stale" if stale else "held", "owner": holder.get("owner"), "for": what, "since": since,
+            "text": f"{holder.get('owner')}, for the {what} since {since}" + (" (stale)" if stale else "") + queue,
+            "detail": lock.describe(holder, now) + ". " + why + waits}
+
+
+def snapshots_taken(builds: str) -> list:
+    """The snapshots `mpm snapshot take` kept, newest first: each one's name and when its file was written."""
+    folder = os.path.join(builds, SNAPSHOTS)
+    found = []
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if not name.lower().endswith(".json"):
+            continue
+        try:
+            found.append((os.path.getmtime(os.path.join(folder, name)), name[:-len(".json")]))
+        except OSError:         # taken away just now
+            continue
+    return [{"name": name, "taken": time.strftime("%Y-%m-%d %H:%M", time.localtime(at))}
+            for at, name in sorted(found, reverse=True)]
+
+
 def _tail(path: str, lines: int) -> str:
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -99,14 +160,16 @@ def _tail(path: str, lines: int) -> str:
 
 class Studio:
     """What the page shows, read fresh (or from a short cache) on each request.
-    log_path and running can be swapped in the tests."""
+    log_path, running and ledger (the game/CK/xEdit lock) can be swapped in the tests."""
 
-    def __init__(self, cfg, log_path=papyrus_log.log_path, running=None):
+    def __init__(self, cfg, log_path=papyrus_log.log_path, running=None, ledger=None):
         self.cfg = cfg
         self.log_path = log_path
         self.running = running or programs.running
+        self.ledger = ledger or lock.Ledger(lock.folder(cfg))
         self._lock = threading.Lock()
         self._cache = {}
+        self._asking = threading.Lock()     # one quest doctor at a time (see quest_doctor)
 
     def _cached(self, key, seconds, make):
         with self._lock:
@@ -161,7 +224,44 @@ class Studio:
         entries = [dict(e, what=journal.what_ran(e)) for e in journal.read(folder, JOURNAL_ENTRIES)] if folder else []
         return {"kit": VERSION, "journal_dir": folder, "mods_repo": self.cfg.mods_repo,
                 "pc": self.pc(), "running": running, "journal": entries, "papyrus": self.papyrus(),
-                "tests": testrun.latest(build.builds_dir(self.cfg))}
+                "tests": testrun.latest(build.builds_dir(self.cfg)),
+                "lock": self._cached("lock", PC_SECONDS, lambda: lock_state(self.ledger, now)),
+                "snapshots": snapshots_taken(build.builds_dir(self.cfg)),
+                "doctor_mods": self.doctor_mods()}
+
+    def doctor_mods(self) -> list:
+        """The mods of the repo the quest doctor can be asked about: the ones whose plugin is there as
+        Spriggit text (<mod>/source/spriggit/<plugin>/, from `mpm spriggit save`)."""
+        repo = self.cfg.mods_repo
+        found = []
+        for name in sorted(os.listdir(repo)) if repo and os.path.isdir(repo) else []:
+            text = os.path.join(repo, name, "source", "spriggit")
+            if name.startswith(".") or not os.path.isdir(os.path.join(repo, name, "mod")) or not os.path.isdir(text):
+                continue
+            if any(os.path.isdir(os.path.join(text, plugin_name)) for plugin_name in os.listdir(text)):
+                found.append(name)
+        return found
+
+    def quest_doctor(self, mod: str, quest: str = ""):
+        """What `mpm quest-doctor <mod> [--quest <quest>]` prints, for a mod doctor_mods() lists; else None.
+        It only reads, like the command: the plugin's Spriggit text, and the running game through DevBench
+        (see mpm/quest_doctor.py). It isn't written in the journal. While `mpm test` or `mpm test-save`
+        drives the game it refuses, so its questions to the game can't get in a test's way."""
+        if mod not in self.doctor_mods():
+            return None
+        folder = self.cfg.journal
+        busy = [m for m in journal.running(folder) if m.get("command") in GAME_RUNS] if folder else []
+        if busy:
+            return (f"Refused: {journal.what_ran(busy[0])} is running in the game right now. Ask the quest doctor "
+                    "again when it has ended.\n(If that run was killed and isn't going any more, ask in PowerShell: "
+                    f"py mpm.py quest-doctor {mod})")
+        args = argparse.Namespace(mod=os.path.join(self.cfg.mods_repo, mod), quest=quest or None, plugin=None)
+        printed = io.StringIO()
+        # The command prints its report. redirect_stdout catches what is printed anywhere in this program,
+        # so only one doctor is asked at a time: two at once would mix their reports.
+        with self._asking, redirect_stdout(printed):
+            doctor_command.run(args, self.cfg)
+        return printed.getvalue()
 
     def picture(self, mod: str, run: str, name: str):
         """(bytes, content type) of a screenshot a test run lists; else None."""
@@ -250,6 +350,13 @@ def make_server(studio: Studio, port: int, host: str = HOST):
                     text = studio.run_output(parse_qs(url.query).get("id", [""])[0])
                     if text is None:
                         self._send(404, b"No such run.", "text/plain; charset=utf-8")
+                    else:
+                        self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
+                elif url.path == "/api/quest-doctor":
+                    q = parse_qs(url.query)
+                    text = studio.quest_doctor(q.get("mod", [""])[0], q.get("quest", [""])[0])
+                    if text is None:
+                        self._send(404, b"No such mod with its plugin as Spriggit text.", "text/plain; charset=utf-8")
                     else:
                         self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
                 else:

@@ -560,7 +560,8 @@ class GateTests(unittest.TestCase):
         listed = []
 
         def answer(name, body, original=self.fake.answer):
-            if name == "menu" and body.get("action") == "list":
+            # the game asks its question once the load is sent (load_save looks at the menus before it too)
+            if name == "menu" and body.get("action") == "list" and self.fake.sent("game"):
                 listed.append(1)
                 if len(listed) == 1:
                     return 200, {"openMenus": self.fake.open_menus, "messageBoxOpen": True}
@@ -575,6 +576,44 @@ class GateTests(unittest.TestCase):
         accepted = [b for b in self.fake.sent("menu") if b.get("action") == "accept"]
         self.assertEqual(accepted, [{"action": "accept", "index": 0}])
         self.assertEqual(len(self.fake.sent("console")), 1)      # epc, once the game is free
+
+    def loads_at_once(self, answer_more):
+        """load_save with the gate on: the game is busy until the load is sent, then free."""
+        def answer(name, body, original=self.fake.answer):
+            if name == "game" and body.get("action") == "load":
+                self.fake.blocked_by, self.fake.open_menus = [], ["HUD Menu"]
+                self.fake.paused, self.fake.frame = False, 100
+            answer_more(name, body)
+            return original(name, body)
+        self.fake.answer = answer
+        self.db.gate.wait = 0.4         # a call that waited at the gate would stop here with Busy
+        with mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.2):
+            shown = ingame.load_save(self.db, "MPM_C-Glade")
+        self.assertEqual(self.said, [])
+        self.assertEqual(len(self.fake.sent("game")), 1)
+        return shown
+
+    def test_a_conversation_is_closed_before_a_load_without_waiting(self):
+        # the Dialogue Menu makes the game "busy": looking, closing it and loading must not wait for it to go
+        self.fake.blocked_by = ["Dialogue Menu"]
+        self.fake.open_menus = ["HUD Menu", "Dialogue Menu", "Cursor Menu"]
+
+        def close(name, body):
+            if name == "menu" and body.get("action") == "close":
+                self.fake.blocked_by, self.fake.open_menus = [], ["HUD Menu"]
+        self.loads_at_once(close)
+        closes = [b for b in self.fake.sent("menu") if b.get("action") == "close"]
+        self.assertEqual(closes, [{"action": "close", "name": "Dialogue Menu"}])
+        order = [(n, b.get("action")) for n, b in self.fake.calls]
+        self.assertLess(order.index(("menu", "close")), order.index(("game", "load")))
+
+    def test_a_load_from_the_main_menu_still_goes_at_once(self):
+        # no save loaded yet: frames don't advance, the Main Menu is "blocking", and nothing is closed
+        self.fake.blocked_by = ["Main Menu"]
+        self.fake.open_menus = ["Main Menu", "Mist Menu", "Cursor Menu"]
+        self.fake.paused, self.fake.frame = True, -1
+        self.loads_at_once(lambda name, body: None)
+        self.assertEqual([b for b in self.fake.sent("menu") if b.get("action") == "close"], [])
 
     # --- checks that need a newer DevBench are skipped, and said once ------------------------------
     def test_a_devbench_without_a_frame_counter_or_kill_move_answer(self):

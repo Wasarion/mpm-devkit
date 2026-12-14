@@ -14,16 +14,18 @@ What one holds (JSON, schema 1):
         stages_done          {"10": true, "58": false}: Quest.GetStageDone for each stage asked for
         objectives           {"10": "completed", "20": "shown"}: from DevBench's journal (inspect quests),
                              found by the quest's form ID (Form.GetFormID); only the objectives the journal has
-        aliases              {"Courier": "'Jonna' (0001AA62)", "Book": ""} ("" = empty), read from the console's
-                             sqv; None when its answer had no alias list the kit could read
+        aliases              {"Courier": "'Jonna' (0001AA62)", "Book": ""}: who fills each, as the console's sqv
+                             wrote it ("" = empty, None = the kit can't tell for that alias); None for the
+                             whole list when sqv's answer had none the kit could read. Read by mpm/sqv.py
     items       the player's inventory (inspect inventory): {form ID: {"name", "count"}}
     effects     the player's active magic effects (inspect effects): {"spell / effect": how many}
 
 Which readings were seen in the game: GetStage and GetStageDone (the "stage" test step, 8 Dec); IsRunning,
 IsCompleted and menu list's "Loading Menu" (the tests made from stages.md and loading test saves). Not yet:
 the inspect quests/inventory/effects answers (their fields are from DevBench's own description of the tool),
-GetFormID matched against the journal's form IDs, the layout of sqv's alias lines (read loosely here), and
-/api/health's "lastLifecycle".
+GetFormID matched against the journal's form IDs, the layout of sqv's alias lines (read loosely, by
+mpm/sqv.py), and /api/health's "lastLifecycle". So that the first run in the game shows sqv's real layout,
+its raw lines are kept next to each snapshot, as "<snapshot> sqv <quest>.txt" (keep_sqv).
 
 In a test (mod.json), a "snapshot" step takes one, and one with "since" compares it with an earlier one:
     {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}}
@@ -43,6 +45,8 @@ import os
 import re
 import time
 
+from . import sqv
+
 SCHEMA = 1
 READ_TOOLS = {"inspect", "papyrus", "menu", "console"}
 READ_FUNCTIONS = {"GetStage", "GetStageDone", "IsRunning", "IsCompleted", "GetFormID"}
@@ -51,7 +55,6 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$")
 STEP_KEYS = {"snapshot", "quests", "since", "changes", "only"}
 # the game's objective states (CommonLibSSE's QUEST_OBJECTIVE_STATE), when DevBench gives a number
 OBJECTIVE_STATES = {0: "dormant", 1: "shown", 2: "completed", 3: "completed", 4: "failed", 5: "failed"}
-EMPTY_ALIAS = re.compile(r"^\(?\s*(none|empty|null|<none>)?\s*\)?$", re.I)
 
 
 class Problem(Exception):
@@ -127,27 +130,16 @@ def _objective_state(state) -> str:
 
 
 def parse_aliases(lines: list):
-    """The aliases in sqv's answer: {name: who fills it, "" if nobody}; None if it lists none the kit can read.
-    Read loosely: the lines after a heading with "alias" in it, each with the alias's 'name' and, after
-    "->", who fills it. (The exact layout of sqv in Skyrim SE hasn't been seen by the kit yet.)"""
-    found, inside, heading = {}, False, False
-    for line in lines or []:
-        text = str(line).strip()
-        if text.startswith("---"):
-            inside = "alias" in text.lower()
-            heading = heading or inside
-            continue
-        if not inside:
-            continue
-        m = re.match(r"^[^']*'([^']+)'\s*(?:->\s*(.*))?$", text)
-        if not m:
-            continue
-        who = (m.group(2) or "").strip()
-        found[m.group(1)] = "" if EMPTY_ALIAS.match(who) else who
-    return found if heading else None
+    """The aliases in sqv's answer: {name: who fills it, as sqv wrote it; "" if nobody; None if the kit can't
+    tell for that alias}. None if the answer lists no alias the kit can read. The reading is mpm/sqv.py's
+    (the layout of sqv in Skyrim SE hasn't been seen by the kit yet)."""
+    found = sqv.read_aliases(lines)
+    if found is None:
+        return None
+    return {a.name: "" if a.state == sqv.EMPTY else (a.text or None) for a in found}
 
 
-def _quest(db, quest: str, stages: list, journal: dict) -> dict:
+def _quest(db, quest: str, stages: list, journal: dict, raw: dict) -> dict:
     form = _as_int(_quest_call(db, quest, "GetFormID"))
     entry = journal.get(form) if form is not None else None
     objectives = {}
@@ -155,13 +147,13 @@ def _quest(db, quest: str, stages: list, journal: dict) -> dict:
         index = o.get("index") if isinstance(o, dict) else None
         if isinstance(index, int) and not isinstance(index, bool):
             objectives[str(index)] = _objective_state(o.get("state"))
-    sqv = _read(db, "console", {"command": f"sqv {quest}", "capture": True}).get("lines") or []
+    raw[quest] = _read(db, "console", {"command": f"sqv {quest}", "capture": True})
     return {"running": _quest_call(db, quest, "IsRunning") is True,
             "completed": _quest_call(db, quest, "IsCompleted") is True,
             "stage": _quest_call(db, quest, "GetStage"),
             "stages_done": {str(s): _quest_call(db, quest, "GetStageDone", s) is True for s in stages},
             "objectives": objectives,
-            "aliases": parse_aliases(sqv)}
+            "aliases": parse_aliases(raw[quest])}
 
 
 def _name(value) -> str:
@@ -170,16 +162,19 @@ def _name(value) -> str:
     return str(value) if value not in (None, "") else "?"
 
 
-def take(db, quests: dict) -> dict:
+def take(db, quests: dict, raw: dict = None) -> dict:
     """A snapshot of the quests ({quest: [stages to check as done]}), the player's items and effects.
-    Raises NotReady (and gives nothing back) when the game is loading, before or during it."""
+    Raises NotReady (and gives nothing back) when the game is loading, before or during it.
+    raw: a dict to put what the console answered to each quest's sqv in ({quest: DevBench's answer, with its
+    "lines"}), for keep_sqv."""
+    raw = {} if raw is None else raw
     pid = _settled(db, "at the start of")
     journal = {}
     for q in _read(db, "inspect", {"kind": "quests", "limit": 10000}).get("quests") or []:
         if isinstance(q, dict) and _as_int(q.get("formId")) is not None:
             journal[_as_int(q["formId"])] = q
     snap = {"schema": SCHEMA, "taken": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "quests": {quest: _quest(db, quest, stages, journal) for quest, stages in quests.items()},
+            "quests": {quest: _quest(db, quest, stages, journal, raw) for quest, stages in quests.items()},
             "items": {}, "effects": {}}
     for item in _read(db, "inspect", {"kind": "inventory", "limit": 100000}).get("items") or []:
         if isinstance(item, dict) and item.get("formId") is not None:
@@ -234,7 +229,11 @@ def _quest_diff(name: str, a: dict, b: dict) -> list:
             was, now = al_a.get(alias, ""), al_b.get(alias, "")
             if was == now:
                 continue
-            if not now:
+            if now is None:         # None: the kit couldn't tell from sqv's line, so not "cleared" or "filled"
+                say(f"{name}: alias {alias} can't be read now (was {was or 'empty'})")
+            elif was is None:
+                say(f"{name}: alias {alias} couldn't be read before (now {now or 'empty'})")
+            elif not now:
                 say(f"{name}: alias {alias} cleared (was {was})")
             elif not was:
                 say(f"{name}: alias {alias} filled: {now}")
@@ -301,6 +300,19 @@ def save(snap: dict, path: str, force: bool = False) -> None:
     with open(part, "w", encoding="utf-8") as f:
         json.dump(snap, f, ensure_ascii=False, indent=1)
     os.replace(part, path)      # never a half-written snapshot
+
+
+def keep_sqv(raw: dict, snap: dict, path: str, told=()) -> list:
+    """Keeps each quest's sqv lines, as the console gave them (raw, from take), next to the snapshot at path
+    (its .json): "<snapshot> sqv <quest>.txt". The kit hasn't seen sqv's real layout yet; these files show it.
+    Returns what to tell: a line for each quest with no alias the kit could read in the answer (not for the
+    quests in told: that was said already)."""
+    notes = []
+    for quest, answer in raw.items():
+        kept = sqv.keep(answer, path.removesuffix(".json") + " " + sqv.file_name(quest))
+        if snap["quests"][quest]["aliases"] is None and quest not in told:
+            notes.append(sqv.note(quest, answer, kept))
+    return notes
 
 
 def load(path: str) -> dict:
@@ -372,22 +384,28 @@ def check_order(test: str, steps: list, bad) -> None:
 
 def step(db, step: dict, taken: dict, out_dir: str) -> str:
     """Runs a "snapshot" step (its forms already filled in): takes it, keeps it with the test's results
-    ("snapshot <name>.json", and "snapshot <name>.txt" for what changed), and checks the changes.
+    ("snapshot <name>.json", "snapshot <name>.txt" for what changed, and "snapshot <name> sqv <quest>.txt"
+    for the console's raw sqv lines), and checks the changes.
     Raises Problem when the changes aren't as expected or the snapshot couldn't be taken."""
     name = step["snapshot"]
     earlier = taken.get(step.get("since")) if "since" in step else None
     quests = quests_of(step["quests"]) if step.get("quests") else \
         {q: sorted(int(s) for s in v.get("stages_done", {})) for q, v in earlier["quests"].items()}
-    snap = take(db, quests)
+    raw = {}
+    snap = take(db, quests, raw)
+    # said once in a test: not again for a quest whose aliases an earlier snapshot couldn't read either
+    told = {q for s in taken.values() for q, v in s["quests"].items() if v.get("aliases") is None}
     taken[name] = snap
-    save(snap, os.path.join(out_dir, f"snapshot {name}.json"), force=True)
+    path = os.path.join(out_dir, f"snapshot {name}.json")
+    save(snap, path, force=True)
+    notes = "".join(f"; {note}" for note in keep_sqv(raw, snap, path, told))
     if earlier is None:
-        return f"snapshot '{name}' taken"
+        return f"snapshot '{name}' taken{notes}"
     lines = diff(earlier, snap)
     with open(os.path.join(out_dir, f"snapshot {name}.txt"), "w", encoding="utf-8") as f:
         f.write(f"Changes since '{step['since']}':\n" + ("".join(f"  {l}\n" for l in lines) or "  nothing\n"))
     shown = f"snapshot '{name}' since '{step['since']}': " + ("; ".join(lines) or "nothing changed")
     problems = unexpected(lines, step.get("changes", []), step.get("only", False))
     if problems:
-        raise Problem(f"{shown}. Not as expected: " + "; ".join(problems))
-    return shown + "  ok" if "changes" in step or "only" in step else shown
+        raise Problem(f"{shown}. Not as expected: " + "; ".join(problems) + notes)
+    return (shown + "  ok" if "changes" in step or "only" in step else shown) + notes

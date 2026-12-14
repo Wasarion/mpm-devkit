@@ -11,9 +11,13 @@ and shows only what matters at a glance:
       run, the test and step they're on (from its results.json, see mpm/testrun.py);
     - our Papyrus errors and warnings, with the latest one;
     - which of our programs are open;
+    - who has the lock for the game, the Creation Kit or xEdit (`mpm lock`), or that it's free;
+    - a line "Quest doctor, snapshots ›" (with how many snapshots were taken, and the newest): click
+      it for the studio page at that part, where the quest doctor can be asked about a mod;
     - buttons: open the full studio page, open it at the journal (every run, and all it printed),
       check again.
-It only reads, the same as `mpm studio`. It's Python's own Tkinter: no installs.
+It only reads, the same as `mpm studio`: the lock is never taken or released from here.
+It's Python's own Tkinter: no installs.
 
 It opens in the top-left corner (or the corner you choose), with the Moth Priest moth in its
 title bar. Only one is open at a time: starting it again brings the open one to the front.
@@ -48,6 +52,8 @@ MARGIN, TASKBAR = 16, 64            # from the screen's edges; room for the Wind
 MIN_HEIGHT = 160                    # the shortest you can make it by hand
 MOST_PROBLEMS = 6
 JOURNAL_PART = "journal-box"        # the studio page's journal (its id in studio_page.html)
+TOOLS_PART = "tools-box"            # the studio page's quest doctor and snapshots
+LOCK_STATUS = {"free": "info", "held": "busy"}      # any other state (stale, unknown) is worth a look: "warn"
 PORT = 8472                         # the open window listens here, so a second start can bring it forward
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 DEFAULT_WHERE = "top-left"
@@ -143,6 +149,14 @@ def view(live: dict, checks) -> dict:
     if pc.get("papyrus_logging") == "on":
         on.append("Papyrus log on")
     v["programs_on"] = "Open: " + (", ".join(on) if on else "none of our programs")
+
+    lock = live.get("lock") or {}       # who has the game/CK/xEdit lock, as the studio words it
+    v["lock"] = f"Lock: {lock.get('text', '?')}" if lock else ""
+    v["lock_status"] = LOCK_STATUS.get(lock.get("state"), "warn") if lock else "info"
+
+    taken = live.get("snapshots") or []     # newest first
+    newest = f" ({len(taken)}, newest '{taken[0].get('name')}' {(taken[0].get('taken') or '')[11:16]})" if taken else ""
+    v["tools"] = f"Quest doctor, snapshots{newest} ›"
     return v
 
 
@@ -312,6 +326,9 @@ class CornerWindow:
         self.studio_server = None
         self._live, self._checks = None, None
         self._build()
+        # Let Windows give the empty window its first size now. Left for later, that size would come in
+        # after the first show() and look like a height you chose by hand (see _resized).
+        self.root.update()
         if start_threads:
             threading.Thread(target=self._work, daemon=True).start()
             self.root.after(300, self._poll)
@@ -372,6 +389,12 @@ class CornerWindow:
         self.papyrus_last.pack(fill="x")
         self.programs = self._label(box, size=8, color=MUTED)
         self.programs.pack(fill="x", pady=(6, 0))
+        self.lock = self._label(box, size=8, color=MUTED)
+        self.lock.pack(fill="x")
+        self.tools = self._label(box, size=8, color=STATUS["busy"])     # a line you can click, like a link
+        self.tools.configure(cursor="hand2")
+        self.tools.bind("<Button-1>", lambda event: self.open_tools())
+        self.tools.pack(fill="x", pady=(6, 0))
         style = dict(bg=LINE, fg=FG, activebackground="#46453f", activeforeground=FG, relief="flat",
                      font=("Segoe UI", 8), padx=8, pady=2, cursor="hand2")
         tk.Button(buttons, text="Open studio", command=self.open_studio, **style).pack(side="left")
@@ -403,6 +426,8 @@ class CornerWindow:
         self.papyrus.configure(text=v["papyrus"])
         self.papyrus_last.configure(text=v["papyrus_last"])
         self.programs.configure(text=v["programs_on"])
+        self.lock.configure(text=v["lock"], fg=MUTED if v["lock_status"] == "info" else STATUS[v["lock_status"]])
+        self.tools.configure(text=v["tools"])
         self._place()
 
     def _place(self):
@@ -508,6 +533,10 @@ class CornerWindow:
     def open_journal(self):
         """The studio page at its journal: the latest runs; click one to see all it printed."""
         self.open_studio(JOURNAL_PART)
+
+    def open_tools(self):
+        """The studio page at its quest doctor and snapshots."""
+        self.open_studio(TOOLS_PART)
 
     # --- news, in the background ----------------------------------------------------------------
     def _work(self):

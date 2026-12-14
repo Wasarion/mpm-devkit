@@ -16,11 +16,14 @@ sit doesn't start a scene line.
 It only reads. The game is asked with Papyrus functions that only read (Quest.IsRunning, GetStageDone,
 IsObjectiveDisplayed, Scene.IsPlaying, IsActionComplete, Actor.GetSitState...), DevBench's inspect, and the
 console's `sqv <quest>` (ShowQuestVars: it prints the quest's aliases and who fills them; Papyrus has no way
-to reach an alias from outside the quest). Nothing is set, started, stopped or saved, and no file is written.
+to reach an alias from outside the quest). Nothing is set, started, stopped or saved. The one file it writes
+is its own note: what the console answered to sqv, as builds\\quest-doctor\\sqv <quest>.txt (the latest answer
+replaces the one before).
 
 What can't be read: the phase a scene is in (Papyrus has no function for it): the phase that waits is worked
 out from the actions done; and how `sqv` writes its lines is the game's own and wasn't captured through
-DevBench yet: an alias whose line can't be found or read is said to be "can't tell".
+DevBench yet: an alias whose line can't be found or read is said to be "can't tell". The lines are read by
+mpm/sqv.py (the same reader as the snapshots'), and the raw lines are kept so the real layout can be seen.
 
 Ideas from the quest-doctor skill of WingedGuardian's skyrim-ai-assistant-toolkit (v4.5.0, MIT License,
 https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit): compare what the plugins define with what the
@@ -31,12 +34,10 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from . import ingame
+from . import ingame, sqv
 from . import plugin_lines as text_of
 
 SITTING = {2: "about to sit down", 3: "sitting (furniture)", 4: "getting up from furniture"}
-HEX8 = re.compile(r"(?<![0-9A-Za-z])(?:0x)?([0-9A-Fa-f]{8})(?![0-9A-Za-z])")
-EMPTY = re.compile(r"(?<![A-Za-z])(none|empty)(?![A-Za-z])", re.I)
 
 
 # --- what the plugin says ----------------------------------------------------------------------------------
@@ -407,6 +408,8 @@ class Live:
     scenes: dict = field(default_factory=dict)          # edid -> (playing, {actions done})
     actors: dict = field(default_factory=dict)          # alias ID -> ActorState
     unread: list = field(default_factory=list)
+    sqv: object = None                                  # DevBench's answer to sqv (its "lines"); None: none came
+    said: dict = field(default_factory=dict)            # alias ID -> what sqv wrote, for a line we can't read
 
 
 class Reader:
@@ -425,20 +428,18 @@ class Reader:
             return UNREAD
 
 
+def _fill(alias) -> tuple:
+    """An alias as mpm/sqv.py read it (None: not in sqv's lines) as ("filled", "0x...") or (state, None)."""
+    if alias is None:
+        return sqv.UNKNOWN, None
+    return alias.state, alias.form_id or None
+
+
 def alias_fill(lines: list, name: str) -> tuple:
     """From the console's sqv lines: ("filled", "0x..."), ("empty", None) or ("unknown", None) for an alias.
-    The first line that has the alias's name as a whole word decides: a form ID on it (8 hex digits) is the
-    reference that fills it; "NONE" or "empty" means empty."""
-    word = re.compile(rf"(?<![\w]){re.escape(name)}(?![\w])")
-    for line in lines or []:
-        if not isinstance(line, str) or not word.search(line):
-            continue
-        ids = HEX8.findall(line)
-        if ids:
-            return "filled", "0x" + ids[-1].upper()
-        if EMPTY.search(line):
-            return "empty", None
-    return "unknown", None
+    The lines are read by mpm/sqv.py: the alias's own line ("Name -> who") decides. A form ID after the arrow
+    (8 hex digits) is the reference that fills it; only "NONE" there means empty; anything else: unknown."""
+    return _fill(sqv.find(sqv.read_aliases(lines), name))
 
 
 def _actor(r: Reader, ref: str):
@@ -478,12 +479,15 @@ def read_live(db, q: Quest) -> Live:
         live.objectives[o.index] = (r.call("Quest", "IsObjectiveDisplayed", q.edid, o.index),
                                     r.call("Quest", "IsObjectiveCompleted", q.edid, o.index))
     try:
-        lines = db.tool("console", {"command": f"sqv {q.edid}", "capture": True}).get("lines") or []
+        live.sqv = db.tool("console", {"command": f"sqv {q.edid}", "capture": True})
     except ingame.Failed as e:
         r.unread.append(f"console sqv {q.edid}: {e}")
-        lines = []
+    found = sqv.read_aliases(live.sqv)
     for aid, a in q.aliases.items():
-        live.aliases[aid] = alias_fill(lines, a.name)
+        alias = sqv.find(found, a.name)
+        live.aliases[aid] = _fill(alias)
+        if alias and alias.state == sqv.UNKNOWN and alias.text:
+            live.said[aid] = alias.text
     for sc in q.scenes:
         playing = r.call("Scene", "IsPlaying", sc.edid)
         done = {act.index for act in sc.actions if playing is True and r.call("Scene", "IsActionComplete", sc.edid, act.index) is True}
@@ -501,7 +505,8 @@ def _yes(v) -> str:
     return "can't tell" if v is UNREAD else ("yes" if v else "no")
 
 
-def print_live(q: Quest, live: Live) -> None:
+def print_live(q: Quest, live: Live, raw_path: str = "") -> None:
+    """raw_path: where sqv's raw lines were kept (run does that), to point at when no alias could be read from them."""
     print("In the game")
     print(f"  Running: {_yes(live.running)}; completed: {_yes(live.completed)}; stage: "
           + ("can't tell" if live.stage is UNREAD else str(live.stage)))
@@ -516,8 +521,14 @@ def print_live(q: Quest, live: Live) -> None:
             print(f"  Alias {aid} {a.name}: {who}" + (f": {actor.words()}" if actor else ""))
         elif state == "empty":
             print(f"  Alias {aid} {a.name}: empty")
+        elif aid in live.said:
+            print(f"  Alias {aid} {a.name}: can't tell (sqv {q.edid} says: {live.said[aid]})")
         else:
             print(f"  Alias {aid} {a.name}: can't tell (not found in sqv {q.edid}'s lines)")
+    none_read = live.aliases and all(state == sqv.UNKNOWN for state, _ in live.aliases.values())
+    if none_read and raw_path:      # said once, not for each alias
+        note = sqv.note(q.edid, live.sqv, raw_path)
+        print("  " + note[:1].upper() + note[1:])
     for edid, (playing, done) in sorted(live.scenes.items()):
         print(f"  Scene {edid}: " + ("playing, actions done: " + (", ".join(map(str, sorted(done))) or "none")
                                      if playing is True else "can't tell" if playing is UNREAD else "not playing"))
@@ -655,9 +666,9 @@ def print_findings(findings: list) -> None:
         print(f"  {n}. {f.text}")
 
 
-def run(q: Quest, db) -> int:
+def run(q: Quest, db, keep_in: str = "") -> int:
     """Prints the plugin's part, then the game's and the findings. 0: nothing wrong found (or no game),
-    1: something found."""
+    1: something found. keep_in: the folder to keep the console's raw sqv lines in ("sqv <quest>.txt")."""
     print_plugin(q)
     print()
     try:
@@ -676,7 +687,10 @@ def run(q: Quest, db) -> int:
         print("The game runs, but no save is loaded: load a save, and run this again.")
         return 0
     live = read_live(db, q)
-    print_live(q, live)
+    raw_path = ""
+    if keep_in and live.sqv is not None:
+        raw_path = sqv.keep(live.sqv, os.path.join(keep_in, sqv.file_name(q.edid)))
+    print_live(q, live, raw_path)
     print()
     findings = diagnose(q, live)
     if not findings:

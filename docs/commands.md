@@ -79,9 +79,11 @@ A small dark window, with the Moth Priest moth in its title bar, that stays on t
 - the last run in the journal and what came of it;
 - the newest `test` run: "Tests: lamp-book 2/2 passed (21:30)", and the first test that failed with why. While `mpm test` runs, the line under the headline says which test and step it's on ("Test 1/2 'opens' · step 3/6: talk to {jonna}");
 - our Papyrus errors and warnings, with the latest one;
-- which of our programs are open.
+- which of our programs are open;
+- who has the [lock](#lock) for the game, the Creation Kit or xEdit: "Lock: free", or "Lock: dusk-wing session, for the game since 14:02" (purple). A lock its owner forgot says "(stale)" in yellow, and "· 1 waiting" when a session waits for its turn. The window only asks, as `lock status` does: it never takes or releases the lock;
+- a line you can click, "Quest doctor, snapshots ›": it opens the studio page at that part (`http://127.0.0.1:8471/#tools-box`), where you ask the [quest doctor](#quest-doctor) about a mod. When [snapshots](#snapshot) were taken, it says how many and the newest: "Quest doctor, snapshots (2, newest 'after' 14:30) ›".
 
-It asks for news every 2 seconds and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open); "Journal" opens it at its journal (`http://127.0.0.1:8471/#journal-box`). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+It asks for news every 2 seconds (the lock: every 5) and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open); "Journal" opens it at its journal (`http://127.0.0.1:8471/#journal-box`). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
 
 It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead). It's never taller than the screen. Drag its bottom edge to make it shorter and it keeps that height (also in `builds\corner.json`). When what it shows doesn't fit, a scrollbar shows on the right (the mouse wheel scrolls too), and the buttons stay at the bottom, always in sight.
 
@@ -101,12 +103,16 @@ py mpm.py studio --port 8480
 
 A page that shows what's going on while we make a mod, updated every 2 seconds:
 - which of our programs are open (the game, MO2, the Creation Kit, xEdit) and whether Papyrus logging is on;
+- who has the [lock](#lock) for the game, the Creation Kit or xEdit, at the top next to the programs: "lock: free", or "lock: dusk-wing session, for the game since 14:02" (the day too when that wasn't today). Hold the mouse over it for more: when it was last active, why it isn't stale, who waits. A lock its owner forgot turns yellow and says "(stale)", and the hint gives the command that releases it (`py mpm.py lock release-stale`). The page only asks, as `lock status` does, every 5 seconds: it never takes or releases the lock;
 - a run that's going right now (a long xEdit or voice run), with its output as it's printed;
 - the journal: the latest runs and what came of them; click one for everything it printed;
 - each mod in the moth-priest-mods clone (`"mods_repo"`): its version, the release checks (every 30 seconds), and its plugins: how much of the light range they use and the header's next object ID;
 - the Papyrus log's entries about our mods, as `papyrus-log show` finds them;
 - **Tests**: each mod's newest `test` run: each test passed or failed, its steps (a failed or running test shows them open), why one failed, and its screenshots (click one for the full picture). While `mpm test` runs, you see the step it's on;
 - **Dialogue**: for each mod with dialogue written as text (`dialogue/*.md`), its topics (a greeting shows as "Greeting") and lines: who says what, the note for the actor, when, then and the flags. Each response shows whether its voice file is in the mod ("♪ voice", "♪ no voice yet", or "not built yet" before `dialogue build --apply` gives it a name). Each line shows its test's last result (passed, failed with why, not run yet) or why it has no test. Topics with a failed test open by themselves; the ones you open stay open.
+- **Quest doctor and snapshots**:
+  - **Quest doctor**: a button for each mod whose plugin is in the repo as Spriggit text (`<mod>/source/spriggit/<plugin>/`, from `spriggit save`). Click one and the page runs [`quest-doctor <mod>`](#quest-doctor) and shows its report as text, the same as in PowerShell: what the plugin says, what the running game says, and what's wrong. Without the game it shows the plugin's part. It only reads, like the command. It's the one command the page runs. It's refused while `mpm test` or `mpm test-save` is driving the game (ask again when that has ended), and the report isn't written in the journal. When a plugin has several quests with stages, the report says so: use the command with `--quest` (or the page's address `/api/quest-doctor?mod=<mod>&quest=<editor ID>`).
+  - **Snapshots**: the [snapshots](#snapshot) you took with `snapshot take` (the files in `builds\snapshots`), newest first, each with when it was taken, and the two commands (take one, compare two). Taking one stays a command: it needs a name and the quests to read.
 - **Setup**: what `mpm doctor` finds on this PC (every 5 minutes): the things missing first, each with what it's for and the fix, which commands can run, and everything doctor looked at.
 
 It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
@@ -158,6 +164,7 @@ py mpm.py deploy <mods repo>\duskwing-moth --apply    # copies it
 py mpm.py pull <mods repo>\duskwing-moth              # shows what the CK changed in MO2
 py mpm.py pull <mods repo>\duskwing-moth --apply      # brings it into the repo (never commits)
 py mpm.py deploy <mods repo>\main-menu --to "[WIP] Moth Priest - Main Menu"    # a mod without a plugin
+py mpm.py deploy <mods repo>\duskwing-moth --apply --prune    # also moves files that are only in MO2 into the backup folder
 ```
 
 Each mod in the repo has a working copy in MO2, like `[WIP] Moth Priest - Duskwing Moth`, that is on in the Mod Dev profile only. `deploy` copies the repo's `mod` folder into it, to test what's in the repo in the game or the CK. `pull` brings it back: the Creation Kit saves into that MO2 mod, so this is how its work gets into the repo, where git shows what changed before you commit. For a plugin, `pull` also says what changed in words: masters the CK added, new and removed records (by object ID), the next object ID, and what `release --check` would say about it.
@@ -167,17 +174,18 @@ What keeps it safe:
 - Both only show what they would do, until `--apply`.
 - `deploy` never overwrites a file that was edited in MO2. A file there that differs from the repo, and isn't any version git has of it (a CK save, say), stops it: pull it first, or use `--force`. Every file it replaces is copied to `backups\` next to `mpm.py` first. It refuses while the game or the CK is open.
 - `pull` never replaces a repo file with changes that aren't committed (unless `--force`), and never commits. It refuses while the CK is open (a save could be half written).
-- Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied.
+- Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied. Only `deploy --apply --prune` takes files out of the MO2 mod, and it moves them into the backup folder (see [below](#files-that-are-only-in-the-mo2-mod)).
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
 
-After `deploy --apply` copies files, it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
-- `pull` leaves out what the mod's `mod.json` lists under `"pull"`: files the CK keeps putting into the `[WIP]` mod that the repo doesn't want, like its placeholder voices or an old script. They show as "left out", and are neither copied nor replaced:
+After `deploy --apply` copies files (or `--prune` moves some out), it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new and removed files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
+
+- `pull` leaves out what the mod's `mod.json` lists under `"pull"`: files that live in the `[WIP]` mod only, which the repo doesn't want, like the CK's placeholder voices or a script only used for testing. They show as "left out", and are neither copied nor replaced. `deploy` never calls them left over, and `--prune` never moves them:
 
   ```
-  {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_MQ_Quest_SetStageOnRead.pex", "Source/Scripts/MPM_MQ_Quest_SetStageOnRead.psc"]}}
+  {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_MQ_Test*.pex", "Source/Scripts/MPM_MQ_Test*.psc"]}}
   ```
 
-  Paths are inside the `mod` folder, in any case. A folder covers everything in it, and `*` stands for any text (`Scripts/MPM_Old*.pex`).
+  Paths are inside the `mod` folder, in any case. A folder covers everything in it, and `*` stands for any text (`Scripts/MPM_MQ_Test*.pex`). Don't list a script the repo removed here: that hides it from `deploy`, and the game goes on loading it. Move it out with `deploy --apply --prune` instead.
 - `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
 
 With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py deploy duskwing-moth`. A mod without a plugin (Main Menu, say) can have its MO2 mod named once in `mpm.local.json`, instead of `--to` / `--from` every time:
@@ -185,6 +193,20 @@ With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py d
 ```
 "mo2_mods": {"main-menu": "[WIP] Moth Priest - Main Menu"}
 ```
+
+### Files that are only in the MO2 mod
+
+`deploy` copies files into the MO2 mod and never removes one. So a file the repo has removed (an old script, say) stays in the MO2 mod from an earlier deploy, and the game still loads it. `deploy` lists these files, with or without `--apply`, as "only in MO2", and says which kind each is:
+
+- "no longer in the repo, git still has it": git knows this very file, so it was in the repo once (or it is on another branch) and the repo as it is now doesn't have it. It is left over.
+- "never in the repo": git has never had it. The Creation Kit may have made it, and it wasn't pulled yet. Pull first if so: `py mpm.py pull <mod>`.
+
+They are left alone, unless you add `--prune` to `--apply`. Then they are moved out of the MO2 mod into the same backup folder as the files `deploy` replaces (`backups\<date>-<time>-deploy-<mod>\`, at the same path as in the mod). Each is copied there and checked before it is removed from MO2. To put one back, copy it from there into the MO2 mod.
+
+- `--prune` without `--apply` changes nothing: it shows what would be moved.
+- `--prune` stops, and changes nothing at all, when one of the files was never in the repo: moving it could take away CK work that isn't in the repo yet. Pull first, or add `--force` to move those out too (they are in the backup folder like the rest). The preview ends with exit code 1 then, as it does for a file edited in MO2.
+- Never listed and never moved: MO2's `meta.ini`, the voices (everything under `Sound\Voice\`: stand-in voices stay on the PC, by rule), and what the mod's `mod.json` lists under `"pull"`: `"leave_out"` (above). `deploy` only counts them: "3 file(s) that live in MO2 only".
+- How `deploy` tells the two kinds apart: by git's history, the same way it tells an earlier deploy from a CK save. It doesn't go by the files' dates or by when the last deploy was: git's answer is exact (the very same file or not), and it needs no record of earlier deploys.
 
 ## `build`
 
@@ -446,6 +468,7 @@ Runs a mod's tests in the game while you have it open: start the game from MO2 (
 - While the tests run (and while `test-save` makes a save), the game keeps running when its window is in the background, so you can work in another window: without it Skyrim pauses, and lines and waits stall. DevBench sets the game's `bAlwaysActive` live (`Skyrim.ini` isn't changed), and the kit puts it back when the run ends, even after a failed test. An older DevBench without it still runs the tests; then keep the game's window in front.
 - `"test_save": "<a save's name>"` next to `"tests"` makes each test load that save first (from the Mod Dev profile's saves), then turn the controls on (`epc`). So every test finds the quest as the save has it: in a new game made with `coc` (8 Dec), our Run Once quest didn't start again after a test's `resetquest`, and every test after the first failed. The save is never changed. A save that needs a plugin that is off now stops at the game's "missing content" question: the kit answers No (never Yes, which opens the game's mod shop) and the test fails and says so. Afterwards it counts the errors from our mods that the Papyrus log gained during the tests (with Papyrus logging on: `py mpm.py papyrus-log on`).
 - `"save": "<a save's name>"` on one test makes that test start from its own save instead (a test at the Ancestor Glade needn't walk there from Morthal first).
+- Right before each load of a test save (here and in `test-save`), the kit looks at the open menus. **An open conversation is closed first.** On 9 Dec a test ended with someone's conversation open, the next test loaded its save on top of the open Dialogue Menu, and from then on every force-greet in that game session was broken (they walked up to about 300 units and never spoke) until the game was restarted. Someone with a force-greet package talks again a second or two after a goodbye, so the kit closes the Dialogue Menu and sends the load as soon as a look finds it gone; if it is still or again open after 2 s it closes it again, 5 times in all. Open even then, the test fails with `a conversation keeps opening ... Restart the game before testing on` and **no load is sent**. An open Tutorial Menu popup (it pauses the game) is closed the same way; if that one stays open, the test fails and says to close it in the game. No other menu is touched (the main menu, the pause menu, a message box), so a load from the main menu works as before. When it closed something, the load's line says so: `loaded the test save ... (closed first: Dialogue Menu)`. None of this waits at the safety gate (below): looking at the menus only reads, and closing a menu is on the gate's list. Not tried in the game yet.
 - `"test_files"` next to `"tests"` lists the files outside the repo the tests may change (an INI setting, a file in the Mod Dev profile, a mod's settings file the game writes). Each starts with a place on this PC: `{profile}` (Mod Dev's profile folder), `{game}`, `{data}` (the game's Data folder) or `{overwrite}` (MO2's overwrite), so no personal paths go in the mods repo:
 
   ```json
@@ -559,7 +582,7 @@ Supper at Solvig's, with these steps:
 - `"changes"`: each must be among what changed (whole words; case and `:` don't count, so `"stage 5 set"` doesn't match stage 58). `"only": true`: nothing else may change. `"changes": [], "only": true`: nothing may change at all. Without either, the step only writes down what changed.
 - What changed is written in plain words, one change a line: `MPM_MQ_Quest: stage 58 set and done (was at stage 20)`, `MPM_MQ_Quest: objective 58 shown`, `MPM_MQ_Quest: alias Courier filled: 'Jonna' (0001AA62)`, `item added: Dusk Letter x1`, `item Gold: 100 -> 90`, `effect gone: Moth Blessing / MPM_MothBlessingEffect`. An effect's time running down isn't a change.
 - It only reads: the game isn't saved or changed. While the game is loading, at its main menu or has no save loaded, the step fails instead of keeping half a snapshot.
-- Each snapshot is kept with the test's results, as `snapshot before.json`, and what changed as `snapshot after.txt`.
+- Each snapshot is kept with the test's results, as `snapshot before.json`, and what changed as `snapshot after.txt`. What the console answered to `sqv` for each quest is kept there too, as it came: `snapshot before sqv MPM_MQ_Quest.txt` (see [`snapshot`](#snapshot)).
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results, and the files in `"test_files"` are put back afterwards. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
@@ -587,6 +610,18 @@ py mpm.py snapshot diff before after                             # what changed,
 The same snapshot as the `snapshot` step in a [test](#test), taken by hand while you play: our quests (stage, running, completed, the stages you list done or not, objectives, aliases), the player's items and their active magic effects, read through DevBench. It only reads: the game isn't saved or changed. It needs MO2 on the Mod Dev profile and a save loaded, and is refused while the game is loading (also when a load starts while it is being taken: it never writes half a snapshot). A snapshot of the same name is never written over without `--force`. `--quest` can be given more than once.
 
 Which readings are seen in the game yet (14 Dec): the stage and stages done, running and completed are the same Papyrus calls as the `stage` step and the tests made from `stages.md`. Not yet seen in the game: the journal's objectives, the inventory and the effects (DevBench's `inspect` kinds `quests`, `inventory`, `effects`, as DevBench describes them), and the aliases, read from the console's `sqv`, whose layout is read loosely. If one of them reads wrong, the snapshot file shows it.
+
+**The aliases and `sqv`.** Papyrus can't reach a quest's aliases from outside the quest, so the kit asks the console `sqv <quest>` (ShowQuestVars) and reads its answer. One reader does that for snapshots and for [`quest-doctor`](#quest-doctor): `mpm/sqv.py`. The kit hasn't seen the game's real answer yet, so it reads loosely: a line with `->` is an alias line (`REF 'Luna' -> 'Luna' (FE046D64)`); a form ID after the arrow means filled, only `NONE` there means empty, and anything else is "can't tell", never a guessed "empty". In a snapshot an alias is who fills it as `sqv` wrote it, `""` when empty and `null` when the kit can't tell; a change to or from "can't tell" is written as `alias Courier can't be read now (was ...)`, not as cleared or filled.
+
+So that the first run in the game shows the real layout, the console's raw lines are kept each time, as they came:
+
+| Who asked | Where the raw lines are kept |
+|---|---|
+| `mpm snapshot take before` | `builds\snapshots\before sqv <quest>.txt`, next to `before.json` |
+| a `snapshot` step in a test | `snapshot before sqv <quest>.txt`, in the test's results folder |
+| `mpm quest-doctor` | `builds\quest-doctor\sqv <quest>.txt` (the latest answer replaces the one before) |
+
+When the console answered but the kit could read no alias in it, the output says so once: `the kit couldn't read the aliases from sqv MPM_MQ_Quest; the raw text is in ...`. When DevBench's answer had no lines at all, it says `the console gave no lines back for sqv MPM_MQ_Quest ...` instead, and the file shows DevBench's whole answer on one line (that the lines come back as `"lines"` isn't seen in the game yet either). To teach the reader a real layout: copy that file into `tests/sqv_samples/`, write a `.json` of the same name next to it with what it should read as (a list of `[alias, "filled" / "empty" / "unknown", form ID, who]`, or `null`), and the tests check it from then on (`tests/test_sqv.py`).
 
 The idea comes from `game_snapshot.py` in WingedGuardian's [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) (MIT License), written again for the kit.
 
@@ -619,9 +654,9 @@ Why a quest is stuck, won't start or shows no objective. It prints three parts:
 2. **What the game says**, through DevBench: running or completed, the stage, the stages done, the objectives shown, who fills each alias (from the console's `sqv <quest>`), each scene playing or not and which actions are done, and for each actor in an alias: sitting in furniture, talking with the player, in combat, disabled, dead, not loaded, and the package they run.
 3. **What's wrong, most likely first.** For example B5's stall (8 Dec): *scene MPM_MQ_DuskScene is running, phase 1 waits on Luna's line; Luna is sitting (furniture), and a seated actor in a Sandbox package doesn't start a scene line: give Luna a scene package that forbids sitting.* It also finds a quest that isn't running (and what should start it, and the aliases that must fill for it to start), a Run Once quest that stopped, an alias that isn't Optional but is empty, an objective shown with no marker (no target, or its target alias is empty), no objective shown at the stage, and the next stage and what sets it.
 
-It only reads: Papyrus functions that only read, DevBench's `inspect`, and `sqv`. It never sets a stage, starts or stops anything, saves, or writes a file. Without the game (or with no save loaded) it prints the plugin's part and says the game isn't running.
+It only reads: Papyrus functions that only read, DevBench's `inspect`, and `sqv`. It never sets a stage, starts or stops anything, or saves, and it changes no file of the mod. The one file it writes is its own note: what the console answered to `sqv`, as `builds\quest-doctor\sqv <quest>.txt` (see [the aliases and `sqv`](#snapshot)). Without the game (or with no save loaded) it prints the plugin's part and says the game isn't running, and keeps nothing.
 
-What it can't read: the phase a scene is in (Papyrus has no function for it; the waiting phase is worked out from the actions done), and an alias whose line it can't find in `sqv`'s output ("can't tell"). Exit codes: 0 nothing found wrong (or no game), 1 something found, 2 refused (no such mod or quest, no Spriggit text).
+What it can't read: the phase a scene is in (Papyrus has no function for it; the waiting phase is worked out from the actions done), and an alias whose line it can't find or read in `sqv`'s output ("can't tell": with what `sqv` wrote, when its line was found). When it could read no alias at all, it says so once, with where the raw text is. Exit codes: 0 nothing found wrong (or no game), 1 something found, 2 refused (no such mod or quest, no Spriggit text).
 
 The idea comes from the quest-doctor skill of [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) by WingedGuardian (MIT License): compare what the plugin defines with what the running game reports. Our own code.
 

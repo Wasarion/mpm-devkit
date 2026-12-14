@@ -1,0 +1,17 @@
+-- QUEST STATE ---------------------------
+Enabled? Yes
+State: Running
+Current stage: 20
+Priority: 60
+
+-- QUEST ALIASES -------------------------
+REF 'Luna' -> 'Luna' (FE046D64)
+REF 'Player' -> '' (00000014)
+REF 'Letter' -> NONE
+LOC 'Mill' -> 'Dusk Mill' (0001A26F)
+
+-- PAPYRUS SCRIPTS -----------------------
+Script: MPM_MQ_QuestScript
+  Luna = Alias Luna on quest MPM_MQ_Quest (05000D62)
+  Letter = None
+  ::DuskDone_var = False

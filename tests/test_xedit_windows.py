@@ -29,8 +29,9 @@ class Clock:
 
 @unittest.skipUnless(os.name == "nt", "Windows only")
 class Start(unittest.TestCase):
-    def run_start(self, pids_seen, wait=120):
-        """start() with SSEEdit's pids as Windows lists them, one list per look (the last one repeats)."""
+    def run_start(self, pids_seen, wait=120, through=None):
+        """start() with SSEEdit's pids as Windows lists them, one list per look (the last one repeats).
+        through: start_through() with this as what asks the open MO2, instead of start()."""
         looks = iter(pids_seen)
         last = []
 
@@ -44,7 +45,10 @@ class Start(unittest.TestCase):
                 mock.patch.object(xedit_windows.subprocess, "Popen") as popen, \
                 mock.patch.object(xedit_windows.time, "time", clock.time), \
                 mock.patch.object(xedit_windows.time, "sleep", clock.sleep):
-            found = xedit_windows.start(["ModOrganizer.exe", "run", "SSEEdit"], wait=wait)
+            if through:
+                found = xedit_windows.start_through(through, wait=wait)
+            else:
+                found = xedit_windows.start(["ModOrganizer.exe", "run", "SSEEdit"], wait=wait)
         return found, popen, clock
 
     def test_follows_the_new_sseedit(self):
@@ -60,6 +64,27 @@ class Start(unittest.TestCase):
 
     def test_none_when_none_starts_in_time(self):
         found, _, _ = self.run_start([[]], wait=3)
+        self.assertIsNone(found)
+
+    # Through the open MO2: MO2 is asked (no program is started from here) and says which process it started.
+
+    def test_through_mo2_follows_the_pid_mo2_gave_when_it_is_an_sseedit(self):
+        # two new SSEEdits at the same look (41 and 42): MO2 said which one is ours
+        found, popen, _ = self.run_start([[7], [7, 41, 42]], through=lambda: 42)
+        self.assertEqual(found.pid, 42)
+        popen.assert_not_called()
+
+    def test_through_mo2_a_pid_that_is_no_sseedit_is_not_followed(self):
+        # MO2 gave the pid of something else (a launcher, say): then it is the new SSEEdit, as before
+        found, _, _ = self.run_start([[7], [7], [7, 42]], through=lambda: 99)
+        self.assertEqual(found.pid, 42)
+
+    def test_through_mo2_without_a_pid_follows_the_new_sseedit(self):
+        found, _, _ = self.run_start([[], [42]], through=lambda: None)
+        self.assertEqual(found.pid, 42)
+
+    def test_through_mo2_an_sseedit_open_before_is_never_ours(self):
+        found, _, _ = self.run_start([[7]], wait=5, through=lambda: 7)
         self.assertIsNone(found)
 
 

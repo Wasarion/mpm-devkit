@@ -6,7 +6,11 @@ What a run does:
    are closed (the game holds plugins open; a CK save would overwrite xEdit's).
 2. Writes, in a run folder of its own: the script (from a template), and a plugin list with only the
    target and its masters, so xEdit never loads the profile's whole load order.
-3. Starts SSEEdit through MO2 (`ModOrganizer.exe -p "Mod Dev" run`), so it sees the profile's mods.
+3. Starts SSEEdit through MO2, so it sees the profile's mods:
+   - MO2 is open, with its Moth Priest plugin, on the Mod Dev profile: that MO2 is asked to start the
+     xEdit in its list of executables, with our arguments (open_mo2_entry; mpm/mo2live.py). MO2 stays open.
+   - MO2 is closed: `ModOrganizer.exe -p "Mod Dev" run` starts MO2 for it (mo2_command).
+   - MO2 is open on another profile, or can't be asked: refused. The kit never switches MO2's profile.
 4. Watches xEdit's windows. Only the dialogs in xedit_rules.json are answered. Any other window is
    captured (a .json with its texts and buttons, a .bmp picture) and the run stops: it is never clicked.
 5. Reads xEdit's Messages pane: "Aborted: Applying script" (script error) or "Error saving" stops the run.
@@ -39,7 +43,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
-from . import plugin
+from . import mo2live, plugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES_FILE = os.path.join(HERE, "xedit_rules.json")
@@ -285,13 +289,63 @@ def missing_masters(masters: list, profile: Profile) -> list:
 
 
 def mo2_blocker(running) -> str:
-    """Why xEdit can't be started through MO2 now, or ''. An MO2 that is already open takes over the
-    command (MO2's 'secondary process'), and then it may run in whatever profile that MO2 has open,
-    not Mod Dev. Seen 4 Dec 2026: the hand-over can also just fail."""
+    """Why xEdit can't be started with MO2's command line now, or ''. An MO2 that is already open
+    takes over the command (MO2's 'secondary process'), and then it may run in whatever profile that
+    MO2 has open, not Mod Dev. Seen 4 Dec 2026: the hand-over can also just fail. (An open MO2 that
+    has its Moth Priest plugin is asked through the plugin instead: see open_mo2_entry.)"""
     if running("ModOrganizer.exe"):
         return ("MO2 is open: close it first. An open MO2 takes over the start and could run xEdit in the "
                 "profile it has open instead of Mod Dev.")
     return ""
+
+
+AS_BEFORE = "close MO2 and run this again: mpm xedit then starts MO2 itself, on Mod Dev"
+
+
+def open_mo2_entry(link, xedit_exe: str, running, instance: str = "") -> str:
+    """How xEdit is going to be started. Returns
+    - the title of xEdit's entry in the open MO2's list of executables: that MO2 is asked to start it;
+    - "" when MO2 is closed: MO2 is started for it, as before (mo2_command).
+    Refused when MO2 is open but can't do it: its Moth Priest plugin doesn't answer, it has another
+    profile open (the kit never switches it) or another instance than the kit checked the plugin in,
+    the plugin is set to look-only, or its list has no entry for our xEdit. Nothing is started here.
+    link: mo2live.find(the "mo2" setting); xedit_exe: the "xedit" setting; running(exe name) -> is it
+    open (programs.running); instance: the folder of the kit's MO2 instance (instance_dir())."""
+    try:
+        status = link.status() if link else None
+        if not isinstance(status, dict):
+            raise mo2live.NotRunning("no status")
+    except mo2live.NotRunning:
+        blocker = mo2_blocker(running)
+        if blocker:
+            raise Refused(blocker + " (Its Moth Priest plugin didn't answer, so it can't be asked to "
+                          "start xEdit itself.)") from None
+        return ""
+    except mo2live.Failed as e:
+        raise Refused(f"MO2 is open, but its Moth Priest plugin won't say which profile it has open ({e}). "
+                      f"To run anyway, {AS_BEFORE}.") from None
+    profile = status.get("profile")
+    if profile != PROFILE:
+        raise Refused(f"MO2 has the '{profile}' profile open: mpm xedit runs in {PROFILE} only, and never "
+                      f"switches MO2's profile. Switch MO2 to {PROFILE} yourself, or {AS_BEFORE}.")
+    theirs = status.get("instance_dir")
+    if theirs and instance and not mo2live.same_file(theirs, instance):
+        raise Refused(f"the open MO2 works in another instance ({theirs}) than the kit's ({instance}, the "
+                      f"\"mo2_instance\" setting), so its {PROFILE} profile isn't the one that was checked. "
+                      "Open the kit's instance in MO2, or close MO2 and run this again.")
+    if (status.get("safety") or {}).get("read_only"):
+        raise Refused("MO2's Moth Priest plugin is set to look-only, so it may not start xEdit. Turn "
+                      f"look-only off in MO2 (the Moth Priest tab), or {AS_BEFORE}.")
+    try:
+        title = mo2live.title_for(link.executables(), xedit_exe)
+    except (mo2live.NotRunning, mo2live.Failed) as e:
+        raise Refused(f"MO2's Moth Priest plugin didn't give MO2's list of executables ({e}). "
+                      f"To run anyway, {AS_BEFORE}.") from None
+    if not title:
+        raise Refused(f"MO2's list of executables has no entry for {xedit_exe} (the \"xedit\" setting). Add it "
+                      "in MO2: the list next to the Run button > <Edit...> > + > \"Add from file...\" > that "
+                      f"SSEEdit.exe. Or {AS_BEFORE}.")
+    return title
 
 
 def save_blocker(running) -> str:
@@ -320,7 +374,9 @@ class Report:
     target: str
     save: bool
     run_dir: str
-    outcome: str = "pending"    # done | script_error | save_error | xedit_error | unknown_dialog | timeout | exited | not_started
+    # done | script_error | save_error | xedit_error | unknown_dialog | timeout | exited | not_started |
+    # refused (the open MO2 said no to starting xEdit)
+    outcome: str = "pending"
     seconds: float = 0.0
     detail: str = ""
     events: list = field(default_factory=list)

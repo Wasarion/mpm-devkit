@@ -128,7 +128,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | hear a quest built in the Creation Kit before its lines are recorded | `py mpm.py stand-in <mod>`, then `py mpm.py voice`, then restart the game |
 | write a quest's stages, journal, objectives and their markers, start (from a book, the night, sleep or days) and aliases | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |
-| run xEdit's error check on our plugin | close MO2, then `py mpm.py xedit check_errors "<plugin>"` |
+| run xEdit's error check on our plugin | `py mpm.py xedit check_errors "<plugin>"` (MO2 may stay open on Mod Dev) |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
 | look at a vanilla file for reference | `py mpm.py vanilla "<pattern>" --list` |
 

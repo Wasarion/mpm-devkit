@@ -170,14 +170,14 @@ class Deploy(unittest.TestCase):
         # the second was never in the repo (the CK may have made it: pull first).
         repo = mods_repo()
         files = same_as_repo(repo)
-        files[OLD_PEX.lower()] = removed_from_repo(repo)       # MO2's folder names may differ in case
-        files[NEW_PEX] = b"\xfa\x57\xc0\xde new"
+        files[OLD_PEX.lower()] = removed_from_repo(repo)       # MO2's names may differ in case from the repo's
+        files[NEW_PEX.lower()] = b"\xfa\x57\xc0\xde new"
         m = mo2(files)
         items = {i.rel: i for i in mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP))}
         self.assertEqual(items[OLD_PEX.lower()].action, "only_in_mo2")
         self.assertTrue(items[OLD_PEX.lower()].repo_had_it)
-        self.assertEqual(items[NEW_PEX].action, "only_in_mo2")
-        self.assertFalse(items[NEW_PEX].repo_had_it)
+        self.assertEqual(items[NEW_PEX.lower()].action, "only_in_mo2")
+        self.assertFalse(items[NEW_PEX.lower()].repo_had_it)
 
     def test_prune_moves_what_the_repo_removed_into_the_backup(self):
         repo = mods_repo()
@@ -231,18 +231,16 @@ class Deploy(unittest.TestCase):
         repo = mods_repo()
         write(os.path.join(repo, "book", "mod.json"), '{"pull": {"leave_out": ["Scripts/MPM_Keep*.pex"]}}')
         files = same_as_repo(repo)
-        files[VOICE] = b"stand-in"
-        files["sound/voice/test book.esp/femalenord/topic_2.fuz"] = b"stand-in"      # any case
+        files[VOICE.lower()] = b"stand-in"                                 # in any case: sound/voice/...
         files["Scripts/MPM_KeepThis.pex"] = b"\xfa\x57\xc0\xde keep"
         m = mo2(files)
         plan = states(mo2sync.deploy_plan(repo, "book", m.mod_dir(WIP)))
-        self.assertEqual(plan[VOICE], "kept_in_mo2")
-        self.assertEqual(plan["sound/voice/test book.esp/femalenord/topic_2.fuz"], "kept_in_mo2")
+        self.assertEqual(plan[VOICE.lower()], "kept_in_mo2")
         self.assertEqual(plan["Scripts/MPM_KeepThis.pex"], "kept_in_mo2")
         self.assertNotIn("meta.ini", plan)
         backups = tempfile.mkdtemp(prefix="mpm-backups-")
         mo2sync.deploy(repo, "book", m.mod_dir(WIP), backups, force=True, prune=True)
-        for rel in (VOICE, "sound/voice/test book.esp/femalenord/topic_2.fuz", "Scripts/MPM_KeepThis.pex", "meta.ini"):
+        for rel in (VOICE.lower(), "Scripts/MPM_KeepThis.pex", "meta.ini"):
             self.assertTrue(os.path.isfile(in_wip(m, rel)), rel)
         self.assertEqual(os.listdir(backups), [])
 
@@ -414,7 +412,7 @@ class Commands(unittest.TestCase):
             self.assertEqual(code, 0, text)
             self.assertIn("only in MO2", text)
             self.assertIn(OLD_PEX, text)
-            self.assertIn("the repo removed it", text)
+            self.assertIn("no longer in the repo", text)
             self.assertIn(NEW_PEX, text)
             self.assertIn("never in the repo", text)
             self.assertIn("py mpm.py pull", text)              # pull first if the CK made it
@@ -457,6 +455,9 @@ class Commands(unittest.TestCase):
         code, text = self.run_cli("deploy", self.book, "--prune")
         self.assertEqual(code, 1, text)                        # the preview says --apply would stop
         self.assertIn("--force", text)
+        code, text = self.run_cli("deploy", self.book, "--prune", "--force")
+        self.assertEqual(code, 0, text)                        # with --force it wouldn't
+        self.assertTrue(os.path.isfile(in_wip(self.mo2, NEW_PEX)))     # still a preview: nothing moved
         code, text = self.run_cli("deploy", self.book, "--apply", "--prune")
         self.assertEqual(code, 2, text)
         self.assertIn("Refused", text)

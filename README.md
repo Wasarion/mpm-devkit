@@ -93,7 +93,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | What every run did | `journal\` in the kit's folder: `journal.jsonl` (one line a run) and `runs\` (all each run printed). Or `py mpm.py journal`, or the studio's Journal |
 | What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record, and their stand-in voices), `voice-plugin\` (stand-ins for lines built in the CK, `mpm stand-in`); also `vanilla-reference\` (`mpm vanilla`) and `crashes\` (the details of an error the kit didn't expect) |
 | Release zips | `out\` in your moth-priest-mods clone (`release` without `--check`; `--out` puts them elsewhere) |
-| Files `deploy` replaced in MO2 | `backups\` in the kit's folder |
+| Files `deploy` replaced in MO2, or moved out of it (`--prune`) | `backups\` in the kit's folder |
 | The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
 | The mods in the game | MO2's mods folder, in each `[WIP] Moth Priest - …` mod (MO2: right-click the mod → *Open in Explorer*) |
 | The Moth window | Desktop and Start menu shortcut; its place on screen and height are kept in `builds\corner.json`, its icon is `builds\moth.ico` |

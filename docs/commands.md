@@ -158,6 +158,7 @@ py mpm.py deploy <mods repo>\duskwing-moth --apply    # copies it
 py mpm.py pull <mods repo>\duskwing-moth              # shows what the CK changed in MO2
 py mpm.py pull <mods repo>\duskwing-moth --apply      # brings it into the repo (never commits)
 py mpm.py deploy <mods repo>\main-menu --to "[WIP] Moth Priest - Main Menu"    # a mod without a plugin
+py mpm.py deploy <mods repo>\duskwing-moth --apply --prune    # also moves files that are only in MO2 into the backup folder
 ```
 
 Each mod in the repo has a working copy in MO2, like `[WIP] Moth Priest - Duskwing Moth`, that is on in the Mod Dev profile only. `deploy` copies the repo's `mod` folder into it, to test what's in the repo in the game or the CK. `pull` brings it back: the Creation Kit saves into that MO2 mod, so this is how its work gets into the repo, where git shows what changed before you commit. For a plugin, `pull` also says what changed in words: masters the CK added, new and removed records (by object ID), the next object ID, and what `release --check` would say about it.
@@ -167,17 +168,18 @@ What keeps it safe:
 - Both only show what they would do, until `--apply`.
 - `deploy` never overwrites a file that was edited in MO2. A file there that differs from the repo, and isn't any version git has of it (a CK save, say), stops it: pull it first, or use `--force`. Every file it replaces is copied to `backups\` next to `mpm.py` first. It refuses while the game or the CK is open.
 - `pull` never replaces a repo file with changes that aren't committed (unless `--force`), and never commits. It refuses while the CK is open (a save could be half written).
-- Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied.
+- Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied. Only `deploy --apply --prune` takes files out of the MO2 mod, and it moves them into the backup folder (see [below](#files-that-are-only-in-the-mo2-mod)).
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
 
-After `deploy --apply` copies files, it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
-- `pull` leaves out what the mod's `mod.json` lists under `"pull"`: files the CK keeps putting into the `[WIP]` mod that the repo doesn't want, like its placeholder voices or an old script. They show as "left out", and are neither copied nor replaced:
+After `deploy --apply` copies files (or `--prune` moves some out), it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new and removed files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
+
+- `pull` leaves out what the mod's `mod.json` lists under `"pull"`: files that live in the `[WIP]` mod only, which the repo doesn't want, like the CK's placeholder voices or a script only used for testing. They show as "left out", and are neither copied nor replaced. `deploy` never calls them left over, and `--prune` never moves them:
 
   ```
-  {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_MQ_Quest_SetStageOnRead.pex", "Source/Scripts/MPM_MQ_Quest_SetStageOnRead.psc"]}}
+  {"pull": {"leave_out": ["Sound/Voice", "Scripts/MPM_MQ_Test*.pex", "Source/Scripts/MPM_MQ_Test*.psc"]}}
   ```
 
-  Paths are inside the `mod` folder, in any case. A folder covers everything in it, and `*` stands for any text (`Scripts/MPM_Old*.pex`).
+  Paths are inside the `mod` folder, in any case. A folder covers everything in it, and `*` stands for any text (`Scripts/MPM_MQ_Test*.pex`). Don't list a script the repo removed here: that hides it from `deploy`, and the game goes on loading it. Move it out with `deploy --apply --prune` instead.
 - `pull` also lists files in MO2's overwrite folder that look like this mod's (its scripts, a FaceGen folder named after its plugin): the CK puts new files there. Move them into the `[WIP]` mod in MO2, then pull again.
 
 With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py deploy duskwing-moth`. A mod without a plugin (Main Menu, say) can have its MO2 mod named once in `mpm.local.json`, instead of `--to` / `--from` every time:
@@ -185,6 +187,20 @@ With `"mods_repo"` set in `mpm.local.json`, a mod's name is enough: `py mpm.py d
 ```
 "mo2_mods": {"main-menu": "[WIP] Moth Priest - Main Menu"}
 ```
+
+### Files that are only in the MO2 mod
+
+`deploy` copies files into the MO2 mod and never removes one. So a file the repo has removed (an old script, say) stays in the MO2 mod from an earlier deploy, and the game still loads it. `deploy` lists these files, with or without `--apply`, as "only in MO2", and says which kind each is:
+
+- "no longer in the repo, git still has it": git knows this very file, so it was in the repo once (or it is on another branch) and the repo as it is now doesn't have it. It is left over.
+- "never in the repo": git has never had it. The Creation Kit may have made it, and it wasn't pulled yet. Pull first if so: `py mpm.py pull <mod>`.
+
+They are left alone, unless you add `--prune` to `--apply`. Then they are moved out of the MO2 mod into the same backup folder as the files `deploy` replaces (`backups\<date>-<time>-deploy-<mod>\`, at the same path as in the mod). Each is copied there and checked before it is removed from MO2. To put one back, copy it from there into the MO2 mod.
+
+- `--prune` without `--apply` changes nothing: it shows what would be moved.
+- `--prune` stops, and changes nothing at all, when one of the files was never in the repo: moving it could take away CK work that isn't in the repo yet. Pull first, or add `--force` to move those out too (they are in the backup folder like the rest). The preview ends with exit code 1 then, as it does for a file edited in MO2.
+- Never listed and never moved: MO2's `meta.ini`, the voices (everything under `Sound\Voice\`: stand-in voices stay on the PC, by rule), and what the mod's `mod.json` lists under `"pull"`: `"leave_out"` (above). `deploy` only counts them: "3 file(s) that live in MO2 only".
+- How `deploy` tells the two kinds apart: by git's history, the same way it tells an earlier deploy from a CK save. It doesn't go by the files' dates or by when the last deploy was: git's answer is exact (the very same file or not), and it needs no record of earlier deploys.
 
 ## `build`
 

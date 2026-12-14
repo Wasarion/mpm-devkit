@@ -6,13 +6,15 @@ what the running game says through DevBench (stages done, objectives shown, who 
 playing and their actions done, and whether each actor sits, talks, fights, is disabled or dead), then what
 is most likely wrong, first. See mpm/quest_doctor.py.
 
-Read only: it never changes the game or a file. Without the game it shows the plugin's part and says so.
+Read only: it never changes the game, the mod or the plugin. Without the game it shows the plugin's part and
+says so. The one file it writes is its own note in the builds folder: what the console answered to
+`sqv <quest>`, as builds\\quest-doctor\\sqv <quest>.txt (the kit hasn't seen sqv's real layout yet: mpm/sqv.py).
 Exit codes: 0 nothing found wrong (or the game isn't running: only the plugin's part), 1 something found,
 2 refused (no such mod, quest or Spriggit text).
 """
 import os
 
-from .. import ingame, mo2sync, quest_doctor
+from .. import build, ingame, mo2sync, quest_doctor
 
 NAME = "quest-doctor"
 HELP = "why a quest is stuck, won't start or shows no objective: the plugin against the running game (reads only)"
@@ -50,4 +52,5 @@ def run(args, cfg) -> int:
         return 2
     if note:
         print(note)
-    return quest_doctor.run(quest, ingame.DevBench(cfg.devbench, timeout=30))
+    keep_in = os.path.join(build.builds_dir(cfg), "quest-doctor")     # for the console's raw sqv lines
+    return quest_doctor.run(quest, ingame.DevBench(cfg.devbench, timeout=30), keep_in)

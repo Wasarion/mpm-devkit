@@ -158,10 +158,10 @@ class Taking(unittest.TestCase):
         self.game._sqv = lambda: ["--- Quest Aliases ---", "Courier: Jonna"]
         self.assertIsNone(self.take()["quests"][QUEST]["aliases"])
 
-    def test_the_raw_sqv_lines_are_handed_back(self):
+    def test_what_the_console_answered_to_sqv_is_handed_back(self):
         raw = {}
         snapshot.take(self.game, {QUEST: []}, raw)
-        self.assertEqual(raw, {QUEST: self.game._sqv()})
+        self.assertEqual(raw, {QUEST: {"queued": False, "completed": True, "lines": self.game._sqv()}})
 
 
 class Comparing(unittest.TestCase):
@@ -322,9 +322,11 @@ class TestStep(unittest.TestCase):
 
     def test_the_raw_sqv_lines_are_kept_with_the_results(self):
         self.assertTrue(self.run_steps({"snapshot": "after", "since": "before"}))
-        for name in ("before", "after"):
+        for name, stage in (("before", 20), ("after", 58)):      # each as the console answered then
             with open(os.path.join(self.out, f"snapshot {name} sqv {QUEST}.txt"), encoding="utf-8") as f:
-                self.assertEqual(f.read().splitlines(), self.game._sqv())
+                self.assertEqual(f.read().splitlines(), [f"--- {QUEST} ---", f"Current stage: {stage}",
+                                                         "--- Quest Aliases ---",
+                                                         "REF 'Courier' -> 'Jonna' (0001AA62)", "REF 'Book' -> NONE"])
         self.assertNotIn("couldn't read the aliases", self.printed)
 
     def test_aliases_that_cant_be_read_are_said_once(self):
@@ -333,11 +335,13 @@ class TestStep(unittest.TestCase):
         self.assertEqual(self.printed.count(f"the kit couldn't read the aliases from sqv {QUEST}"), 1, self.printed)
         self.assertIn("the raw text is in " + os.path.join(self.out, f"snapshot before sqv {QUEST}.txt"), self.printed)
 
-    def test_no_sqv_lines_at_all_isnt_said(self):
+    def test_no_sqv_lines_at_all_is_said_once_and_the_answer_kept(self):
         self.game._sqv = lambda: []
         self.assertTrue(self.run_steps({"snapshot": "after", "since": "before"}))
         self.assertNotIn("couldn't read the aliases", self.printed)
-        self.assertTrue(os.path.isfile(os.path.join(self.out, f"snapshot before sqv {QUEST}.txt")))
+        self.assertEqual(self.printed.count(f"gave no lines back for sqv {QUEST}"), 1, self.printed)
+        with open(os.path.join(self.out, f"snapshot before sqv {QUEST}.txt"), encoding="utf-8") as f:
+            self.assertIn("no lines in DevBench's answer", f.read())
 
     def test_bad_steps_are_refused(self):
         bad = [

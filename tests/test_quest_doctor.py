@@ -459,10 +459,33 @@ class TheRawSqvLines(Base):
         self.assertEqual(text.count("couldn't read the aliases from sqv MPM_TQ_Quest"), 1, text)
         self.assertIn("the raw text is in " + self.raw, text)
 
-    def test_no_lines_at_all_isnt_said_but_kept(self):
+    def test_no_lines_at_all_is_said_once_and_the_answer_kept(self):
         code, text = self.run_cli(FakeGame(sqv=[]))
         self.assertNotIn("couldn't read the aliases", text)
-        self.assertTrue(os.path.isfile(self.raw))
+        self.assertEqual(text.count("gave no lines back for sqv MPM_TQ_Quest"), 1, text)
+        with open(self.raw, encoding="utf-8") as f:
+            self.assertIn("no lines in DevBench's answer", f.read())
+
+    def test_a_console_that_doesnt_answer_keeps_nothing(self):
+        game = FakeGame()
+        answer = game.tool
+
+        def no_console(name, options):
+            if name == "console":
+                raise ingame.Failed("console answered 500")
+            return answer(name, options)
+        game.tool = no_console
+        code, text = self.run_cli(game)
+        self.assertIn("console sqv MPM_TQ_Quest", text)             # among what couldn't be read
+        self.assertFalse(os.path.exists(self.raw))
+        self.assertNotIn("gave no lines back", text)
+
+    def test_a_quest_without_aliases_has_none_to_read(self):
+        q = quest_doctor.Quest("000800:" + P, "MPM_TQ_Plain", "", [], "", "", [], [], {})
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            quest_doctor.print_live(q, quest_doctor.Live(sqv={"lines": ["MPM_TQ_Plain (FE000800)"]}), self.raw)
+        self.assertNotIn("couldn't read the aliases", printed.getvalue())
 
     def test_nothing_is_kept_without_the_game(self):
         self.run_cli(FakeGame(up=False))

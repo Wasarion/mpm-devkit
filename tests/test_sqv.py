@@ -156,8 +156,22 @@ class Finding(unittest.TestCase):
 
     def test_has_text(self):
         self.assertTrue(sqv.has_text(["", "Unknown quest"]))
-        for nothing in (None, [], ["", "   "], [None]):
+        for nothing in (None, [], ["", "   "], [None], {"lines": []}, {"completed": True}):
             self.assertFalse(sqv.has_text(nothing))
+
+
+class DevBenchsAnswer(unittest.TestCase):
+    """The lines come inside DevBench's answer to the console call: {"lines": [...]}."""
+
+    def test_the_lines_in_an_answer(self):
+        answer = {"queued": False, "completed": True, "lines": ["REF 'Luna' -> 'Luna' (FE046D64)"]}
+        self.assertEqual(sqv.lines_of(answer), ["REF 'Luna' -> 'Luna' (FE046D64)"])
+        self.assertEqual(read(answer), {"Luna": ("filled", "0xFE046D64", "Luna")})
+        self.assertEqual(sqv.lines_of({"lines": "one\ntwo"}), ["one", "two"])       # one text instead of a list
+        for nothing in (None, {}, {"lines": None}, {"lines": 7}, {"completed": True}, 7):
+            with self.subTest(answer=nothing):
+                self.assertEqual(sqv.lines_of(nothing), [])
+                self.assertIsNone(sqv.read_aliases(nothing))
 
 
 class TheRawLines(unittest.TestCase):
@@ -171,15 +185,30 @@ class TheRawLines(unittest.TestCase):
             self.assertEqual(f.read().splitlines()[7], "REF 'Luna' -> 'Luna' (FE046D64)")
         sqv.keep([], path)                                  # the latest answer replaces the one before
         self.assertEqual(sqv.read_file(path), [])
+        sqv.keep({"completed": True, "lines": EXPECTED_LAYOUT}, path)
+        self.assertEqual(sqv.read_file(path), EXPECTED_LAYOUT)
+
+    def test_an_answer_without_lines_is_kept_whole(self):
+        """So the file shows what DevBench did answer, when its lines aren't where the kit looks."""
+        path = os.path.join(tempfile.mkdtemp(prefix="mpm-sqv-"), "sqv X.txt")
+        sqv.keep({"queued": True, "completed": False, "lines": []}, path)
+        kept = sqv.read_file(path)
+        self.assertEqual(len(kept), 1)
+        self.assertIn("no lines in DevBench's answer", kept[0])
+        self.assertIn('"queued": true', kept[0])
+        self.assertIsNone(sqv.read_aliases(kept))
 
     def test_a_file_name_from_any_quest(self):
         self.assertEqual(sqv.file_name("0x05000D62"), "sqv 0x05000D62.txt")
         self.assertEqual(sqv.file_name("a/b\\c:d*e"), "sqv a_b_c_d_e.txt")
 
     def test_what_is_said_when_no_alias_can_be_read(self):
-        said = sqv.cant_read("MPM_MQ_Quest", "X:\\builds\\sqv MPM_MQ_Quest.txt")
-        self.assertIn("the kit couldn't read the aliases from sqv MPM_MQ_Quest", said)
-        self.assertIn("the raw text is in X:\\builds\\sqv MPM_MQ_Quest.txt", said)
+        said = sqv.note("MPM_MQ_Quest", {"lines": ["a layout the kit doesn't know"]}, "X:\\builds\\sqv MPM_MQ_Quest.txt")
+        self.assertEqual(said, "the kit couldn't read the aliases from sqv MPM_MQ_Quest; "
+                               "the raw text is in X:\\builds\\sqv MPM_MQ_Quest.txt")
+        said = sqv.note("MPM_MQ_Quest", {"lines": []}, "X:\\builds\\sqv MPM_MQ_Quest.txt")
+        self.assertIn("the console gave no lines back for sqv MPM_MQ_Quest", said)
+        self.assertIn("X:\\builds\\sqv MPM_MQ_Quest.txt", said)
 
 
 class Samples(unittest.TestCase):

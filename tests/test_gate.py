@@ -254,7 +254,18 @@ class GateTests(unittest.TestCase):
                  ("papyrus", {"action": "call", "script": "Quest", "function": "GetStageDone",
                               "self": {"form": "MPM_MQ_Quest"}, "args": [10]}),
                  ("papyrus", {"action": "call", "script": "Actor", "function": "IsDead", "self": {"form": "0x14"}}),
-                 ("papyrus", {"action": "call", "script": "UI", "function": "GetString", "args": ["HUD Menu", "x"]})]
+                 ("papyrus", {"action": "call", "script": "UI", "function": "GetString", "args": ["HUD Menu", "x"]}),
+                 ("papyrus", {"action": "call", "script": "quest", "function": "GetStage", "self": {"form": "MPM_MQ_Quest"}}),
+                 ("papyrus", {"action": "call", "script": "Game", "function": "GetFormFromFile", "args": [2048, "x.esp"]}),
+                 ("papyrus", {"action": "call", "script": "Scene", "function": "IsPlaying", "self": {"form": "MPM_S"}}),
+                 ("papyrus", {"action": "call", "script": "Form", "function": "HasKeyword", "self": {"form": "0x14"}}),
+                 ("papyrus", {"action": "call", "script": "Utility", "function": "GetCurrentGameTime"}),
+                 ("papyrus", {"action": "list", "filter": "MPM"}), ("papyrus", {"action": "describe", "script": "Quest"}),
+                 ("capture", {"action": "capture", "allowNative": True, "checkpointId": "moths", "timeoutMs": 3000}),
+                 ("capture", {"action": "screenshot"}), ("capture", {"action": "status", "runId": 3}),
+                 ("capture", {"kind": "providers"}), ("capture", {"allowNative": True, "cleanup": False}),
+                 ("inspect", {"kind": "refs", "model": "Duskwing", "radius": 0}), ("inspect", {"kind": "quests"}),
+                 ("inspect", {"kind": "inventory"}), ("inspect", {"kind": "effects"}), ("inspect", {"kind": "player"})]
         started = time.monotonic()
         for name, options in reads:
             with self.subTest(name=name, options=options):
@@ -304,7 +315,29 @@ class GateTests(unittest.TestCase):
                   ("menu", {"action": "readBook", "formId": "0x800"}), ("menu", {"action": "open", "name": "MapMenu"}),
                   ("game", {"action": "save", "name": "MPM_X"}), ("game", {"action": "advanceTime", "hours": 1}),
                   ("input", {"action": "tap", "device": "keyboard", "key": "E"}),
-                  ("something-new", {})]        # a tool the kit doesn't know acts, to be safe
+                  ("something-new", {}),        # a tool the kit doesn't know acts, to be safe
+                  # capture: a burst (with fixedFps it changes the engine's time step) and cleanup (deletes a file)
+                  ("capture", {"action": "burst", "count": 10, "fixedFps": 60}), ("capture", {"action": "burst", "count": 10}),
+                  ("capture", {"allowNative": True, "cleanup": True}), ("capture", {"action": "something-new"}),
+                  # inspect: draws puts hooks in the renderer; a kind the kit doesn't know may do anything
+                  ("inspect", {"kind": "draws"}), ("inspect", {"kind": "draws", "reset": True}),
+                  ("inspect", {"kind": "llfshadows"}), ("inspect", {}),
+                  # Papyrus: a Get/Is/Has name only says "reads" on the game's own script types
+                  ("papyrus", {"action": "call", "script": "MPM_MQ_QuestScript", "function": "GetReadyAndStart",
+                               "self": {"form": "MPM_MQ_Quest"}}),
+                  ("papyrus", {"action": "call", "script": "SomeModQuestScript", "function": "IsDone"}),
+                  ("papyrus", {"action": "call", "function": "GetStage", "self": {"form": "MPM_MQ_Quest"}}),
+                  ("papyrus", {"action": "call", "script": "Quest", "function": "SetStage", "self": {"form": "MPM_MQ_Quest"}}),
+                  ("papyrus", {"script": "Quest", "function": "GetStage"}), ("papyrus", {"action": "something-new"}),
+                  # the kit's key owner lets through only what pick presses
+                  ("input", {"action": "down", "device": "keyboard", "key": "W", "owner": ingame.OWNER}),
+                  ("input", {"action": "tap", "device": "keyboard", "key": "Escape", "owner": ingame.OWNER}),
+                  ("input", {"action": "tap", "device": "keyboard", "key": "E", "owner": ingame.OWNER, "durationMs": 5000}),
+                  ("input", {"action": "tap", "device": "mouse", "key": "E", "owner": ingame.OWNER}),
+                  ("input", {"action": "click", "device": "mouse", "button": "left", "owner": ingame.OWNER}),
+                  ("input", {"action": "sequence", "device": "keyboard", "owner": ingame.OWNER,
+                             "events": [{"action": "tap", "key": "E"}, {"action": "tap", "key": "Tab"}]}),
+                  ("input", {"action": "releaseAll", "owner": ingame.OWNER})]
         for name, options in acting:
             with self.subTest(name=name, options=options):
                 self.assertTrue(gate.acts(name, options))
@@ -322,7 +355,9 @@ class GateTests(unittest.TestCase):
                    ("menu", {"action": "autoDismiss", "names": ["Tutorial Menu"]}),
                    ("game", {"action": "load", "name": "MPM_C-Glade"}),                 # from the main menu
                    ("game", {"action": "setAlwaysActive", "enabled": True}),            # keep_running
-                   ("input", {"action": "tap", "device": "keyboard", "key": "E", "owner": ingame.OWNER})]   # pick
+                   ("input", {"action": "tap", "device": "keyboard", "key": "E", "owner": ingame.OWNER}),    # pick
+                   ("input", {"action": "tap", "device": "keyboard", "key": "Down", "owner": ingame.OWNER}),
+                   ("input", {"action": "tap", "device": "keyboard", "key": "Up", "owner": ingame.OWNER})]
         started = time.monotonic()
         for name, options in allowed:
             with self.subTest(name=name, options=options):
@@ -331,6 +366,17 @@ class GateTests(unittest.TestCase):
                 self.db.tool(name, options)
         self.assertLess(time.monotonic() - started, 2.0)
         self.assertEqual(self.said, [])
+
+    def test_pick_presses_only_keys_the_gate_lets_through(self):
+        # the allowance is cut to what pick really sends: if pick changes, this says so
+        sent = []
+        db = mock.Mock()
+        db.tool.side_effect = lambda name, options: sent.append((name, options)) or {}
+        for key in ("Up", "Down", "E"):
+            ingame._key(db, key)
+        for name, options in sent:
+            with self.subTest(options=options):
+                self.assertTrue(gate.allowed(name, options))
 
     def test_bye_closes_the_dialogue_without_waiting(self):
         self.fake.blocked_by = ["Dialogue Menu"]

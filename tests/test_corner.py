@@ -16,12 +16,16 @@ from mpm.commands import corner as corner_command  # noqa: E402
 import helpers  # noqa: E402,F401  (one scratch folder for the test run, removed at the end)
 
 
-def live(running=(), journal=(), papyrus=None, pc=None, tests=()):
+def live(running=(), journal=(), papyrus=None, pc=None, tests=(), lock=None, snapshots=()):
     return {"kit": "0.1.0", "pc": pc or {"game": False, "mo2": True, "ck": False, "xedit": False,
                                          "papyrus_logging": "off"},
             "running": list(running), "journal": list(journal),
             "papyrus": papyrus or {"written": None, "entries": [], "errors": 0, "warnings": 0},
-            "tests": list(tests)}
+            "tests": list(tests), "lock": lock, "snapshots": list(snapshots)}
+
+
+HELD = {"state": "held", "owner": "dusk-wing session", "for": "game", "since": "14:02",
+        "text": "dusk-wing session, for the game since 14:02"}
 
 
 def test_run(state="done", passed=2, failed=0, tests=None):
@@ -106,6 +110,26 @@ class View(unittest.TestCase):
     def test_not_checked_yet(self):
         v = corner.view(live(), None)
         self.assertIn("checking", v["ready"].lower())
+
+    def test_who_has_the_lock(self):
+        v = corner.view(live(lock={"state": "free", "text": "free"}), OK)
+        self.assertEqual((v["lock"], v["lock_status"]), ("Lock: free", "info"))
+        v = corner.view(live(lock=HELD), OK)
+        self.assertEqual((v["lock"], v["lock_status"]), ("Lock: dusk-wing session, for the game since 14:02", "busy"))
+        self.assertEqual(v["status"], "ok")                 # someone having the lock isn't a problem
+        stale = dict(HELD, state="stale", text=HELD["text"] + " (stale)")
+        self.assertEqual(corner.view(live(lock=stale), OK)["lock_status"], "warn")
+        unknown = {"state": "unknown", "text": "can't be read"}
+        self.assertEqual(corner.view(live(lock=unknown), OK)["lock_status"], "warn")
+
+    def test_no_word_about_the_lock_shows_no_line(self):
+        self.assertEqual(corner.view(live(), OK)["lock"], "")
+
+    def test_the_quest_doctor_and_the_snapshots(self):
+        self.assertEqual(corner.view(live(), OK)["tools"], "Quest doctor, snapshots ›")
+        taken = [{"name": "after", "taken": "2026-12-14 14:30"}, {"name": "before", "taken": "2026-12-14 14:02"}]
+        self.assertEqual(corner.view(live(snapshots=taken), OK)["tools"],
+                         "Quest doctor, snapshots (2, newest 'after' 14:30) ›")
 
 
 class Placement(unittest.TestCase):
@@ -212,6 +236,12 @@ class Studio(unittest.TestCase):
         with open(page, encoding="utf-8") as f:
             self.assertIn(f'id="{corner.JOURNAL_PART}"', f.read())
 
+    def test_the_studios_quest_doctor_and_snapshots(self):
+        self.assertEqual(corner.studio_url(corner.TOOLS_PART), "http://127.0.0.1:8471/#tools-box")
+        page = os.path.join(os.path.dirname(corner.__file__), "studio_page.html")
+        with open(page, encoding="utf-8") as f:
+            self.assertIn(f'id="{corner.TOOLS_PART}"', f.read())
+
 
 class Icon(unittest.TestCase):
     def test_the_moth_icons_are_there(self):
@@ -252,6 +282,19 @@ class Window(unittest.TestCase):
             with mock.patch.object(corner.webbrowser, "open") as browser:
                 w.open_journal()
             browser.assert_called_once_with(corner.studio_url(corner.JOURNAL_PART))
+        finally:
+            w.root.destroy()
+
+    def test_the_lock_and_the_tools_line(self):
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            w.show(corner.view(live(lock=HELD), OK))
+            w.root.update()
+            self.assertEqual(w.lock.cget("text"), "Lock: dusk-wing session, for the game since 14:02")
+            self.assertEqual(w.tools.cget("text"), "Quest doctor, snapshots ›")
+            with mock.patch.object(corner.webbrowser, "open") as browser:
+                w.open_tools()                      # what a click on the line does
+            browser.assert_called_once_with(corner.studio_url(corner.TOOLS_PART))
         finally:
             w.root.destroy()
 

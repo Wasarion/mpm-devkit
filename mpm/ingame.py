@@ -796,9 +796,13 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
     _go_to(db, ref)
     # Just after a goodbye someone may still be finishing their farewell and not talk yet (seen in
     # the game on 5 Dec): ask again every ACTIVATE_WAIT seconds, for TALK_WAIT seconds in all.
-    deadline = time.time() + TALK_WAIT
+    # The seconds count from when the first activation is through: it may wait at the safety gate (a long
+    # load after the moveto), and that wait must not leave only one instant look for the dialogue.
+    deadline = None
     while True:
         _activate(db, ref)
+        if deadline is None:
+            deadline = time.time() + TALK_WAIT
         if _until(lambda: _dialogue_open(db), min(ACTIVATE_WAIT, max(deadline - time.time(), 0))):
             break
         if time.time() >= deadline:
@@ -830,12 +834,16 @@ def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
     A line without a voice file shows for only half a second: give it a voice (a stand-in will do)."""
     _go_to(db, ref)
     heard = []
-    deadline = time.time() + GREET_WAIT
+    # The GREET_WAIT seconds count from when the first activation is through: it may wait at the safety
+    # gate (a long load after the moveto), and with "said": false one look after that would hear nothing.
+    deadline = None
     asked = 0.0
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:
         if time.time() - asked >= ACTIVATE_WAIT and not _dialogue_open(db):
             _activate(db, ref)
             asked = time.time()
+        if deadline is None:        # also when a dialogue was open already and nothing was activated
+            deadline = time.time() + GREET_WAIT
         text = subtitle(db)
         if text and text not in heard:
             heard.append(text)

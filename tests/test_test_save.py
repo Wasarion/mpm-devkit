@@ -145,6 +145,22 @@ class Saves(unittest.TestCase):
             self.assertEqual(f.read(), before)
         self.assertIn("Put back 1 file(s)", text)
 
+    def test_a_file_not_put_back_shows_in_the_exit_code_of_a_busy_run(self):
+        from mpm import gate, testfiles
+        ini = os.path.join(self.profile, "Skyrim.ini")
+        self.recipe(saves={GLADE: GLADE_RECIPE}, test_files=["{profile}/Skyrim.ini"])
+
+        def make_save(*args):
+            write(ini, "[General]\nbAlwaysActive=1\n")
+            raise gate.Busy("the game is loading")
+        with mock.patch.object(ingame, "make_save", side_effect=make_save):
+            code, text = self.run_cli("test-save", "main-quest", GLADE, "--apply")
+            self.assertEqual(code, 3, text)             # all put back: the code says the game was busy
+            with mock.patch.object(testfiles, "_put", side_effect=PermissionError("the file is in use")):
+                code, text = self.run_cli("test-save", "main-quest", GLADE, "--apply")
+        self.assertEqual(code, 1, text)                 # a file not put back outranks it
+        self.assertIn("NOT put back", text)
+
     def test_an_existing_save_is_never_overwritten(self):
         self.recipe(saves={GLADE: GLADE_RECIPE})
         write(os.path.join(self.saves, GLADE + ".ess"), b"the old one")

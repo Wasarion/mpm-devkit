@@ -174,6 +174,14 @@ KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
 ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
 
+# closing the menus a test left open, when it ends
+CLOSE_TRIES = 3             # how often a menu is asked to close
+CLOSE_WAIT = 2.0            # seconds each time for it to close
+MESSAGE_BOX = "MessageBoxMenu"      # one of the game's questions: never closed, only answered (load_save)
+# Never a test's to close: at the main menu no save is loaded, a loading screen ends by itself, and the
+# rest is on screen with the game going on.
+NEVER_CLOSED = {"Main Menu", "Loading Menu", "Mist Menu", "Fader Menu", "Cursor Menu", HUD}
+
 # time and place
 CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
 MOST_HOURS = 12             # time passes in waits of at most this many hours
@@ -721,6 +729,54 @@ def bye(db: DevBench) -> None:
             raise Failed("the dialogue didn't close")
 
 
+def _left_open(db: DevBench) -> tuple:
+    """(the menus a test may close, whether a message box is open), from DevBench's menu list: the menus
+    it names as blocking ("blockedBy", what the safety gate waits behind), and an open dialogue."""
+    answer = db.tool("menu", {"action": "list"})
+    if not isinstance(answer, dict):
+        return [], False
+    names = [b.get("name") for b in answer.get("blockedBy") or [] if isinstance(b, dict) and isinstance(b.get("name"), str)]
+    if DIALOGUE in (answer.get("openMenus") or []) and DIALOGUE not in names:
+        names.append(DIALOGUE)
+    box = bool(answer.get("messageBoxOpen")) or MESSAGE_BOX in names
+    return [n for n in names if n not in NEVER_CLOSED and n != MESSAGE_BOX], box
+
+
+def _menus(names: list) -> str:
+    """'the Book Menu', 'the Book Menu and BarterMenu', 'the Book Menu, ContainerMenu and BarterMenu'."""
+    return "the " + (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1])
+
+
+def close_menus(db: DevBench) -> str:
+    """Closes the menus a test left open (a book, a container, a shop, a conversation...), so the next
+    test doesn't start behind one: its first call that acts would wait there for the safety gate's whole
+    60 s and end the run. Each is asked up to CLOSE_TRIES times. Returns what to say; "" when none was open.
+    It never closes the main menu or a loading screen. A message box is one of the game's questions, and
+    closing it could answer it: while one is open nothing is closed, it and what is under it are left
+    (load_save answers the questions it knows when the next test loads its save)."""
+    asked = []
+    names, box = _left_open(db)
+    for _ in range(CLOSE_TRIES):
+        if box or not names:
+            break
+        for name in names:
+            db.tool("menu", {"action": "close", "name": name})
+            if name not in asked:
+                asked.append(name)
+        _until(lambda: not _left_open(db)[0], CLOSE_WAIT)
+        names, box = _left_open(db)
+    said = []
+    closed = [n for n in asked if n not in names]
+    if closed:
+        said.append(f"closed {_menus(closed)}, left open when the test ended")
+    if box:
+        said.append("a message box is open in the game: it was left alone" +
+                    (f", and {_menus(names)} under it" if names else "") + " (answer it in the game)")
+    elif names:
+        said.append(f"couldn't close {_menus(names)} ({CLOSE_TRIES} tries): the next test may have to wait behind it")
+    return "; ".join(said)
+
+
 def _go_to(db: DevBench, ref: str) -> None:
     bye(db)
     target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
@@ -1257,6 +1313,20 @@ def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir:
     return save_file(saves_folder, name)
 
 
+def _tidy(db: DevBench) -> None:
+    """When a test ends, passed or failed: close the menus it left open (close_menus), and say so."""
+    if getattr(db, "gone", ""):     # the game stopped answering: nobody there to ask
+        return
+    try:
+        said = close_menus(db)
+    except Gone as e:               # it stopped just now, as the test ended
+        said = str(e)
+    except Failed as e:
+        said = f"couldn't look for menus left open ({e})"
+    if said:
+        print(f"  {said}")
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
@@ -1349,17 +1419,12 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
-        if getattr(db, "gone", ""):     # nobody there to close a conversation with
-            return False
-        if any(k in step for step in test["steps"] for k in ("talk", "pick", "greet")):
-            try:
-                bye(db)         # don't leave the next test in the middle of a conversation
-            except Failed:
-                pass
+        _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:
         if listener is not None:
             listener.stop(out_dir)
+    _tidy(db)
     print("  passed")
     record.passed()
     return True

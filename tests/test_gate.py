@@ -249,7 +249,8 @@ class GateTests(unittest.TestCase):
         listed = []
 
         def answer(name, body, original=self.fake.answer):
-            if name == "menu" and body.get("action") == "list":
+            # the game asks its question once the load is sent (load_save looks at the menus before it too)
+            if name == "menu" and body.get("action") == "list" and self.fake.sent("game"):
                 listed.append(1)
                 if len(listed) == 1:
                     return 200, {"openMenus": self.fake.open_menus, "messageBoxOpen": True}

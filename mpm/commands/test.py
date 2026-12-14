@@ -1,12 +1,13 @@
-"""mpm test <mod> [--test NAME] [--list]  |  mpm test --restore
+"""mpm test <mod> [--test NAME] [--list]  |  mpm test --restore [--force]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
 See mpm/ingame.py for how to write tests. The files the tests change ("test_files" in mod.json)
 are backed up first and put back afterwards (mpm/testfiles.py); --restore tries again for a run
-that couldn't put them back. Exit codes: 0 all passed, 1 some failed (or a file wasn't put back),
-2 refused (also: the game isn't running), 3 the game stayed busy (loading, paused, a menu open,
-a kill move: see mpm/gate.py), so wait and run it again.
+that couldn't put them back. For a run that was stopped it first shows what it would replace, and
+--force does it. Exit codes: 0 all passed, 1 some failed, or a test file wasn't put back (that
+outranks 2 and 3), 2 refused (also: the game isn't running), 3 the game stayed busy (loading,
+paused, a menu open, a kill move: see mpm/gate.py), so wait and run it again.
 """
 import os
 import time
@@ -23,12 +24,15 @@ def add_arguments(p):
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
     p.add_argument("--restore", action="store_true",
                    help="put back the test files of a run that couldn't (a failed restore, a stopped run)")
+    p.add_argument("--force", action="store_true",
+                   help="with --restore: also put back a stopped run's file that has changed since (a copy is kept)")
 
 
 def run(args, cfg) -> int:
+    guard = None        # the guard on the test files, once the run has one
     try:
         if args.restore:
-            return restore(cfg)
+            return restore(cfg, args.force)
         if not args.mod:
             raise ingame.Refused("which mod? e.g. py mpm.py test duskwing-moth (or --restore)")
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
@@ -87,20 +91,20 @@ def run(args, cfg) -> int:
         return 1 if failed or errors or not guard.report.ok else 0
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
-        return 2
+        return testfiles.exit_code(2, guard)        # 1 when a test file wasn't put back
     except gate.Busy as e:          # the safety gate waited, and the game stayed busy
         print(f"Busy: {e}")
-        return 3
+        return testfiles.exit_code(3, guard)
     except ingame.Failed as e:      # DevBench answered with an error, or stopped answering
         print(f"Stopped: {e}")
         return 1
 
 
-def restore(cfg) -> int:
-    """Put back the test files of runs that couldn't."""
+def restore(cfg, force: bool = False) -> int:
+    """Put back the test files of runs that couldn't. force: also a stopped run's file that has changed since."""
     journals = testfiles.journals_dir(cfg)
     skipped = []
-    reports = testfiles.restore_pending(journals, skipped=skipped)
+    reports = testfiles.restore_pending(journals, skipped=skipped, force=force)
     for folder, owner in skipped:
         print(f"Left alone: {owner} is still running ({folder}); it puts its files back when it ends.")
     for report in reports:

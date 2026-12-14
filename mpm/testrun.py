@@ -14,6 +14,11 @@ can show a run while it's going, not only when it's done:
         steps          the steps done so far: {"text": what it did, "state": "running"/"ok"/"failed"}
         failure        why it failed ("" if it didn't)
         screenshots    its pictures, as paths inside the run's folder ("opens/the page.png")
+        doctor         only on a failed test the quest doctor was asked about (mpm/doctor_on_failure.py),
+                       one per quest: {"quest": its editor ID, "report": the whole report, a path inside
+                       the run's folder ("opens/quest doctor MPM_MQ_Quest.txt"), "findings": what's wrong,
+                       most likely first, "lines": what `mpm test` printed under the test}. For a line
+                       with no report ("The quest doctor couldn't run: ..."), quest and report are ""
 It only writes inside the run's folder, and only reads results.json files elsewhere.
 """
 import json
@@ -74,6 +79,14 @@ class Record:
         if steps and steps[-1]["state"] == "running":
             steps[-1]["state"] = "failed"
         self.test.update(state="failed", failure=why)
+        self._save()
+
+    def doctor(self, quest: str, report: str, findings: list, lines: list):
+        """What the quest doctor said at this test's failure. report: the path of its whole report
+        ("" when it wrote none); lines: what was printed under the test."""
+        inside = os.path.relpath(report, self.folder).replace("\\", "/") if report else ""
+        self.test.setdefault("doctor", []).append({"quest": quest, "report": inside, "findings": list(findings),
+                                                   "lines": list(lines)})
         self._save()
 
     def passed(self):

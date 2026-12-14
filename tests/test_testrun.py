@@ -84,6 +84,39 @@ class Record(unittest.TestCase):
         self.assertEqual(test["failure"], "the game has no 0x804")
 
 
+class TheQuestDoctorAtAFailure(unittest.TestCase):
+    def setUp(self):
+        self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
+
+    def test_what_it_found_is_kept_with_the_failed_test(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.step("stage 35 done?")
+        r.fail("stage 35 isn't done")
+        report = os.path.join(r.folder, "moths at night", "quest doctor MPM_MQ_Quest.txt")
+        lines = ["Quest doctor, MPM_MQ_Quest: what's wrong, most likely first", "  1. Luna is sitting",
+                 f"  The whole report: {report}"]
+        r.doctor("MPM_MQ_Quest", report, ["Luna is sitting"], lines)
+        test = saved(r)["tests"][0]
+        self.assertEqual((test["state"], test["failure"]), ("failed", "stage 35 isn't done"))
+        self.assertEqual(test["doctor"], [{"quest": "MPM_MQ_Quest", "report": "moths at night/quest doctor MPM_MQ_Quest.txt",
+                                           "findings": ["Luna is sitting"], "lines": lines}])
+
+    def test_a_line_without_a_report(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.fail("stage 35 isn't done")
+        r.doctor("", "", [], ["The quest doctor couldn't run: boom"])
+        self.assertEqual(saved(r)["tests"][0]["doctor"],
+                         [{"quest": "", "report": "", "findings": [], "lines": ["The quest doctor couldn't run: boom"]}])
+
+    def test_a_test_it_wasnt_asked_about_has_none(self):
+        r = a_record(self.builds)
+        r.start_test("moths at night", steps=1)
+        r.passed()
+        self.assertNotIn("doctor", saved(r)["tests"][0])
+
+
 class Reading(unittest.TestCase):
     def setUp(self):
         self.builds = tempfile.mkdtemp(prefix="mpm-builds-")

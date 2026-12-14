@@ -21,7 +21,8 @@ doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't ru
 retrying alone won't help).
 
 Calls that only read are never gated: they're safe at any time, and the steps that wait for the game
-read while it is busy. Some calls that act must not be gated either, or they would wait for
+read while it is busy. That includes the console commands that only print (PRINT_COMMANDS: sqv <quest>,
+which a "snapshot" step sends for each quest); every other console command acts. Some calls that act must not be gated either, or they would wait for
 themselves forever: closing a menu, answering the game's question while a save loads, and the steps
 whose whole point is to act on an open menu. They're in ALLOWED, each with its reason.
 
@@ -52,8 +53,12 @@ PLAYER = "0x14"
 READ_TOOLS = {"inspect", "ping", "capture"}
 READ_ACTIONS = {"menu": {"list", "describe"},
                 "game": {"list", "getAlwaysActive", "getTimeScale", "getDifficulty"},
-                "input": {"capabilities", "status"}}
+                "input": {"capabilities", "status"},
+                "console": {"read"}}        # gives the last captured output again; it runs nothing
 READ_FUNCTIONS = ("Get", "Is", "Has")      # Papyrus functions that only read, by their name
+# Console commands that only print, by their first word. Short on purpose: only what the kit sends itself,
+# sqv <quest> (ShowQuestVars: a "snapshot" step in mpm/snapshot.py, and mpm/quest_doctor.py).
+PRINT_COMMANDS = {"sqv", "showquestvars"}
 
 # Calls that act, but must go through while the game is busy: (tool, action) -> why.
 ALLOWED = {
@@ -81,10 +86,20 @@ def acts(name: str, options: dict) -> bool:
         return False
     if name == "wait":
         return "hours" in options                   # "ms" and "until" only pause; "hours" passes game time
+    if name == "console":
+        return not (action in (None, "exec") and _only_prints(options.get("command")))
     if name == "papyrus":
         function = options.get("function") or ""
         return action == "call" and not function.startswith(READ_FUNCTIONS)
     return True
+
+
+def _only_prints(command) -> bool:
+    """Is this console command one that only prints (PRINT_COMMANDS)? One command, not several with ';'."""
+    if not isinstance(command, str) or ";" in command:
+        return False
+    words = command.split()
+    return bool(words) and words[0].lower() in PRINT_COMMANDS
 
 
 def allowed(name: str, options: dict):

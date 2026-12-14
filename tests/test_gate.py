@@ -388,10 +388,10 @@ class GateTests(unittest.TestCase):
         self.fake.stuck = {"Book Menu"}
         self.fake.blocked_by = ["Book Menu", "ContainerMenu"]
         self.fake.open_menus = ["HUD Menu", "Book Menu", "ContainerMenu"]
-        with mock.patch.object(ingame, "CLOSE_WAIT", 0.1):
+        with mock.patch.object(ingame, "LEFT_OPEN_WAIT", 0.1):
             ok, text = self.run_test([self.LOOKS])
         self.assertTrue(ok, text)
-        self.assertEqual(self.closes().count("Book Menu"), ingame.CLOSE_TRIES)
+        self.assertEqual(self.closes().count("Book Menu"), ingame.LEFT_OPEN_TRIES)
         self.assertEqual(self.closes().count("ContainerMenu"), 1)
         self.assertIn("closed the ContainerMenu", text)
         self.assertIn("couldn't close the Book Menu", text)
@@ -582,7 +582,8 @@ class GateTests(unittest.TestCase):
         def answer(name, body, original=self.fake.answer):
             if name == "game" and body.get("action") == "load":
                 self.fake.blocked_by, self.fake.open_menus = [], ["HUD Menu"]
-                self.fake.paused, self.fake.frame = False, 100
+                self.fake.frame = 100
+                self.fake.start_clock()
             answer_more(name, body)
             return original(name, body)
         self.fake.answer = answer
@@ -611,7 +612,8 @@ class GateTests(unittest.TestCase):
         # no save loaded yet: frames don't advance, the Main Menu is "blocking", and nothing is closed
         self.fake.blocked_by = ["Main Menu"]
         self.fake.open_menus = ["Main Menu", "Mist Menu", "Cursor Menu"]
-        self.fake.paused, self.fake.frame = True, -1
+        self.fake.frame = -1
+        self.fake.stop_clock()
         self.loads_at_once(lambda name, body: None)
         self.assertEqual([b for b in self.fake.sent("menu") if b.get("action") == "close"], [])
 

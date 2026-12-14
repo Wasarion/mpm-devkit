@@ -23,7 +23,11 @@ A mod's tests are in its mod.json, next to its build steps:
 - A step runs one DevBench tool with "args"; "expect" checks its answer: a path into the answer
   ("count", "refs.0.name") and what it must be (a value, or ">=1", "<3", "==2", "!=0").
 - {"screenshot": "name"} takes a screenshot and keeps it with the test's results.
-A failed step ends its test; the next test still runs.
+A failed step ends its test; the next test still runs. When a test ends, passed or failed, the menus
+it left open are closed (close_menus: a book, a container, a conversation; never the main menu, a
+loading screen or a message box), so the next test doesn't start behind one. If the game stops
+answering during a test (a crash), that test fails, the tests after it aren't tried, and the run ends
+with its summary as usual (DevBench.tool, Gone).
 
 Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
 - {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
@@ -187,8 +191,8 @@ MOVE_PAUSE = 1.5            # after going to someone, for the game to place the 
 ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
 
 # closing the menus a test left open, when it ends
-CLOSE_TRIES = 3             # how often a menu is asked to close
-CLOSE_WAIT = 2.0            # seconds each time for it to close
+LEFT_OPEN_TRIES = 3             # how often a menu is asked to close
+LEFT_OPEN_WAIT = 2.0            # seconds each time for it to close
 MESSAGE_BOX = "MessageBoxMenu"      # one of the game's questions: never closed, only answered (load_save)
 # Never a test's to close: at the main menu no save is loaded, a loading screen ends by itself, and the
 # rest is on screen with the game going on.
@@ -770,20 +774,20 @@ def _menus(names: list) -> str:
 def close_menus(db: DevBench) -> str:
     """Closes the menus a test left open (a book, a container, a shop, a conversation...), so the next
     test doesn't start behind one: its first call that acts would wait there for the safety gate's whole
-    60 s and end the run. Each is asked up to CLOSE_TRIES times. Returns what to say; "" when none was open.
+    60 s and end the run. Each is asked up to LEFT_OPEN_TRIES times. Returns what to say; "" when none was open.
     It never closes the main menu or a loading screen. A message box is one of the game's questions, and
     closing it could answer it: while one is open nothing is closed, it and what is under it are left
     (load_save answers the questions it knows when the next test loads its save)."""
     asked = []
     names, box = _left_open(db)
-    for _ in range(CLOSE_TRIES):
+    for _ in range(LEFT_OPEN_TRIES):
         if box or not names:
             break
         for name in names:
             db.tool("menu", {"action": "close", "name": name})
             if name not in asked:
                 asked.append(name)
-        _until(lambda: not _left_open(db)[0], CLOSE_WAIT)
+        _until(lambda: not _left_open(db)[0], LEFT_OPEN_WAIT)
         names, box = _left_open(db)
     said = []
     closed = [n for n in asked if n not in names]
@@ -793,7 +797,7 @@ def close_menus(db: DevBench) -> str:
         said.append("a message box is open in the game: it was left alone" +
                     (f", and {_menus(names)} under it" if names else "") + " (answer it in the game)")
     elif names:
-        said.append(f"couldn't close {_menus(names)} ({CLOSE_TRIES} tries): the next test may have to wait behind it")
+        said.append(f"couldn't close {_menus(names)} ({LEFT_OPEN_TRIES} tries): the next test may have to wait behind it")
     return "; ".join(said)
 
 

@@ -7,7 +7,9 @@ nowhere. So before each DevBench call that acts on the game, the gate looks, and
 holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
 - a save (or a door) is loading: DevBench's /api/health says "lastLifecycle": "preLoadGame", or the
   menu list has the "Loading Menu" open;
-- no save is loaded: /api/health's "frame" is below 0;
+- no save is loaded: the game is at its main menu, and the menu list names the "Main Menu" in "blockedBy",
+  so it is caught as an open menu (below). The frame counter is no sign of it: at the main menu it is above
+  0 and goes up. A "frame" below 0 is still read as "no save is loaded", but was never seen;
 - the game doesn't move on: /api/health's "frame" is the same twice, GAP seconds apart (paused,
   its window in the background, a load or a save holding it);
 - a menu is open: one DevBench names in the menu list's "blockedBy" (the Tutorial Menu, a message box,
@@ -36,8 +38,18 @@ an open menu. They're in ALLOWED, each with its reason; of the key presses only 
 What DevBench answers was seen on this PC (5 Dec, DevBench for SE): /api/health {"frame": 9301,
 "lastLifecycle": "postLoadGame", "pendingTasks": 0, ...}; menu list {"openMenus": ["HUD Menu",
 "Book Menu"], "blockedBy": [{"name": "Book Menu", "hint": ...}], "messageBoxOpen": false}.
-Not seen yet: a frame below 0, "preLoadGame", and IsInKillMove's answer. A DevBench that leaves out
-the frame counter, or refuses IsInKillMove or gives no true/false for it, gets that check skipped, said once.
+Seen on 14 Dec 2026 (Skyrim SE 1.7.104.0, DevBench 1.41.0), when the Main Quest's 21 tests ran through
+the gate for the first time:
+- at the main menu /api/health's "frame" is above 0 and goes up (833, then 1409 a few seconds later) and
+  "lastLifecycle" is "dataLoaded"; while the game starts they are 0 and null. The menu list there:
+  {"openMenus": ["Cursor Menu", "Mist Menu", "Fader Menu", "Main Menu"], "blockedBy": [{"name": "Main Menu",
+  "hint": "the game is at the main menu; load a save with game action=load or loadLast"}]};
+- loads went through from the main menu and from inside the game; after a player.moveto the gate said
+  "waiting: the game is busy (loading: the Loading Menu is open)" and the step then went on;
+- IsInKillMove answered false each time (no check was skipped).
+Not seen yet: a frame below 0, "preLoadGame", IsInKillMove answering true, and a frozen game. A DevBench that
+leaves out the frame counter, or refuses IsInKillMove or gives no true/false for it, gets that check skipped,
+said once.
 
 The idea, its states and the exit codes 7 (busy) and 1 (not running) come from the safety gate in
 skyrim-ai-assistant-toolkit v4.5.0 by WingedGuardian (MIT License): tools/devbench-cli.sh and its
@@ -86,7 +98,9 @@ ALLOWED = {
     ("menu", "close"): "closes a menu: waiting for no menu to be open would never end (bye)",
     ("menu", "accept"): "answers the open message box, like the game's question while a save loads (load_save)",
     ("menu", "autoDismiss"): "hides menus as they open: a Tutorial Menu may be open already",
-    ("game", "load"): "loads a test save: from the main menu, where frames don't advance",
+    # At the main menu the frames do go on (seen 14 Dec 2026): what would hold a load back there is the
+    # "Main Menu" itself, which DevBench lists in "blockedBy". A load must also go while another menu is open.
+    ("game", "load"): "loads a test save: also from the main menu, which the gate takes for an open menu",
     ("game", "setAlwaysActive"): "a setting of the game's window, not of the world (keep_running, also at the main menu)",
 }
 KIT_KEYS = "the kit's own key presses in the dialogue menu it opened (pick)"
@@ -209,7 +223,7 @@ class Gate:
             return "a save is loading"
         frame, before = health.get("frame"), first.get("frame")
         if isinstance(frame, int) and isinstance(before, int):
-            if frame < 0:
+            if frame < 0:       # never seen in the game (14 Dec 2026): the main menu is caught by "blockedBy" below
                 return "no save is loaded"
             if frame == before:
                 return f"paused: the game's frames don't advance (frame {frame})"

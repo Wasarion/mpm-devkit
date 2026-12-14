@@ -23,9 +23,11 @@ is its own note: what the console answered to sqv, as builds\\quest-doctor\\sqv 
 replaces the one before).
 
 What can't be read: the phase a scene is in (Papyrus has no function for it): the phase that waits is worked
-out from the actions done; and how `sqv` writes its lines is the game's own and wasn't captured through
-DevBench yet: an alias whose line can't be found or read is said to be "can't tell". The lines are read by
-mpm/sqv.py (the same reader as the snapshots'), and the raw lines are kept so the real layout can be seen.
+out from the actions done; and how `sqv` writes its lines is the game's own (seen on 14 Dec 2026, see
+mpm/sqv.py): an alias whose line can't be found or read is said to be "can't tell". The lines are read by
+mpm/sqv.py (the same reader as the snapshots'), and the raw lines are kept so what it answered can be seen.
+Seen in the game on 14 Dec 2026, on MPM_MQ_Quest at stage 30: running, stage 30, stages done 30, objective 30
+shown, all 19 aliases as sqv had them (15 filled, 4 empty), "Nothing found wrong.", exit code 0.
 
 Ideas from the quest-doctor skill of WingedGuardian's skyrim-ai-assistant-toolkit (v4.5.0, MIT License,
 https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit): compare what the plugins define with what the

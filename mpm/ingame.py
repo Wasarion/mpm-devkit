@@ -20,6 +20,13 @@ A mod's tests are in its mod.json, next to its build steps:
 
 - "forms": our records by plugin and object ID, looked up in the game first
   (Game.GetFormFromFile); "{spawner}" in a step's options becomes its form ID in this game.
+  A form can also be whoever fills a quest alias right now, for someone made while the game runs (their
+  form ID differs on every run): "forms": {"sword": {"alias": "HiredSword1", "quest": "MPM_MQ_Quest"}}.
+  That one is asked of the game (the console's sqv) right before each step that uses "{sword}", and the
+  step fails when the alias is empty or can't be read. See mpm/alias_forms.py.
+  Where a name goes to the console it is written without 0x (FF000123), as the console wants it: in a
+  "talk", "greet" or "activate" step's going there, in a "console" step's "command", and in a snapshot's
+  own sqv. Everywhere else it is 0xFF000123, as DevBench and Papyrus take it.
 - A step runs one DevBench tool with "args"; "expect" checks its answer: a path into the answer
   ("count", "refs.0.name") and what it must be (a value, or ">=1", "<3", "==2", "!=0").
 - {"screenshot": "name"} takes a screenshot and keeps it with the test's results.
@@ -148,7 +155,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, mo2live, mo2sync, papyrus_log, snapshot
+from . import alias_forms, config, mo2live, mo2sync, papyrus_log, snapshot
 from .build import RECIPE      # mod.json: the tests are in it too
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
@@ -354,6 +361,20 @@ def _strings_in(value):
             yield from _strings_in(v)
 
 
+def _names_used(step: dict) -> list:
+    """The {names} a step uses, each once, in the order written: in a "tool" step's "args", in who or what a
+    step is about ("talk", "greet", "where", "near", "stage", "scene", "activate"), and in a snapshot step's
+    "quests" and "changes". These are the places run_test fills them in."""
+    named = [step[k] for k in ("talk", "greet", "where", "near", "stage", "scene", "activate")
+             if isinstance(step.get(k), str)]
+    snapshot_texts = [*_strings_in(step.get("quests", {})), *_strings_in(step.get("changes", []))] \
+        if "snapshot" in step else []
+    names = []
+    for text in [*_strings_in(step.get("args", {})), *named, *snapshot_texts]:
+        names += [name for name in FORM.findall(text) if name not in names]
+    return names
+
+
 def _check_step(test: str, step) -> None:
     kinds = [k for k in KINDS if isinstance(step, dict) and k in step]
     if len(kinds) != 1:
@@ -532,6 +553,7 @@ def load_tests(folder: str) -> list:
     if save is not None and (not isinstance(save, str) or not save.strip()):
         _bad("\"test_save\" is the name of a save in the Mod Dev profile, like \"Save9_00000000_1_...\"")
     names = set()
+    text_quests = None      # the quests in the mod's Spriggit text: read once, and only when a form asks for an alias
     for test in tests:
         if not isinstance(test, dict) or not isinstance(test.get("name"), str) or not test["name"]:
             _bad("every test needs a \"name\"")
@@ -546,24 +568,26 @@ def load_tests(folder: str) -> list:
         if not isinstance(test.get("steps"), list):
             _bad(f"test '{name}' needs \"steps\": a list")
         forms = test.get("forms", {})
-        if not isinstance(forms, dict) or not all(isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)
-                                                  for v in forms.values()):
-            _bad(f"test '{name}': each form is [plugin, object ID], like [\"Moth Priest - Duskwing Moth.esp\", \"0x804\"]")
-        for plugin, object_id in forms.values():
+        # a form is [plugin, object ID], or who fills a quest alias: {"alias": ..., "quest": ...} (mpm/alias_forms.py)
+        by_alias = alias_forms.asked(forms) if isinstance(forms, dict) else {}
+        fixed = [v for v in forms.values() if not isinstance(v, dict)] if isinstance(forms, dict) else [None]
+        if not all(isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v) for v in fixed):
+            _bad(f"test '{name}': each form is [plugin, object ID], like [\"Moth Priest - Duskwing Moth.esp\", \"0x804\"], "
+                 f"or who fills a quest alias, like {alias_forms.EXAMPLE}")
+        for plugin, object_id in fixed:
             try:
                 int(object_id, 16)
             except ValueError:
                 _bad(f"test '{name}': {object_id!r} isn't an object ID like \"0x804\"")
+        if by_alias:
+            if text_quests is None:
+                text_quests = alias_forms.quests_in_text(folder)
+            alias_forms.check(name, forms, text_quests, _bad)
         _check_test_steps(name, test["steps"])
         for step in test["steps"]:
-            named = [step[k] for k in ("talk", "greet", "where", "near", "stage", "scene", "activate")
-                     if isinstance(step.get(k), str)]
-            snapshot_texts = [*_strings_in(step.get("quests", {})), *_strings_in(step.get("changes", []))] \
-                if "snapshot" in step else []
-            for text in [*_strings_in(step.get("args", {})), *named, *snapshot_texts]:
-                for alias in FORM.findall(text):
-                    if alias not in forms:
-                        _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
+            for alias in _names_used(step):
+                if alias not in forms:
+                    _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
     return tests
 
 
@@ -672,6 +696,33 @@ def _fill(value, forms: dict):
     if isinstance(value, list):
         return [_fill(v, forms) for v in value]
     return value
+
+
+def _bare(form_id: str) -> str:
+    """A form ID as the console takes it and writes it: FF000123, not 0xFF000123 (see _go_to)."""
+    return form_id[2:] if form_id.lower().startswith("0x") else form_id
+
+
+def _options(step: dict, forms: dict) -> dict:
+    """A "tool" step's options ("args") with each {name} filled in. A name becomes its form ID as DevBench
+    and Papyrus take it (0xFF000123); in the "command" of a "console" step, as the console wants it (FF000123)."""
+    args = step.get("args", {})
+    options = _fill(args, forms)
+    if step["tool"] == "console" and isinstance(args.get("command"), str):
+        options["command"] = _fill(args["command"], {name: _bare(form) for name, form in forms.items()})
+    return options
+
+
+def _snapshot_step(step: dict, forms: dict, by_alias: dict) -> dict:
+    """A "snapshot" step with each {name} filled in. In "changes", a name that is whoever fills an alias
+    (by_alias) becomes their form ID as sqv writes it (FF000123): the snapshot's alias lines are sqv's own
+    words, so "{sword}" finds a change that names that person. The other names stay 0x...: a quest's
+    changes are named the way the step's "quests" names it."""
+    filled = _fill(step, forms)
+    if "changes" in step:
+        as_written = {name: _bare(form) if name in by_alias else form for name, form in forms.items()}
+        filled["changes"] = _fill(step["changes"], as_written)
+    return filled
 
 
 # --- screenshots -----------------------------------------------------------------------------------------
@@ -811,7 +862,7 @@ def close_menus(db: DevBench) -> str:
 
 def _go_to(db: DevBench, ref: str) -> None:
     bye(db)
-    target = ref[2:] if ref.lower().startswith("0x") else ref     # the console wants 0001AA62, not 0x0001AA62
+    target = _bare(ref)     # the console wants 0001AA62, not 0x0001AA62
     db.tool("console", {"command": f"player.moveto {target}", "capture": True})
     time.sleep(MOVE_PAUSE)
 
@@ -1251,7 +1302,7 @@ def _what(step: dict, forms: dict) -> str:
     if "screenshot" in step:
         return f"screenshot '{step['screenshot']}'"
     if "tool" in step:
-        return f"{step['tool']} {_short(_fill(step.get('args', {}), forms))}"
+        return f"{step['tool']} {_short(_options(step, forms))}"
     if "talk" in step:
         return f"talk to {_fill(step['talk'], forms)}"
     if "topic" in step:
@@ -1411,12 +1462,38 @@ def _tidy(db: DevBench) -> None:
         print(f"  {said}")
 
 
+def _who_fills(db: DevBench, number: int, step: dict, by_alias: dict, forms: dict, out_dir: str, record) -> None:
+    """Right before step `number` runs: asks the game who fills the quest aliases its {names} stand for
+    (by_alias: the test's forms like {"alias": ..., "quest": ...}; mpm/alias_forms.py) and puts their form
+    IDs in forms, so the step is filled in like with any other name. Asked again before each step that uses
+    such a name: the alias may only fill in the middle of the test, or be filled again with someone else.
+    Says who each is, in a line above the step's own and as a step of its own in the results. Fails the
+    test when one of them can't be found (an empty alias, or an answer the kit can't read)."""
+    wanted = {name: by_alias[name] for name in _names_used(step) if name in by_alias}
+    if not wanted:
+        return
+    record.step("who fills " + ", ".join(f"alias {form['alias']} of {alias_forms.quest_now(form, forms)}"
+                                         for form in wanted.values()) + "?")
+    try:
+        found = alias_forms.look_up(db, wanted, forms, os.path.join(out_dir, f"step {number} "))
+    except alias_forms.Problem as e:
+        raise Failed(str(e))
+    said = []
+    for name, line in found.items():
+        forms[name] = line.form_id
+        said.append(alias_forms.says(name, wanted[name], alias_forms.quest_now(wanted[name], forms), line))
+        print(f"     {said[-1]}")
+    record.ok("; ".join(said))
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window."""
     record = record or _NoRecord()
-    record.start_test(test["name"], steps=len(test["steps"]) + (1 if test.get("forms") else 0)
-                      + (1 if test.get("save") else 0))
+    by_alias = alias_forms.asked(test.get("forms", {}))     # the names asked of the game before each step that uses one
+    fixed = {name: form for name, form in test.get("forms", {}).items() if name not in by_alias}
+    record.start_test(test["name"], steps=len(test["steps"]) + (1 if fixed else 0) + (1 if test.get("save") else 0)
+                      + sum(1 for step in test["steps"] if any(name in by_alias for name in _names_used(step))))
     if getattr(db, "gone", ""):     # the game stopped answering in an earlier test: said there, not tried again
         why = "not run: the game stopped answering in an earlier test"
         print(f"  FAILED: {why}")
@@ -1431,9 +1508,9 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
             shown = load_save(db, test["save"])
             print(f"  0. {shown}")
             record.ok(shown)
-        if test.get("forms"):
-            record.step("find " + ", ".join(test["forms"]))
-        for alias, (plugin, object_id) in test.get("forms", {}).items():
+        if fixed:
+            record.step("find " + ", ".join(fixed))
+        for alias, (plugin, object_id) in fixed.items():
             answer = db.tool("papyrus", {"action": "call", "script": "Game", "function": "GetFormFromFile",
                                          "args": [int(object_id, 16), plugin]})
             returned = answer.get("returned")
@@ -1441,9 +1518,10 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 raise Failed(f"the game has no {object_id} in {plugin} (is the plugin on in {mo2sync.PROFILE}?)")
             forms[alias] = returned["formId"]
             print(f"    {alias} = {forms[alias]} ({plugin} {object_id})")
-        if test.get("forms"):
+        if fixed:
             record.ok("found " + ", ".join(f"{a} = {f}" for a, f in forms.items()))
         for number, step in enumerate(test["steps"], 1):
+            _who_fills(db, number, step, by_alias, forms, out_dir, record)
             record.step(_what(step, forms))
             if "screenshot" in step:
                 kept = screenshot(db, shots, os.path.join(out_dir, step["screenshot"]))
@@ -1453,7 +1531,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 continue
             if "snapshot" in step:
                 try:
-                    shown = snapshot.step(db, _fill(step, forms), snapshots, out_dir)
+                    shown = snapshot.step(db, _snapshot_step(step, forms, by_alias), snapshots, out_dir)
                 except snapshot.Problem as e:
                     raise Failed(str(e))
                 print(f"  {number}. {shown}")
@@ -1486,7 +1564,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None) ->
                 print(f"  {number}. {shown}")
                 record.ok(shown)
                 continue
-            options = _fill(step.get("args", {}), forms)
+            options = _options(step, forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
             answer = db.tool(step["tool"], options)
             checked = []

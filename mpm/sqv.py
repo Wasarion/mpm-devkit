@@ -1,8 +1,9 @@
 """One reader for the console's `sqv <quest>` (ShowQuestVars): who fills each alias of a quest.
 
-Snapshots (mpm/snapshot.py) and mpm quest-doctor (mpm/quest_doctor.py) both ask the game `sqv <quest>` through
-DevBench, because Papyrus can't reach a quest's aliases from outside the quest. Both read the answer here, so
-there is one place to fix when the layout turns out different.
+Snapshots (mpm/snapshot.py), mpm quest-doctor (mpm/quest_doctor.py) and a test's forms that name whoever fills
+an alias (mpm/alias_forms.py) all ask the game `sqv <quest>` through DevBench, because Papyrus can't reach a
+quest's aliases from outside the quest. All read the answer here, so there is one place to fix when the layout
+turns out different.
 
 The kit has NOT seen the game's real text yet (14 Dec). What is publicly known: sqv prints the quest's state
 and stage, its script variables, and one line per alias that looks roughly like

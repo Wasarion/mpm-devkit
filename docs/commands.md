@@ -2,7 +2,7 @@
 
 Every command of the MPM dev kit, in the order you'd meet them. `py mpm.py <command> -h` shows a command's options too. Back to the [README](../README.md).
 
-- **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal)
+- **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal), [`lock`](#lock)
 - **Working on a mod:** [`deploy`/`pull`](#deploy-and-pull), [`build`](#build), [`compile`](#compile), [`textures`](#textures), [`pack`](#pack), [`dialogue`](#dialogue), [`voice`](#voice), [`spriggit`](#spriggit), [`vanilla`](#vanilla), [`xedit`](#xedit), [`papyrus-log`](#papyrus-log)
 - **Testing and releasing:** [`test`](#test), [`snapshot`](#snapshot), [`release`](#release)
 - **[MO2 while it runs](#mo2-while-it-runs)**: how the kit talks to MO2 while it's open.
@@ -124,6 +124,31 @@ Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, wi
 The journal is on where the kit is set up on a PC (it has `mpm.local.json`): in a `journal` folder next to `mpm.py`. `"journal"` in `mpm.local.json` puts it elsewhere, and `"journal": ""` turns it off. It's never in the repo (git ignores it), so the paths in it stay on your PC. Reading the journal isn't written in it, and a journal that can't be written never stops a command.
 
 # Working on a mod
+
+## `lock`
+
+```
+py mpm.py lock take --owner "dusk-wing session" --for game   # before starting the game
+py mpm.py lock status                                         # who has it, who waits
+py mpm.py lock release --owner "dusk-wing session"            # once the game has closed
+py mpm.py lock take --owner "quest session" --for ck --wait 1800   # wait up to 30 min for your turn
+py mpm.py lock release-stale --by "quest session"             # a lock someone forgot (only when stale)
+```
+
+Several Claude sessions can work on this PC at once. Only one of them may run the game, the Creation Kit or xEdit at a time: two of them on the same MO2 profile hold each other's files open, or one saves over the other. The lock says whose turn it is. It's one small file for the whole PC, `%LOCALAPPDATA%\mpm-devkit\lock\lock.json`, outside every repo, so every clone of the kit shares it (the `lock_dir` setting, or `MPM_LOCK_DIR`, moves it). Every take and release is written in `lock-log.jsonl` next to it.
+
+- **take** makes it yours, and records your name, what you run (`--for game`, `ck` or `xedit`; default `game`), a process id (`--pid`, default the one that ran mpm) and the time. Taking it again with the same name only marks it as still in use: do that now and then in a long session. If someone else has it, it refuses (exit code 2) and names them. With `--wait SECONDS` you join a queue instead and get it when it's your turn: first come, first served.
+- **release** gives it back. Only the name that took it can release it.
+- **release-stale** releases a lock someone forgot. Only when all three are true: its process has gone, nobody has used it for 30 minutes, and no program of its kind is open (`SkyrimSE.exe` or `skse64_loader.exe` for the game, `CreationKit.exe`, `SSEEdit.exe`). Anything the kit can't tell counts as "still in use". `take` releases a stale lock by the same rules.
+- **`mpm xedit` takes it on its own** (`--owner`, or the `MPM_LOCK_OWNER` environment variable; default "mpm xedit"), and releases it when xEdit has finished, also when the run fails. If you already hold the lock under the same name, it uses yours and leaves it held.
+
+**A Claude session that starts the game or the CK itself** (MO2's `run_executable` tool, which the kit can't see) takes the lock by hand first, and releases it after the program has closed:
+
+```
+py mpm.py lock take --owner "<this session's name>" --for game     # refused? wait, or ask; never start anyway
+# ... run_executable, play the test, close the game ...
+py mpm.py lock release --owner "<this session's name>"
+```
 
 ## `deploy` and `pull`
 

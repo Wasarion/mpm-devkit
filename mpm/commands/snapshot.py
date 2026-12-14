@@ -3,7 +3,8 @@
 take: reads our quests (stage, stages done, objectives, aliases), the player's items and active magic
 effects from the running game, through DevBench, and keeps them as builds\\snapshots\\<name>.json. It only
 reads: the game isn't saved or changed. Refused while the game is loading or has no save loaded, and never
-over an existing snapshot without --force.
+over an existing snapshot without --force. Next to it, the console's raw answer to sqv for each quest is
+kept as builds\\snapshots\\<name> sqv <quest>.txt (the kit hasn't seen sqv's real layout yet: mpm/sqv.py).
 diff: what changed between two of them, in plain words. See mpm/snapshot.py.
 Exit codes: 0 done, 1 the game stopped answering, 2 refused.
 """
@@ -70,11 +71,15 @@ def run(args, cfg) -> int:
         db = ingame.DevBench(cfg.devbench)
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, mo2sync.instance_mo2(cfg))
-        snap = snapshot.take(db, quests)
+        raw = {}        # what the console answered to each quest's sqv
+        snap = snapshot.take(db, quests, raw)
         snapshot.save(snap, path, force=args.force)
+        notes = snapshot.keep_sqv(raw, snap, path)
         print(f"{len(snap['quests'])} quest(s), {len(snap['items'])} kind(s) of item, "
               f"{sum(snap['effects'].values())} effect(s). The game wasn't saved or changed.")
         print(f"Snapshot '{args.name}': {path}")
+        for note in notes:
+            print(note[:1].upper() + note[1:])
         return 0
     except (mo2sync.Refused, snapshot.Problem) as e:
         print(f"Refused: {e}")

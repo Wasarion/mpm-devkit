@@ -274,6 +274,39 @@ def _scripts(folders: list, ours: bool) -> dict:
     return out
 
 
+class _ScriptsWhenAsked:
+    """The scripts of some folders, each file read only when its script is first asked for.
+
+    The game has some 14,000 script sources and a mod attaches a handful of them: reading them all took
+    5 of lint's 6 seconds. So the folders are only listed here (which files there are), and get() reads
+    the one file that has the name asked for. As when all were read: an earlier folder comes before a
+    later one, and a script's name is the one on its Scriptname line. The game finds a script by its file
+    name, so the two only differ in capitals; a file that names another script is passed over.
+    """
+
+    def __init__(self, folders: list, ours: bool):
+        self.ours = ours
+        self.files = {}         # file name without .psc, small letters -> its paths, the earlier folder first
+        self.scripts = {}       # name, small letters -> its Script, or None when there is none
+        for folder in folders:
+            if not os.path.isdir(folder):
+                continue
+            for file in sorted(os.listdir(folder)):
+                if file.lower().endswith(".psc"):
+                    self.files.setdefault(file[:-len(".psc")].lower(), []).append(os.path.join(folder, file))
+
+    def get(self, name: str):
+        key = name.lower()
+        if key not in self.scripts:
+            self.scripts[key] = None
+            for path in self.files.get(key, []):
+                s = read_script(path, self.ours)
+                if s.name.lower() == key:
+                    self.scripts[key] = s
+                    break
+        return self.scripts[key]
+
+
 STATEMENT_COMPARE = re.compile(r"^\s*(?!if\b|elseif\b|while\b|return\b)[\w.\[\]()]+\s*==\s*\S", re.I)
 SELF_CAST = re.compile(r"\(\s*self\s+as\s+form\s*\)\s+as\s+\w+", re.I)
 REF_REGISTER = re.compile(r"\b(GetRef|GetReference|GetActorRef|GetActorReference)\s*\(\s*\)\s*\.\s*"
@@ -351,12 +384,12 @@ STAGE_CALL = re.compile(r"(?:(\w+(?:\(\))?)\s*\.\s*)?(SetStage|GetStageDone|SetO
 def run(text_dir: str, script_folders: list, vanilla_folders: list = ()) -> list:
     quests = _quests(text_dir)
     attached, fragments = _attached(text_dir, quests)
-    ours = _scripts(script_folders, True)
-    vanilla = _scripts(vanilla_folders, False)
+    ours = _scripts(script_folders, True)       # all read: every one of ours is checked line by line below
+    vanilla = _ScriptsWhenAsked(vanilla_folders, False)
     found = []
 
     def source(name):
-        return ours.get(name.lower()) or vanilla.get(name.lower())
+        return ours.get(name.lower()) or vanilla.get(name)
 
     for a in attached:
         s = source(a.script)

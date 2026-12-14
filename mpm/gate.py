@@ -22,7 +22,9 @@ retrying alone won't help).
 
 Calls that only read are never gated: they're safe at any time, and the steps that wait for the game
 read while it is busy. That includes the console commands that only print (PRINT_COMMANDS: sqv <quest>,
-which a "snapshot" step sends for each quest); every other console command acts. Some calls that act must not be gated either, or they would wait for
+which a "snapshot" step sends for each quest); every other console command acts. What reads is listed
+below, tool by tool, and kept narrow: a burst of screenshots, inspect's "draws", a Get.../Is.../Has...
+function on a script type that isn't the game's own, and anything the kit doesn't know all act. Some calls that act must not be gated either, or they would wait for
 themselves forever: closing a menu, answering the game's question while a save loads, and the steps
 whose whole point is to act on an open menu. They're in ALLOWED, each with its reason.
 
@@ -49,13 +51,27 @@ LOADING_MENU = "Loading Menu"
 OVERLAYS = {"HUD Menu", "Cursor Menu", "Fader Menu", "Mist Menu"}   # on screen with the game going on
 PLAYER = "0x14"
 
-# Tools and actions that only read. Everything else acts, a tool the kit doesn't know too.
-READ_TOOLS = {"inspect", "ping", "capture"}
+# Tools and actions that only read. Everything else acts: a tool, an action, a kind of inspect or a
+# script type the kit doesn't know too.
+READ_TOOLS = {"ping"}
 READ_ACTIONS = {"menu": {"list", "describe"},
                 "game": {"list", "getAlwaysActive", "getTimeScale", "getDifficulty"},
                 "input": {"capabilities", "status"},
-                "console": {"read"}}        # gives the last captured output again; it runs nothing
-READ_FUNCTIONS = ("Get", "Is", "Has")      # Papyrus functions that only read, by their name
+                "console": {"read"},        # gives the last captured output again; it runs nothing
+                "papyrus": {"list", "describe"}}
+# capture: one frame (no action, "capture" or "screenshot") and a burst's progress ("status") only read.
+# A burst acts (with "fixedFps" it changes the engine's time step while it runs), and so does
+# "cleanup": true (it deletes the game's own screenshot file).
+CAPTURE_READS = {None, "capture", "screenshot", "status"}
+# inspect: the kinds that only read. Not "draws" (its first call puts hooks in the renderer, and "reset"
+# starts its count again), and not a kind some mod added to DevBench: the kit can't know what that does.
+READ_KINDS = {"state", "health", "vm", "scene", "mods", "player", "inventory", "quests", "effects", "refs",
+              "lights", "nodes", "budget", "registrants", "screenshots", "extensions"}
+# Papyrus: a function named Get..., Is... or Has... only reads, on the game's own script types (and
+# SKSE's UI). On any other script, a mod's own too, the name proves nothing: that call acts.
+READ_FUNCTIONS = ("Get", "Is", "Has")
+READ_SCRIPTS = {"quest", "actor", "objectreference", "scene", "form", "game", "utility", "ui",
+                "cell", "location", "globalvariable"}       # lower case: Papyrus doesn't mind the case
 # Console commands that only print, by their first word. Short on purpose: only what the kit sends itself,
 # sqv <quest> (ShowQuestVars: a "snapshot" step in mpm/snapshot.py, and mpm/quest_doctor.py).
 PRINT_COMMANDS = {"sqv", "showquestvars"}
@@ -69,6 +85,7 @@ ALLOWED = {
     ("game", "setAlwaysActive"): "a setting of the game's window, not of the world (keep_running, also at the main menu)",
 }
 KIT_KEYS = "the kit's own key presses in the dialogue menu it opened (pick)"
+PICK_KEYS = {"Up", "Down", "E"}     # all pick presses: the arrows to the topic, and E to choose it
 
 
 class Busy(Exception):
@@ -82,15 +99,24 @@ class NotRunning(mo2sync.Refused):
 def acts(name: str, options: dict) -> bool:
     """Does this DevBench call change the game (True), or only read it?"""
     action = options.get("action")
+    if action is not None and not isinstance(action, str):
+        return True                                 # no action DevBench has: it acts, to be safe
     if name in READ_TOOLS or action in READ_ACTIONS.get(name, ()):
         return False
+    if name == "capture":
+        return action not in CAPTURE_READS or bool(options.get("cleanup"))
+    if name == "inspect":
+        kind = options.get("kind")
+        return not (isinstance(kind, str) and kind in READ_KINDS)
     if name == "wait":
         return "hours" in options                   # "ms" and "until" only pause; "hours" passes game time
     if name == "console":
         return not (action in (None, "exec") and _only_prints(options.get("command")))
     if name == "papyrus":
-        function = options.get("function") or ""
-        return action == "call" and not function.startswith(READ_FUNCTIONS)
+        script, function = options.get("script"), options.get("function")
+        reads = (action == "call" and isinstance(script, str) and script.lower() in READ_SCRIPTS
+                 and isinstance(function, str) and function.startswith(READ_FUNCTIONS))
+        return not reads
     return True
 
 
@@ -104,9 +130,18 @@ def _only_prints(command) -> bool:
 
 def allowed(name: str, options: dict):
     """Why this call that acts goes through without waiting, or None when it waits."""
-    if name == "input" and options.get("owner") == OWNER:
-        return KIT_KEYS
-    return ALLOWED.get((name, options.get("action")))
+    if name == "input":
+        return KIT_KEYS if _pick_key(options) else None
+    action = options.get("action")
+    return ALLOWED.get((name, action)) if isinstance(action, str) else None
+
+
+def _pick_key(options: dict) -> bool:
+    """Is this a key press exactly as pick sends it (ingame._key)? One tap of Up, Down or E on the
+    keyboard, as the kit's owner, and nothing more: naming the kit's owner alone lets nothing through."""
+    key = options.get("key")
+    return isinstance(key, str) and key in PICK_KEYS and \
+        options == {"action": "tap", "device": "keyboard", "key": key, "owner": OWNER}
 
 
 class Gate:

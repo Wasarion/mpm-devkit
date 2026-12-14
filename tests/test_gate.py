@@ -242,6 +242,72 @@ class GateTests(unittest.TestCase):
         self.assertIn("isn't running", str(caught.exception))
         self.assertNotIsInstance(caught.exception, gate.Busy)
 
+    def test_a_game_that_never_answers_in_time_isnt_called_not_running(self):
+        # nobody at the address (above) and somebody who doesn't answer in time are told apart
+        self.fake.frozen = True
+        db = ingame.DevBench(self.fake.url, timeout=0.3, gate=gate.Gate(say=self.said.append, **FAST))
+        with self.assertRaises(gate.NotRunning) as caught:
+            db.tool("console", {"command": "tgm"})
+        self.assertIn("within 0.3 s", str(caught.exception))
+        self.assertIn("frozen", str(caught.exception))
+        self.assertNotIn("isn't running", str(caught.exception))
+
+    # --- a game that dies during the run -----------------------------------------------------------
+    def test_a_game_that_dies_before_a_call_that_acts(self):
+        self.db.tool("inspect", {"kind": "state"})          # the game answered: the run has started
+        self.fake.dead = True
+        with self.assertRaises(ingame.Gone) as caught:
+            self.db.tool("console", {"command": "tgm"})
+        self.assertIsInstance(caught.exception, ingame.Failed)          # a failed test...
+        self.assertNotIsInstance(caught.exception, mo2sync.Refused)     # ...not a refused run
+        self.assertIn("the game stopped answering: it may have crashed", str(caught.exception))
+        self.assertNotIn("within", str(caught.exception))               # it wasn't a time-out
+
+    def test_a_game_that_dies_before_a_call_that_reads(self):
+        self.db.tool("inspect", {"kind": "state"})
+        self.fake.dead = True
+        with self.assertRaises(ingame.Gone) as caught:
+            self.db.tool("menu", {"action": "list"})
+        self.assertIn("the game stopped answering: it may have crashed", str(caught.exception))
+
+    def test_once_the_game_is_gone_nothing_more_is_asked(self):
+        self.db.tool("inspect", {"kind": "state"})
+        self.fake.dead = True
+        with self.assertRaises(ingame.Gone):
+            self.db.tool("console", {"command": "tgm"})
+        self.fake.dead = False                              # even if something answers there again
+        asked = (len(self.fake.calls), self.fake.health_looks)
+        for name, options in (("console", {"command": "tcl"}), ("inspect", {"kind": "state"}),
+                              ("game", {"action": "setAlwaysActive", "enabled": False})):
+            with self.subTest(name=name), self.assertRaises(ingame.Gone) as caught:
+                self.db.tool(name, options)
+            self.assertIn("stopped answering", str(caught.exception))
+        self.assertEqual((len(self.fake.calls), self.fake.health_looks), asked)
+
+    def test_a_game_that_freezes_is_told_apart_from_one_that_closed(self):
+        db = ingame.DevBench(self.fake.url, timeout=0.3, gate=gate.Gate(say=self.said.append, **FAST))
+        db.tool("inspect", {"kind": "state"})
+        self.fake.frozen = True
+        with self.assertRaises(ingame.Gone) as caught:
+            db.tool("console", {"command": "tgm"})
+        self.assertIn("the game stopped answering: it may have crashed", str(caught.exception))
+        self.assertIn("within 0.3 s", str(caught.exception))
+        self.assertIn("frozen", str(caught.exception))
+
+    def test_one_call_without_an_answer_isnt_a_dead_game(self):
+        # a call that takes longer than the kit waits, while DevBench itself still answers: that step
+        # fails, the game isn't given up
+        db = ingame.DevBench(self.fake.url, timeout=0.3, gate=gate.Gate(say=self.said.append, **FAST))
+        db.tool("inspect", {"kind": "state"})
+        self.fake.frozen_tools = {"wait"}
+        with self.assertRaises(ingame.Failed) as caught:
+            db.tool("wait", {"until": "noMenu", "timeoutMs": 600000})
+        self.assertNotIsInstance(caught.exception, ingame.Gone)
+        self.assertIn("within 0.3 s", str(caught.exception))
+        self.assertIn("still answers", str(caught.exception))
+        self.assertEqual(db.gone, "")
+        self.assertEqual(db.tool("inspect", {"kind": "state"}), {"playerLoaded": True})
+
     # --- reads never wait ------------------------------------------------------------------------
     def test_reads_never_wait(self):
         self.fake.blocked_by = ["Tutorial Menu"]
@@ -489,6 +555,16 @@ class CommandTests(unittest.TestCase):
         self.builds = tempfile.mkdtemp(prefix="mpm-builds-")
         self.log = os.path.join(tempfile.mkdtemp(prefix="mpm-log-"), "Papyrus.0.log")
 
+    def tests(self, tests):
+        with open(os.path.join(self.repo, "moth", "mod.json"), "w", encoding="utf-8") as f:
+            json.dump({"tests": [{"name": name, "steps": steps} for name, steps in tests.items()]}, f)
+
+    def results(self) -> dict:
+        """{test: its state} from the run's results.json (what the studio and the corner window show)."""
+        runs = os.path.join(self.builds, "moth", "tests")
+        with open(os.path.join(runs, os.listdir(runs)[0], "results.json"), encoding="utf-8") as f:
+            return {t["name"]: t["state"] for t in json.load(f)["tests"]}
+
     def run_cli(self, url):
         cfg = config.Config(builds=self.builds, devbench=url, screenshots=tempfile.mkdtemp(prefix="mpm-shots-"),
                             mods_repo=self.repo)
@@ -513,6 +589,28 @@ class CommandTests(unittest.TestCase):
         code, text = self.run_cli("http://127.0.0.1:9")
         self.assertEqual(code, 2, text)
         self.assertIn("isn't running", text)
+
+    def test_a_game_that_dies_mid_run_fails_its_tests_and_still_ends_with_the_summary(self):
+        # it ended with "Refused", exit 2, and no summary when the first call after the crash was one that acts
+        console = lambda command: {"tool": "console", "args": {"command": command}}     # noqa: E731
+        self.tests({"god mode": [console("tgm")],
+                    "second": [console("tcl"), console("tfc")],     # the game dies after tcl
+                    "third": [console("tm")],
+                    "fourth": [{"tool": "inspect", "args": {"kind": "state"}}]})
+        self.fake.dies_after = "tcl"
+        started = time.monotonic()
+        code, text = self.run_cli(self.fake.url)
+        self.assertEqual(code, 1, text)
+        self.assertNotIn("Refused", text)
+        self.assertNotIn("Traceback", text)
+        self.assertIn("FAILED: the game stopped answering: it may have crashed", text)
+        self.assertEqual(text.count("it may have crashed"), 1, text)        # said once...
+        self.assertEqual(text.count("FAILED: not run"), 2, text)            # ...and the other tests aren't tried
+        self.assertIn("1 passed, 3 failed", text)
+        self.assertIn("Papyrus log:", text)                                 # the log is still checked
+        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tgm", "tcl"])
+        self.assertEqual(self.results(), {"god mode": "passed", "second": "failed", "third": "failed", "fourth": "failed"})
+        self.assertLess(time.monotonic() - started, 10)
 
 
 if __name__ == "__main__":

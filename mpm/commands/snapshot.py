@@ -4,8 +4,9 @@ take: reads our quests (stage, stages done, objectives, aliases), the player's i
 effects from the running game, through DevBench, and keeps them as builds\\snapshots\\<name>.json. It only
 reads: the game isn't saved or changed. Refused while the game is loading or has no save loaded, and never
 over an existing snapshot without --force. Next to it, the console's raw answer to sqv for each quest is
-kept as builds\\snapshots\\<name> sqv <quest>.txt (the kit hasn't seen sqv's real layout yet: mpm/sqv.py).
-diff: what changed between two of them, in plain words. See mpm/snapshot.py.
+kept as builds\\snapshots\\<name> sqv <quest>.txt (what the console really answered; read by mpm/sqv.py).
+diff: what changed between two of them, in plain words. A stage or a quest only one of the two looked at is
+not a change: it is said on a line of its own, after the changes. See mpm/snapshot.py.
 Exit codes: 0 done, 1 the game stopped answering, 2 refused.
 """
 import os
@@ -59,10 +60,12 @@ def run(args, cfg) -> int:
         if args.action == "diff":
             before, after = snapshot.load(_path(cfg, args.before)), snapshot.load(_path(cfg, args.after))
             lines = snapshot.diff(before, after)
+            untold = snapshot.not_compared(before, after, args.before, args.after)
             print(f"From '{args.before}' ({before['taken']}) to '{args.after}' ({after['taken']}):")
-            for line in lines:
+            for line in lines + untold:     # what only one of the two looked at comes last, and isn't counted
                 print(f"  {line}")
-            print(f"{len(lines)} change(s)." if lines else "Nothing changed.")
+            counted = f"{len(lines)} change(s)" if lines else "Nothing changed"
+            print(counted + (" in what both looked at." if untold else "."))
             return 0
         path = _path(cfg, args.name)
         quests = _quests(args.quest)

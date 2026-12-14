@@ -1,12 +1,16 @@
 """mpm/sqv.py: the one reader for the console's `sqv <quest>` answer (who fills each alias of a quest).
 
-The kit hasn't seen the game's real text yet, so the layouts here are made up from what is publicly known
-(alias lines like REF 'Name' -> 'Who' (form ID), or -> NONE), with several variations and plain junk.
+One sample is the game's real answer: tests/sqv_samples/"real - MPM_MQ_Quest at stage 30, 14 Dec 2026.txt",
+what the console answered to `sqv MPM_MQ_Quest` on 14 Dec 2026 (Skyrim SE 1.7.104.0, through DevBench 1.41.0),
+kept as it came. TheRealLayout below pins what it showed. Everything else here is made up: EXPECTED_LAYOUT and
+the samples called "made up - ..." were written before the kit had seen the real text, from what was publicly
+known (alias lines like REF 'Name' -> 'Who' (form ID), or -> NONE), with several variations and plain junk.
+They stay, because the reader must go on reading loosely: they are not the game's layout.
 
-To add a real answer once the game gave one: copy the "sqv <quest>.txt" the kit wrote (next to a snapshot, in a
-test's results or in builds\\quest-doctor) into tests/sqv_samples/, and write next to it a .json of the same
-name with what it should read as: a list of [alias name, "filled" / "empty" / "unknown", form ID, who], or
-null when no alias can be read. The test below then checks it on every run.
+To add another real answer: copy the "sqv <quest>.txt" the kit wrote (next to a snapshot, in a test's results
+or in builds\\quest-doctor) into tests/sqv_samples/, call it "real - ..." with the date, and write next to it
+a .json of the same name with what it should read as: a list of [alias name, "filled" / "empty" / "unknown",
+form ID, who], or null when no alias can be read. The test below then checks it on every run.
 """
 import json
 import os
@@ -19,7 +23,9 @@ from mpm import sqv  # noqa: E402
 import helpers  # noqa: E402,F401  (one scratch folder per run)
 
 SAMPLES = os.path.join(os.path.dirname(__file__), "sqv_samples")
+REAL = os.path.join(SAMPLES, "real - MPM_MQ_Quest at stage 30, 14 Dec 2026.txt")
 
+# Made up before the real layout was seen (see the top of this file): not what the game writes.
 EXPECTED_LAYOUT = [
     "-- QUEST STATE ---------------------------",
     "Enabled? Yes",
@@ -47,7 +53,66 @@ def read(lines) -> dict:
     return None if found is None else {a.name: (a.state, a.form_id, a.who) for a in found}
 
 
+class TheRealLayout(unittest.TestCase):
+    """What the game really answered to `sqv MPM_MQ_Quest` (14 Dec 2026): the Papyrus part first, then
+    "- 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)-" with one line an alias, then the quest's state."""
+
+    def setUp(self):
+        self.lines = sqv.read_file(REAL)
+        self.found = sqv.read_aliases(self.lines)
+
+    def test_all_19_aliases_15_filled_and_4_empty(self):
+        self.assertEqual(len(self.found), 19)
+        self.assertEqual([a.name for a in self.found if a.state == "empty"],
+                         ["SolvigLetter", "MothPriest", "LunaLetter", "UlpiusGuard"])
+        self.assertEqual(len([a for a in self.found if a.state == "filled"]), 15)
+
+    def test_a_filled_line_has_a_form_id_and_no_name(self):
+        """REF 'Ulpius'-> '' (FF000E77): no space before the arrow, and the game writes '' for who it is."""
+        self.assertIn("REF 'Ulpius'-> '' (FF000E77)", self.lines)
+        ulpius = sqv.find(self.found, "Ulpius")
+        self.assertEqual((ulpius.state, ulpius.form_id, ulpius.who, ulpius.kind), ("filled", "0xFF000E77", "", "REF"))
+        self.assertEqual(ulpius.text, "'' (FF000E77)")
+        self.assertEqual(sqv.find(self.found, "MorthalLoc").kind, "LOC")       # a location alias
+        self.assertEqual(sqv.find(self.found, "Player").form_id, "0x00000014")
+
+    def test_an_empty_line(self):
+        self.assertIn("REF 'SolvigLetter'-> NONE", self.lines)
+        self.assertEqual(sqv.find(self.found, "SolvigLetter").state, "empty")
+
+    def test_a_name_can_differ_in_case_from_the_plugins(self):
+        """The plugin's alias is Luna; the game wrote 'luna'. find doesn't mind the case."""
+        self.assertIn("REF 'luna'-> '' (FE046D64)", self.lines)
+        self.assertNotIn("Luna", [a.name for a in self.found])
+        self.assertEqual(sqv.find(self.found, "Luna").form_id, "0xFE046D64")
+
+    def test_the_papyrus_lines_above_are_not_aliases(self):
+        """::Alias_Luna_var = alias luna on quest MPM_MQ_Quest (FE046D65) has the quest's own form ID."""
+        self.assertIn("\t::Alias_Luna_var = alias luna on quest MPM_MQ_Quest (FE046D65)", self.lines)
+        self.assertNotIn("0xFE046D65", [a.form_id for a in self.found])
+        self.assertFalse([a.name for a in self.found if "var" in a.name or "::" in a.name])
+
+    def test_the_games_aliases_heading_is_a_heading(self):
+        """- 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)- has one dash at each end, not two: under it are
+        the aliases, and a line with an arrow in another part isn't one (these arrows are made up)."""
+        self.assertIn("- 19 Aliases for quest 'MPM_MQ_Quest' (FE046D65)-", self.lines)
+        lines = ["--- Papyrus ---------------------------------", "QF_MPM_TQ_Quest_00000800:",
+                 "\t::Made_Up_var = something -> 'not an alias' (00000007)",
+                 "- 2 Aliases for quest 'MPM_TQ_Quest' (FE000800)-",
+                 "REF 'luna'-> '' (FE000801)", "REF 'Letter'-> NONE",
+                 "--- Quest state -----------------------------", "State: -> 'nor this' (00000008)"]
+        self.assertEqual(read(lines), {"luna": ("filled", "0xFE000801", ""), "Letter": ("empty", "", "")})
+
+    def test_the_heading_with_no_alias_under_it_is_a_quest_without_aliases(self):
+        """Made up, not seen in the game: what a quest without aliases may answer. [] and not "can't read"."""
+        lines = ["--- Papyrus ---------------------------------", "- 0 Aliases for quest 'MPM_TQ_Plain' (FE000800)-",
+                 "--- Quest state -----------------------------", "Enabled?\t\t\tYes"]
+        self.assertEqual(sqv.read_aliases(lines), [])
+
+
 class TheLayoutWeExpect(unittest.TestCase):
+    """Made up before the real layout was seen: the reader must still read it."""
+
     def test_each_alias_its_state_and_who_fills_it(self):
         self.assertEqual(read(EXPECTED_LAYOUT), {
             "Luna": ("filled", "0xFE046D64", "Luna"),

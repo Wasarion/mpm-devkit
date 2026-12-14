@@ -128,8 +128,9 @@ either too short or too long):
 
 Snapshots (14 Dec, mpm/snapshot.py): {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}} reads
 our quests' stages, objectives and aliases, the player's items and magic effects (it only reads, and fails
-while the game loads); {"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": true}
-reads them again and checks what changed. Both are kept with the test's results.
+while the game loads); {"snapshot": "after", "since": "before", "changes": ["stage 58 set", "stage 58 done"],
+"only": true} reads them again and checks what changed. Both are kept with the test's results. A quest is
+its editor ID, a form ID or an alias from "forms" (also as the key: "quests": {"{quest}": [10, 20]}).
 
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
@@ -340,10 +341,13 @@ def _bad(why: str):
 
 
 def _strings_in(value):
+    """Every text in a value from mod.json. A dict's keys too: a snapshot step names its quests as the keys
+    of "quests" ({"{quest}": [10, 20]})."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
-        for v in value.values():
+        for k, v in value.items():
+            yield k
             yield from _strings_in(v)
     elif isinstance(value, list):
         for v in value:
@@ -554,7 +558,9 @@ def load_tests(folder: str) -> list:
         for step in test["steps"]:
             named = [step[k] for k in ("talk", "greet", "where", "near", "stage", "scene", "activate")
                      if isinstance(step.get(k), str)]
-            for text in [*_strings_in(step.get("args", {})), *named, *_strings_in(step.get("quests", {}))]:
+            snapshot_texts = [*_strings_in(step.get("quests", {})), *_strings_in(step.get("changes", []))] \
+                if "snapshot" in step else []
+            for text in [*_strings_in(step.get("args", {})), *named, *snapshot_texts]:
                 for alias in FORM.findall(text):
                     if alias not in forms:
                         _bad(f"test '{name}': {{{alias}}} isn't one of its \"forms\"")
@@ -657,10 +663,12 @@ def check(answer, path: str, want):
 
 
 def _fill(value, forms: dict):
+    """value with each {alias} replaced by its form ID from forms. In a dict the keys are filled too: a
+    snapshot step names its quests as the keys of "quests"."""
     if isinstance(value, str):
         return FORM.sub(lambda m: forms[m.group(1)], value)
     if isinstance(value, dict):
-        return {k: _fill(v, forms) for k, v in value.items()}
+        return {_fill(k, forms): _fill(v, forms) for k, v in value.items()}
     if isinstance(value, list):
         return [_fill(v, forms) for v in value]
     return value

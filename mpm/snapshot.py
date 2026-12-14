@@ -13,7 +13,8 @@ What one holds (JSON, schema 1):
         stage                Quest.GetStage
         stages_done          {"10": true, "58": false}: Quest.GetStageDone for each stage asked for
         objectives           {"10": "completed", "20": "shown"}: from DevBench's journal (inspect quests),
-                             found by the quest's form ID (Form.GetFormID); only the objectives the journal has
+                             found by the quest's form ID (Form.GetFormID, which Papyrus gives as a number with
+                             a sign: see _form_id); only the objectives the journal has
         aliases              {"Courier": "'Jonna' (0001AA62)", "Book": ""}: who fills each, as the console's sqv
                              wrote it ("" = empty, None = the kit can't tell for that alias); None for the
                              whole list when sqv's answer had none the kit could read. Read by mpm/sqv.py
@@ -30,10 +31,19 @@ its raw lines are kept next to each snapshot, as "<snapshot> sqv <quest>.txt" (k
 In a test (mod.json), a "snapshot" step takes one, and one with "since" compares it with an earlier one:
     {"snapshot": "before", "quests": {"MPM_MQ_Quest": [10, 20, 58]}}
     ...the steps being tested...
-    {"snapshot": "after", "since": "before", "changes": ["stage 58 set"], "only": true}
-"quests" is a list of quests, or each quest with the stages to check as done; "since" takes the same quests
-as the earlier snapshot. "changes" must each be found among the changes (whole words, case and ":" don't
-count); "only": true fails on any other change ("changes": [] with "only": true: nothing may change).
+    {"snapshot": "after", "since": "before", "changes": ["stage 58 set", "stage 58 done"], "only": true}
+"quests" is a list of quests, or each quest with the stages to check as done; a quest is its editor ID, a
+form ID or an {alias} from the test's "forms". "since" takes the same quests as the earlier snapshot.
+"changes" must each be found among the changes; "only": true fails on any other change ("changes": [] with
+"only": true: nothing may change).
+
+How an expected change is matched (Change, _found): by whole words in a row, where case and punctuation
+don't count: "stage 58 set", "MPM_MQ_Quest: stage 58" and "stage 58" are all found in
+"MPM_MQ_Quest: stage 58 set (was at stage 20)", and "stage 5 set" isn't. Two things never match:
+- what something was before, the "(was ...)" at a line's end: "stage 20" isn't found in that line;
+- half a name: an item's, a spell's or an effect's name is one piece, so "Gold" isn't found in
+  "item added: Gold Necklace x1" ("Gold Necklace" is, and "Gold" in "item added: Gold x5").
+A stage that is set and now done is two changes, "stage 58 set" and "stage 58 done" ("stage 58" finds both).
 
 The idea (a snapshot before and after, refusing one taken during a load, a diff that ignores what always
 changes, such as an effect's elapsed time) comes from game_snapshot.py in WingedGuardian's
@@ -53,6 +63,7 @@ READ_FUNCTIONS = {"GetStage", "GetStageDone", "IsRunning", "IsCompleted", "GetFo
 NOT_LOADED_MENUS = ("Loading Menu", "Main Menu")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}$")
 STEP_KEYS = {"snapshot", "quests", "since", "changes", "only"}
+HEX_ID = re.compile(r"0[xX]([0-9A-Fa-f]{1,8})$")     # a form ID as the kit writes it: 0xFE000D62
 # the game's objective states (CommonLibSSE's QUEST_OBJECTIVE_STATE), when DevBench gives a number
 OBJECTIVE_STATES = {0: "dormant", 1: "shown", 2: "completed", 3: "completed", 4: "failed", 5: "failed"}
 
@@ -103,17 +114,29 @@ def _settled(db, when: str):
     return state.get("pid")
 
 
-def _as_int(value):
+def _form_id(value):
+    """A form ID as a number from 0 to FFFFFFFF, or None when value isn't one.
+    DevBench's journal writes it as hex text ("0xFE000D62"). Papyrus (Form.GetFormID) hands back an Int, and
+    a Papyrus Int is 32 bits with a sign: a form at 80000000 or above, like every form of a light plugin
+    (FExxxxxx), comes back as a number below 0 (FE000D62 as -33550750). "& 0xFFFFFFFF" keeps the same 32 bits
+    and reads them without the sign, so both ways of writing it give the same number."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value
+        return value & 0xFFFFFFFF
     if isinstance(value, str):
         try:
-            return int(value, 16)       # form IDs are hex, with or without 0x
+            return int(value, 16) & 0xFFFFFFFF      # form IDs are hex, with or without 0x
         except ValueError:
             return None
     return None
+
+
+def _for_console(quest: str) -> str:
+    """A quest as the console takes it: an editor ID as it is, a form ID without its 0x ("sqv FE000D62").
+    The console wants 0001AA62, not 0x0001AA62 (see _go_to in mpm/ingame.py)."""
+    form_id = HEX_ID.match(quest)
+    return form_id.group(1) if form_id else quest
 
 
 def _objective_state(state) -> str:
@@ -140,14 +163,14 @@ def parse_aliases(lines: list):
 
 
 def _quest(db, quest: str, stages: list, journal: dict, raw: dict) -> dict:
-    form = _as_int(_quest_call(db, quest, "GetFormID"))
+    form = _form_id(_quest_call(db, quest, "GetFormID"))
     entry = journal.get(form) if form is not None else None
     objectives = {}
     for o in (entry or {}).get("objectives") or []:
         index = o.get("index") if isinstance(o, dict) else None
         if isinstance(index, int) and not isinstance(index, bool):
             objectives[str(index)] = _objective_state(o.get("state"))
-    raw[quest] = _read(db, "console", {"command": f"sqv {quest}", "capture": True})
+    raw[quest] = _read(db, "console", {"command": f"sqv {_for_console(quest)}", "capture": True})
     return {"running": _quest_call(db, quest, "IsRunning") is True,
             "completed": _quest_call(db, quest, "IsCompleted") is True,
             "stage": _quest_call(db, quest, "GetStage"),
@@ -171,8 +194,8 @@ def take(db, quests: dict, raw: dict = None) -> dict:
     pid = _settled(db, "at the start of")
     journal = {}
     for q in _read(db, "inspect", {"kind": "quests", "limit": 10000}).get("quests") or []:
-        if isinstance(q, dict) and _as_int(q.get("formId")) is not None:
-            journal[_as_int(q["formId"])] = q
+        if isinstance(q, dict) and _form_id(q.get("formId")) is not None:
+            journal[_form_id(q["formId"])] = q
     snap = {"schema": SCHEMA, "taken": time.strftime("%Y-%m-%d %H:%M:%S"),
             "quests": {quest: _quest(db, quest, stages, journal, raw) for quest, stages in quests.items()},
             "items": {}, "effects": {}}
@@ -192,37 +215,58 @@ def take(db, quests: dict, raw: dict = None) -> dict:
 
 
 # --- comparing ---------------------------------------------------------------------------------------------
-def _quest_diff(name: str, a: dict, b: dict) -> list:
-    lines = []
-    say = lines.append
+def _words(text: str) -> list:
+    """The words of a text, in small letters: "Stage 58: set" -> ["stage", "58", "set"]."""
+    return re.findall(r"\w+", str(text).lower())
+
+
+class Name(str):
+    """A name inside a change (an item's, a spell's, an effect's): it is matched whole, never by half."""
+
+
+class Change:
+    """One change between two snapshots, made from its parts: Change("item added: ", Name("Gold Necklace"), " x1").
+    line:   as printed: "MPM_MQ_Quest: stage 58 set (was at stage 20)"
+    pieces: what a test's "changes" are matched against: the words of the change itself, with each Name as
+            one piece: ["mpm_mq_quest", "stage", "58", "set"], ["item", "added", "gold necklace", "x1"]
+    was: what it was before ("was at stage 20"). It is printed in brackets at the line's end, and is not
+    among the pieces: what something was isn't what changed."""
+
+    def __init__(self, *parts, was: str = ""):
+        self.line = "".join(parts) + (f" ({was})" if was else "")
+        self.pieces = []
+        for part in parts:
+            self.pieces += [" ".join(_words(part))] if isinstance(part, Name) else _words(part)
+        self.pieces = [p for p in self.pieces if p]
+
+
+def _quest_changes(name: str, a: dict, b: dict) -> list:
+    found = []
+
+    def say(text: str, was: str = ""):
+        found.append(Change(f"{name}: {text}", was=was))
     if a.get("running") != b.get("running"):
-        say(f"{name}: " + ("started" if b.get("running") else "stopped"))
+        say("started" if b.get("running") else "stopped")
     if a.get("completed") != b.get("completed"):
-        say(f"{name}: " + ("completed" if b.get("completed") else "no longer completed"))
-    done_a, done_b = a.get("stages_done") or {}, b.get("stages_done") or {}
-    newly = {s for s in done_b if done_b[s] and not done_a.get(s)}
+        say("completed" if b.get("completed") else "no longer completed")
     if a.get("stage") != b.get("stage"):
-        now = str(b.get("stage"))
-        if now in newly:
-            newly.discard(now)
-            say(f"{name}: stage {now} set and done (was at stage {a.get('stage')})")
-        else:
-            say(f"{name}: stage {now} set (was at stage {a.get('stage')})")
-    for s in sorted(newly, key=int):
-        say(f"{name}: stage {s} done")
+        say(f"stage {b.get('stage')} set", was=f"was at stage {a.get('stage')}")
+    done_a, done_b = a.get("stages_done") or {}, b.get("stages_done") or {}
+    for s in sorted((s for s in done_b if done_b[s] and not done_a.get(s)), key=int):
+        say(f"stage {s} done")      # a line of its own, also for the stage just set: "set" and "done" are two changes
     for s in sorted((s for s in done_a if done_a[s] and done_b.get(s) is False), key=int):
-        say(f"{name}: stage {s} no longer done")
+        say(f"stage {s} no longer done")
     obj_a, obj_b = a.get("objectives") or {}, b.get("objectives") or {}
     for i in sorted(set(obj_a) | set(obj_b), key=lambda x: int(x) if x.isdigit() else 0):
         was, now = obj_a.get(i), obj_b.get(i)
         if was == now:
             continue
         if now is None:
-            say(f"{name}: objective {i} gone (was {was})")
+            say(f"objective {i} gone", was=f"was {was}")
         elif was is None:
-            say(f"{name}: objective {i} {now}")
+            say(f"objective {i} {now}")
         else:
-            say(f"{name}: objective {i} {now} (was {was})")
+            say(f"objective {i} {now}", was=f"was {was}")
     al_a, al_b = a.get("aliases"), b.get("aliases")
     if isinstance(al_a, dict) and isinstance(al_b, dict):
         for alias in sorted(set(al_a) | set(al_b)):
@@ -230,64 +274,72 @@ def _quest_diff(name: str, a: dict, b: dict) -> list:
             if was == now:
                 continue
             if now is None:         # None: the kit couldn't tell from sqv's line, so not "cleared" or "filled"
-                say(f"{name}: alias {alias} can't be read now (was {was or 'empty'})")
+                say(f"alias {alias} can't be read now", was=f"was {was or 'empty'}")
             elif was is None:
-                say(f"{name}: alias {alias} couldn't be read before (now {now or 'empty'})")
+                say(f"alias {alias} couldn't be read before", was=f"now {now or 'empty'}")
             elif not now:
-                say(f"{name}: alias {alias} cleared (was {was})")
+                say(f"alias {alias} cleared", was=f"was {was}")
             elif not was:
-                say(f"{name}: alias {alias} filled: {now}")
+                say(f"alias {alias} filled: {now}")
             else:
-                say(f"{name}: alias {alias} now {now} (was {was})")
-    return lines
+                say(f"alias {alias} now {now}", was=f"was {was}")
+    return found
+
+
+def changes(a: dict, b: dict) -> list:
+    """What changed from snapshot a to snapshot b, as a list of Change; [] when nothing did."""
+    found = []
+    qa, qb = a.get("quests") or {}, b.get("quests") or {}
+    for name in qa:
+        if name in qb:
+            found += _quest_changes(name, qa[name], qb[name])
+        else:
+            found.append(Change(f"{name}: not in the later snapshot"))
+    found += [Change(f"{name}: not in the earlier snapshot") for name in qb if name not in qa]
+    ia, ib = a.get("items") or {}, b.get("items") or {}
+    for key in sorted(set(ia) | set(ib), key=lambda k: (ib.get(k) or ia.get(k))["name"].lower()):
+        was, now = (ia.get(key) or {}).get("count", 0), (ib.get(key) or {}).get("count", 0)
+        name = Name((ib.get(key) or ia.get(key))["name"])
+        if was == now:
+            continue
+        if not was:
+            found.append(Change("item added: ", name, f" x{now}"))
+        elif not now:
+            found.append(Change("item gone: ", name, was=f"had {was}"))
+        else:
+            found.append(Change("item ", name, f": {was} -> {now}"))
+    ea, eb = a.get("effects") or {}, b.get("effects") or {}
+    for key in sorted(set(ea) | set(eb)):
+        was, now = ea.get(key, 0), eb.get(key, 0)
+        if was == now:
+            continue
+        spell, slash, effect = key.partition(" / ")     # the key is "spell / effect" (take)
+        times = f" (x{abs(now - was)})" if abs(now - was) > 1 else ""
+        found.append(Change("effect added: " if now > was else "effect gone: ", Name(spell), slash, Name(effect), times))
+    return found
 
 
 def diff(a: dict, b: dict) -> list:
     """What changed from snapshot a to snapshot b, one plain line each; [] when nothing did."""
-    lines = []
-    qa, qb = a.get("quests") or {}, b.get("quests") or {}
-    for name in qa:
-        if name in qb:
-            lines += _quest_diff(name, qa[name], qb[name])
-        else:
-            lines.append(f"{name}: not in the later snapshot")
-    lines += [f"{name}: not in the earlier snapshot" for name in qb if name not in qa]
-    ia, ib = a.get("items") or {}, b.get("items") or {}
-    for key in sorted(set(ia) | set(ib), key=lambda k: (ib.get(k) or ia.get(k))["name"].lower()):
-        was, now = (ia.get(key) or {}).get("count", 0), (ib.get(key) or {}).get("count", 0)
-        name = (ib.get(key) or ia.get(key))["name"]
-        if was == now:
-            continue
-        if not was:
-            lines.append(f"item added: {name} x{now}")
-        elif not now:
-            lines.append(f"item gone: {name} (had {was})")
-        else:
-            lines.append(f"item {name}: {was} -> {now}")
-    ea, eb = a.get("effects") or {}, b.get("effects") or {}
-    for key in sorted(set(ea) | set(eb)):
-        was, now = ea.get(key, 0), eb.get(key, 0)
-        if now > was:
-            lines.append(f"effect added: {key}" + (f" (x{now - was})" if now - was > 1 else ""))
-        elif now < was:
-            lines.append(f"effect gone: {key}" + (f" (x{was - now})" if was - now > 1 else ""))
-    return lines
+    return [change.line for change in changes(a, b)]
 
 
-def _plain(text: str) -> str:
-    return " ".join(str(text).lower().replace(":", " ").split())
+def _found(want: str, change: Change) -> bool:
+    """Is this change the expected one? Yes when the expected words are pieces of the change in a row, each
+    piece whole: "stage 58 set" and "stage 58" are found in MPM_MQ_Quest: stage 58 set (was at stage 20);
+    "stage 5 set" and "stage 20" aren't, and "Gold" isn't found in item added: Gold Necklace x1."""
+    wanted, pieces = " ".join(_words(want)), change.pieces
+    return any(" ".join(pieces[first:last]) == wanted
+               for first in range(len(pieces)) for last in range(first + 1, len(pieces) + 1))
 
 
-def _found(want: str, line: str) -> bool:
-    return re.search(r"(?<!\w)" + re.escape(_plain(want)) + r"(?!\w)", _plain(line)) is not None
-
-
-def unexpected(lines: list, changes: list, only: bool) -> list:
-    """What doesn't match: each expected change missing ("didn't change: ..."), and with only, each change
-    no expected one matches ("also changed: ..."). [] when the changes are as expected."""
-    problems = [f"didn't change: {want}" for want in changes if not any(_found(want, l) for l in lines)]
+def unexpected(found: list, wanted: list, only: bool) -> list:
+    """What doesn't match between the changes found (from changes) and the ones a test expects: each expected
+    change missing ("didn't change: ..."), and with only, each change no expected one matches
+    ("also changed: ..."). [] when the changes are as expected."""
+    problems = [f"didn't change: {want}" for want in wanted if not any(_found(want, c) for c in found)]
     if only:
-        problems += [f"also changed: {l}" for l in lines if not any(_found(want, l) for want in changes)]
+        problems += [f"also changed: {c.line}" for c in found if not any(_found(want, c) for want in wanted)]
     return problems
 
 
@@ -359,8 +411,8 @@ def check_step(test: str, step: dict, bad) -> None:
             bad(f"test '{test}': \"quests\" is a list of quests, or each quest with its stages, like "
                 "{\"MPM_MQ_Quest\": [10, 20, 58]}")
     if "changes" in step and (not isinstance(step["changes"], list) or
-                              not all(isinstance(c, str) and c.strip() for c in step["changes"])):
-        bad(f"test '{test}': \"changes\" is a list of what must have changed, like [\"stage 58 set\"]")
+                              not all(isinstance(c, str) and _words(c) for c in step["changes"])):
+        bad(f"test '{test}': \"changes\" is a list of what must have changed, in words, like [\"stage 58 set\"]")
     if "only" in step and not isinstance(step["only"], bool):
         bad(f"test '{test}': \"only\" is true or false (true: nothing else may change)")
     if ("changes" in step or "only" in step) and "since" not in step:
@@ -401,11 +453,12 @@ def step(db, step: dict, taken: dict, out_dir: str) -> str:
     notes = "".join(f"; {note}" for note in keep_sqv(raw, snap, path, told))
     if earlier is None:
         return f"snapshot '{name}' taken{notes}"
-    lines = diff(earlier, snap)
+    found = changes(earlier, snap)
+    lines = [change.line for change in found]
     with open(os.path.join(out_dir, f"snapshot {name}.txt"), "w", encoding="utf-8") as f:
         f.write(f"Changes since '{step['since']}':\n" + ("".join(f"  {l}\n" for l in lines) or "  nothing\n"))
     shown = f"snapshot '{name}' since '{step['since']}': " + ("; ".join(lines) or "nothing changed")
-    problems = unexpected(lines, step.get("changes", []), step.get("only", False))
+    problems = unexpected(found, step.get("changes", []), step.get("only", False))
     if problems:
         raise Problem(f"{shown}. Not as expected: " + "; ".join(problems) + notes)
     return (shown + "  ok" if "changes" in step or "only" in step else shown) + notes

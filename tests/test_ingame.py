@@ -371,6 +371,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("main menu", text)
 
+    def test_a_conversation_that_keeps_opening_fails_the_test_and_loads_nothing(self):
+        # 9 Dec: a load on top of an open conversation broke every force-greet until the game restarted
+        self.with_save_answers()
+        self.fake.answers["menu"] = lambda body: (200, {"messageBoxOpen": False,
+                                                        "openMenus": ["HUD Menu", "Dialogue Menu"]})
+        self.recipe([BOOK], test_save="Save9_test")
+        with mock.patch.object(ingame, "LOAD_CLOSE_WAIT", 0.2):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("a conversation keeps opening", text)
+        self.assertIn("Restart the game", text)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("load", [b.get("action") for n, b in self.fake.calls if n == "game"])
+        self.assertNotIn("readBook", json.dumps([b for n, b in self.fake.calls if n == "menu"]))
+
     def test_a_test_save_must_be_a_name(self):
         for bad in (3, "", ["Save9"]):
             with self.subTest(bad=bad):
@@ -483,6 +498,134 @@ class Tests(unittest.TestCase):
         code, text = self.run_cli()
         self.assertEqual(code, 2, text)
         self.assertIn("which mod", text)
+
+
+class OpenMenus:
+    """What the pretend game's menus do around a load: `menus` are open; a close closes that menu, but
+    the first `reopens` closes of the Dialogue Menu don't last (someone with a force-greet package walks
+    up and talks again, 9 Dec). A load closes every menu, as the game does."""
+
+    def __init__(self, fake, menus, reopens=0):
+        self.fake, self.open, self.reopens = fake, list(menus), reopens
+        fake.answers["menu"] = self.menu
+        fake.answers["game"] = self.game
+        fake.answers["console"] = lambda body: (200, {"queued": True})
+
+    def menu(self, body):
+        if body.get("action") == "close":
+            name = body.get("name")
+            if name == ingame.DIALOGUE and self.reopens > 0:
+                self.reopens -= 1               # closed, and open again before the kit looks
+            elif name in self.open:
+                self.open.remove(name)
+            return 200, {"queued": True}
+        return 200, {"messageBoxOpen": False, "openMenus": ["HUD Menu"] + self.open}
+
+    def game(self, body):
+        if body.get("action") == "load":
+            self.open = []
+        return 200, {"queued": True}
+
+    def sent(self):
+        """The calls that matter here, in order: "list", "close <menu>", "load"."""
+        short = []
+        for name, body in self.fake.calls:
+            if name == "menu" and body.get("action") == "close":
+                short.append("close " + body["name"])
+            elif name == "menu" and body.get("action") == "list":
+                short.append("list")
+            elif name == "game" and body.get("action") == "load":
+                short.append("load")
+        return short
+
+
+class LoadWithAMenuOpen(unittest.TestCase):
+    """9 Dec, Main Quest: a test ended with someone's conversation open, the next test loaded its save
+    on top of the open Dialogue Menu, and from then on every force-greet in that game session was broken
+    (they walked up to about 300 units and never spoke) until the game was restarted."""
+
+    def setUp(self):
+        self.fake = FakeDevBench()
+        self.addCleanup(self.fake.close)
+        self.db = ingame.DevBench(self.fake.url, timeout=5)
+
+    def load(self, menus, reopens=0):
+        game = OpenMenus(self.fake, menus, reopens)
+        with mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.2), mock.patch.object(ingame, "LOAD_CLOSE_WAIT", 0.3):
+            return game, ingame.load_save(self.db, "MPM_C-Glade")
+
+    def test_an_open_conversation_is_closed_before_the_load(self):
+        game, shown = self.load([ingame.DIALOGUE])
+        sent = game.sent()
+        # it looks, closes, looks again (closed), and the load is the very next call
+        self.assertEqual(sent[:4], ["list", "close Dialogue Menu", "list", "load"], sent)
+        self.assertEqual(sent.count("load"), 1)
+        self.assertIn("MPM_C-Glade", shown)
+        self.assertIn("Dialogue Menu", shown)       # the output says it had to close one
+
+    def test_a_conversation_that_opens_again_is_closed_again(self):
+        game, shown = self.load([ingame.DIALOGUE], reopens=1)
+        sent = game.sent()
+        self.assertEqual(sent.count("close Dialogue Menu"), 2, sent)
+        self.assertEqual(sent.count("load"), 1, sent)
+        before_load = sent[:sent.index("load")]
+        self.assertEqual(before_load[-2:], ["close Dialogue Menu", "list"], sent)    # closed, checked, loaded
+
+    def test_a_conversation_that_keeps_opening_stops_the_load(self):
+        with self.assertRaises(ingame.Failed) as caught:
+            self.load([ingame.DIALOGUE], reopens=99)
+        text = str(caught.exception)
+        self.assertIn("a conversation keeps opening", text)
+        self.assertIn("MPM_C-Glade", text)
+        self.assertIn("Restart the game", text)
+        calls = [(n, b.get("action")) for n, b in self.fake.calls]
+        self.assertNotIn(("game", "load"), calls)                                   # no load on top of it
+        self.assertEqual(calls.count(("menu", "close")), ingame.LOAD_CLOSE_TRIES)   # a few tries, not forever
+        self.assertNotIn("console", self.fake.tools_called())
+
+    def test_with_no_conversation_it_loads_exactly_as_before(self):
+        game, shown = self.load([])
+        sent = game.sent()
+        self.assertEqual(sent[:2], ["list", "load"], sent)      # one look, then the load
+        self.assertNotIn("close", " ".join(sent))
+        self.assertEqual(shown, "loaded the test save MPM_C-Glade")
+        self.assertEqual([b["command"] for n, b in self.fake.calls if n == "console"], ["epc"])
+
+    def test_a_tutorial_popup_is_closed_before_the_load_too(self):
+        # 9 Dec: a Tutorial Menu popup paused the game, and a test with it
+        game, shown = self.load(["Tutorial Menu"])
+        sent = game.sent()
+        self.assertEqual(sent[:4], ["list", "close Tutorial Menu", "list", "load"], sent)
+        self.assertIn("Tutorial Menu", shown)
+
+    def test_a_conversation_and_a_tutorial_popup_are_both_closed(self):
+        game, shown = self.load([ingame.DIALOGUE, "Tutorial Menu"], reopens=1)
+        sent = game.sent()
+        before_load = sent[:sent.index("load")]
+        self.assertEqual(before_load.count("close Tutorial Menu"), 1, sent)     # it stayed closed: not asked twice
+        self.assertEqual(before_load.count("close Dialogue Menu"), 2, sent)
+        self.assertEqual(before_load[-1], "list", sent)
+
+    def test_a_tutorial_popup_that_stays_open_stops_the_load_without_blaming_a_conversation(self):
+        game = OpenMenus(self.fake, ["Tutorial Menu"])
+        self.fake.answers["menu"] = lambda body: (200, {"messageBoxOpen": False,
+                                                        "openMenus": ["HUD Menu", "Tutorial Menu"]})
+        with mock.patch.object(ingame, "LOAD_CLOSE_WAIT", 0.2), self.assertRaises(ingame.Failed) as caught:
+            ingame.load_save(self.db, "MPM_C-Glade")
+        text = str(caught.exception)
+        self.assertIn("Tutorial Menu", text)
+        self.assertNotIn("conversation", text)
+        self.assertNotIn("load", game.sent())
+
+    def test_other_menus_are_left_alone(self):
+        # the main menu (a load from there must still work), the pause menu a player loads from,
+        # the Loading Menu and a message box are not the kit's to close
+        for menu in ("Main Menu", "Journal Menu", "Loading Menu", "MessageBoxMenu"):
+            with self.subTest(menu):
+                self.fake.calls.clear()
+                game, shown = self.load([menu])
+                self.assertEqual(game.sent()[:2], ["list", "load"])
+                self.assertEqual(shown, "loaded the test save MPM_C-Glade")
 
 
 class FolderNames(unittest.TestCase):

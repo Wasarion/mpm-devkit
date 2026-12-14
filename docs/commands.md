@@ -4,7 +4,7 @@ Every command of the MPM dev kit, in the order you'd meet them. `py mpm.py <comm
 
 - **Setting up, and keeping an eye on things:** [`setup`](#setup), [`doctor`](#doctor), [`ready`](#ready), [`corner`](#corner), [`studio`](#studio), [`journal`](#journal)
 - **Working on a mod:** [`deploy`/`pull`](#deploy-and-pull), [`build`](#build), [`compile`](#compile), [`textures`](#textures), [`pack`](#pack), [`dialogue`](#dialogue), [`voice`](#voice), [`spriggit`](#spriggit), [`vanilla`](#vanilla), [`xedit`](#xedit), [`papyrus-log`](#papyrus-log)
-- **Testing and releasing:** [`test`](#test), [`release`](#release)
+- **Testing and releasing:** [`test`](#test), [`lint`](#lint), [`quest-doctor`](#quest-doctor), [`release`](#release)
 - **[MO2 while it runs](#mo2-while-it-runs)**: how the kit talks to MO2 while it's open.
 
 # Setting up, and keeping an eye on things
@@ -527,6 +527,25 @@ Looks for the mistakes the Unofficial Patch (USSEP) had to fix in vanilla quests
 - **Hints**: `TryToEnable`/`TryToMoveTo`/`TryToEvaluatePackage` instead of `GetRef().…` on an alias that may be empty; an OR on the last condition.
 
 Tried on vanilla Laid to Rest, it finds the bugs USSEP fixed or still lists (the mob counter `MobArrived == 1`, `CurrentFollowerFaction` never filled, the OnUpdate scripts nothing registers). The patterns, and where each came from, are in the CK knowledge base ("8 Lessons from other quest mods").
+
+## `quest-doctor`
+
+```
+py mpm.py quest-doctor main-quest                         # the mod's quest (the one with stages)
+py mpm.py quest-doctor main-quest --quest MPM_MQ_Quest    # a quest by its editor ID, when there are several
+```
+
+Why a quest is stuck, won't start or shows no objective. It prints three parts:
+
+1. **What the plugin says**, from its Spriggit text (`<mod>/source/spriggit/<plugin>/`, from `mpm spriggit save`): the flags (Run Once), what starts it (Start Game Enabled, a Story Manager event, or a script on another record that points at the quest, like our books' "set stage on read"), each stage with its journal entry and where it is set (`SetStage(30)` in a script, a `myStage` property), each objective and its marker (target alias, or none), each alias and how it fills, and each scene: its phases and actions, with who says each line.
+2. **What the game says**, through DevBench: running or completed, the stage, the stages done, the objectives shown, who fills each alias (from the console's `sqv <quest>`), each scene playing or not and which actions are done, and for each actor in an alias: sitting in furniture, talking with the player, in combat, disabled, dead, not loaded, and the package they run.
+3. **What's wrong, most likely first.** For example B5's stall (8 Dec): *scene MPM_MQ_DuskScene is running, phase 1 waits on Luna's line; Luna is sitting (furniture), and a seated actor in a Sandbox package doesn't start a scene line: give Luna a scene package that forbids sitting.* It also finds a quest that isn't running (and what should start it, and the aliases that must fill for it to start), a Run Once quest that stopped, an alias that isn't Optional but is empty, an objective shown with no marker (no target, or its target alias is empty), no objective shown at the stage, and the next stage and what sets it.
+
+It only reads: Papyrus functions that only read, DevBench's `inspect`, and `sqv`. It never sets a stage, starts or stops anything, saves, or writes a file. Without the game (or with no save loaded) it prints the plugin's part and says the game isn't running.
+
+What it can't read: the phase a scene is in (Papyrus has no function for it; the waiting phase is worked out from the actions done), and an alias whose line it can't find in `sqv`'s output ("can't tell"). Exit codes: 0 nothing found wrong (or no game), 1 something found, 2 refused (no such mod or quest, no Spriggit text).
+
+The idea comes from the quest-doctor skill of [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) by WingedGuardian (MIT License): compare what the plugin defines with what the running game reports. Our own code.
 
 ## `release`
 

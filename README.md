@@ -82,7 +82,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 - **From another folder**, give the full path: `py X:\Modding\Tools\mpm\mpm.py ready`.
 - `py` shows what a command prints. `pyw` runs it without a console window (that's how the Moth window starts).
 - **`<mod>`** in a command is the mod's folder name in moth-priest-mods, such as `duskwing-moth` (this works once `mods_repo` is set; without it, give the folder's full path).
-- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`.
+- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`. `mpm test` and `mpm test-save` also have `3`: the game stayed busy (a save loading, a menu open...), so wait and run it again, with a line `Busy: <why>`; when the game isn't running at all they say `Refused` (`2`).
 
 ### 4. Where everything is
 
@@ -240,6 +240,8 @@ The checks for the Creation Kit's quiet changes (added masters, the header's nex
 `mpm lock` (`mpm/lock.py`) follows the ideas of the shared claims ledger and launch queue in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License; `tools/shared_claims.py`, `tools/skyrim-launch.py`): a holder with its process id, its start time and its last activity, releasing someone else's lock only when its process is gone, no game runs and it has been quiet, and a first-come queue. Written again in our own words and code; nothing is copied.
 
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.
+
+The safety gate before `mpm test` acts on the game (`mpm/gate.py`: wait while a save loads, the game is paused, a menu is open or the player is in a kill move; exit code 3 for "busy, wait and retry", apart from "not running") follows the ideas of the safety gate in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): its `tools/devbench-cli.sh` and its DevBench skill. Only the ideas are used, written again in Python; no code is copied.
 
 The guard on the files a test changes (`mpm/testfiles.py`: back them up when a test starts, put them back three-way when it ends so other sessions' edits are kept, never a save) follows the ideas of the `--test-file`/`--game-file` backup and restore in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License), written again in our own code.
 

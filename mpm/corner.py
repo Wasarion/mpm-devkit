@@ -53,7 +53,7 @@ CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
 DEFAULT_WHERE = "top-left"
 ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
 ICONS = [os.path.join(ICON_DIR, f"moth-{size}.png") for size in (48, 32, 16)]   # biggest first
-RESULT = {0: "ok", 1: "problems", 2: "refused"}
+RESULT = {0: "ok", 1: "problems", 2: "refused", 3: "game busy"}
 
 # Colours: dark, like MO2 and the CK.
 BG, FG, MUTED, LINE = "#1f1f1c", "#ecebe6", "#a3a19a", "#34332f"

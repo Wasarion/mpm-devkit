@@ -6,7 +6,7 @@ Each run adds one line to journal.jsonl (one JSON object per line):
     seconds   how long it took
     command   e.g. "release"
     args      what it was given, e.g. {"mod": "duskwing-moth", "check": true}
-    exit      its exit code (0 fine, 1 problems found, 2 refused), "crash" or "stopped" (Ctrl+C)
+    exit      its exit code (0 fine, 1 problems found, 2 refused, 3 the game was busy), "crash" or "stopped" (Ctrl+C)
     summary   the last line it printed, or the error it crashed with
     output    "runs/<id>.txt": everything it printed
 So both of us (and a Claude session that wasn't there) can see what ran and what came of it,

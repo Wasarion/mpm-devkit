@@ -1,0 +1,188 @@
+"""The safety gate: before mpm test (and mpm test-save) asks the game to DO something, it waits until
+the game is free to take it.
+
+A console command, a Papyrus call or a key press that lands while a save loads, while the game is
+paused, behind an open menu or in the middle of a kill move can wedge a live game, or simply go
+nowhere. So before each DevBench call that acts on the game, the gate looks, and while any of these
+holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
+- a save (or a door) is loading: DevBench's /api/health says "lastLifecycle": "preLoadGame", or the
+  menu list has the "Loading Menu" open;
+- no save is loaded: /api/health's "frame" is below 0;
+- the game doesn't move on: /api/health's "frame" is the same twice, GAP seconds apart (paused,
+  its window in the background, a load or a save holding it);
+- a menu is open: one DevBench names in the menu list's "blockedBy" (the Tutorial Menu, a message box,
+  the Journal, the map, the dialogue...), or any menu in "openMenus" but the ones always on screen
+  (OVERLAYS: the HUD, the cursor, the fader, the main menu's mist);
+- the player is in a kill move: Papyrus Actor.IsInKillMove on the player (0x14) is true;
+- DevBench answers a look with an error (504: the game's main thread didn't take the task).
+When the wait runs out it stops the run with Busy, which names what blocked it: mpm test and
+mpm test-save then end with exit code 3 (the game is busy: wait, and run it again). When DevBench
+doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't running: start it,
+retrying alone won't help).
+
+Calls that only read are never gated: they're safe at any time, and the steps that wait for the game
+read while it is busy. Some calls that act must not be gated either, or they would wait for
+themselves forever: closing a menu, answering the game's question while a save loads, and the steps
+whose whole point is to act on an open menu. They're in ALLOWED, each with its reason.
+
+What DevBench answers was seen on this PC (5 Dec, DevBench for SE): /api/health {"frame": 9301,
+"lastLifecycle": "postLoadGame", "pendingTasks": 0, ...}; menu list {"openMenus": ["HUD Menu",
+"Book Menu"], "blockedBy": [{"name": "Book Menu", "hint": ...}], "messageBoxOpen": false}.
+Not seen yet: a frame below 0, "preLoadGame", and IsInKillMove's answer. A DevBench that leaves out
+the frame counter, or refuses IsInKillMove or gives no true/false for it, gets that check skipped, said once.
+
+The idea, its states and the exit codes 7 (busy) and 1 (not running) come from the safety gate in
+skyrim-ai-assistant-toolkit v4.5.0 by WingedGuardian (MIT License): tools/devbench-cli.sh and its
+DevBench skill. Only the ideas are used, written again in Python for the kit; no code is copied.
+"""
+import time
+
+from . import mo2sync
+from .ingame import OWNER       # the owner pick() presses its keys as
+
+WAIT = 60.0         # seconds a call waits for the game to be free
+POLL = 1.0          # seconds between looks
+GAP = 0.3           # seconds between the two looks at the frame counter
+
+LOADING_MENU = "Loading Menu"
+OVERLAYS = {"HUD Menu", "Cursor Menu", "Fader Menu", "Mist Menu"}   # on screen with the game going on
+PLAYER = "0x14"
+
+# Tools and actions that only read. Everything else acts, a tool the kit doesn't know too.
+READ_TOOLS = {"inspect", "ping", "capture"}
+READ_ACTIONS = {"menu": {"list", "describe"},
+                "game": {"list", "getAlwaysActive", "getTimeScale", "getDifficulty"},
+                "input": {"capabilities", "status"}}
+READ_FUNCTIONS = ("Get", "Is", "Has")      # Papyrus functions that only read, by their name
+
+# Calls that act, but must go through while the game is busy: (tool, action) -> why.
+ALLOWED = {
+    ("menu", "close"): "closes a menu: waiting for no menu to be open would never end (bye)",
+    ("menu", "accept"): "answers the open message box, like the game's question while a save loads (load_save)",
+    ("menu", "autoDismiss"): "hides menus as they open: a Tutorial Menu may be open already",
+    ("game", "load"): "loads a test save: from the main menu, where frames don't advance",
+    ("game", "setAlwaysActive"): "a setting of the game's window, not of the world (keep_running, also at the main menu)",
+}
+KIT_KEYS = "the kit's own key presses in the dialogue menu it opened (pick)"
+
+
+class Busy(Exception):
+    """The game stayed busy for the whole wait, so the call wasn't sent. Exit code 3."""
+
+
+class NotRunning(mo2sync.Refused):
+    """DevBench doesn't answer: the game isn't running. Exit code 2."""
+
+
+def acts(name: str, options: dict) -> bool:
+    """Does this DevBench call change the game (True), or only read it?"""
+    action = options.get("action")
+    if name in READ_TOOLS or action in READ_ACTIONS.get(name, ()):
+        return False
+    if name == "wait":
+        return "hours" in options                   # "ms" and "until" only pause; "hours" passes game time
+    if name == "papyrus":
+        function = options.get("function") or ""
+        return action == "call" and not function.startswith(READ_FUNCTIONS)
+    return True
+
+
+def allowed(name: str, options: dict):
+    """Why this call that acts goes through without waiting, or None when it waits."""
+    if name == "input" and options.get("owner") == OWNER:
+        return KIT_KEYS
+    return ALLOWED.get((name, options.get("action")))
+
+
+class Gate:
+    def __init__(self, wait: float = None, poll: float = None, gap: float = None, say=print):
+        self.wait = WAIT if wait is None else wait
+        self.poll = POLL if poll is None else poll
+        self.gap = GAP if gap is None else gap
+        self.say = say
+        self.skipped = set()        # checks this DevBench can't do, said once
+
+    def before(self, db, name: str, options: dict) -> None:
+        """Returns once the call may go; raises Busy or NotRunning."""
+        if not acts(name, options) or allowed(name, options):
+            return
+        deadline = time.monotonic() + self.wait
+        said = ""
+        while True:
+            why = self.busy(db)
+            if not why:
+                return
+            if why != said:
+                self.say(f"       waiting: the game is busy ({why})")
+                said = why
+            if time.monotonic() >= deadline:
+                raise Busy(f"the game was busy for {self.wait:.0f} s ({why}), so {_short(name, options)} wasn't "
+                           f"sent. Wait until the game is free, then run it again.")
+            time.sleep(self.poll)
+
+    def _look(self, db, method: str, path: str, body=None):
+        try:
+            return db._ask(method, path, body)
+        except OSError:
+            raise NotRunning(f"the game isn't running with DevBench ({db.url} doesn't answer). "
+                             "Start the game from MO2 (Mod Dev profile) and load a save.")
+
+    def _skip(self, check: str, why: str) -> None:
+        if check not in self.skipped:
+            self.skipped.add(check)
+            self.say(f"       note: {why}, so the gate can't check {check}")
+
+    def busy(self, db) -> str:
+        """What keeps the game busy right now, in words; "" when it's free."""
+        code, first = self._look(db, "GET", "/api/health")
+        if code != 200:
+            return f"DevBench answered {code}: {_error(first)}"
+        time.sleep(self.gap)
+        code, health = self._look(db, "GET", "/api/health")
+        if code != 200:
+            return f"DevBench answered {code}: {_error(health)}"
+        if health.get("lastLifecycle") == "preLoadGame":
+            return "a save is loading"
+        frame, before = health.get("frame"), first.get("frame")
+        if isinstance(frame, int) and isinstance(before, int):
+            if frame < 0:
+                return "no save is loaded"
+            if frame == before:
+                return f"paused: the game's frames don't advance (frame {frame})"
+        else:
+            self._skip("whether the game is paused", "this DevBench's /api/health has no frame counter")
+
+        code, menus = self._look(db, "POST", "/api/tool/menu", {"action": "list"})
+        if code != 200:
+            return f"DevBench answered {code}: {_error(menus)}"
+        open_menus = [m for m in menus.get("openMenus") or [] if isinstance(m, str)]
+        if LOADING_MENU in open_menus:
+            return "loading: the Loading Menu is open"
+        blocking = [b.get("name") for b in menus.get("blockedBy") or [] if isinstance(b, dict) and b.get("name")]
+        blocking += [m for m in open_menus if m not in OVERLAYS and m not in blocking]
+        if blocking:
+            return ("a menu is open: " if len(blocking) == 1 else "menus are open: ") + ", ".join(blocking)
+
+        code, answer = self._look(db, "POST", "/api/tool/papyrus", {"action": "call", "script": "Actor",
+                                                                   "function": "IsInKillMove", "self": {"form": PLAYER}})
+        if 400 <= code < 500:       # DevBench refused the call itself: asking again won't change that
+            self._skip("for a kill move", f"DevBench refused Actor.IsInKillMove ({code}: {_error(answer)})")
+            return ""
+        if code != 200:
+            return f"DevBench answered {code}: {_error(answer)}"
+        if answer.get("returned") is True:
+            return "the player is in a kill move"
+        if answer.get("returned") is not False:
+            self._skip("for a kill move", "Actor.IsInKillMove gave no true or false")
+        return ""
+
+
+def _error(answer) -> str:
+    if not isinstance(answer, dict):
+        return str(answer)[:200]
+    return str(answer.get("error") or answer.get("reason") or answer)[:200]
+
+
+def _short(name: str, options: dict) -> str:
+    what = options.get("command") or options.get("function") or options.get("action") or ""
+    return f"'{name} {what}'" if what else f"'{name}'"

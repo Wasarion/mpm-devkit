@@ -10,12 +10,13 @@ and only like this:
   saves only when every step passed;
 - the files the mod's tests change ("test_files" in mod.json) are backed up first and put back
   afterwards, as after its tests (mpm/testfiles.py).
-Exit codes: 0 done (or shown), 1 a step or the save failed, 2 refused.
+Exit codes: 0 done (or shown), 1 a step or the save failed, 2 refused (also: the game isn't running),
+3 the game stayed busy (see mpm/gate.py), so nothing was saved: wait and run it again.
 """
 import os
 import time
 
-from .. import build, ingame, mo2live, mo2sync, ready, testfiles
+from .. import build, gate, ingame, mo2live, mo2sync, ready, testfiles
 
 NAME = "test-save"
 HELP = "make the test saves a mod's mod.json lists: once each, in new slots only (--apply does it)"
@@ -61,7 +62,7 @@ def run(args, cfg) -> int:
             print("Nothing done. Add --apply to make it (the game must run, in Mod Dev).")
             return 0
         files = testfiles.files_for(folder, testfiles.places(cfg, m))
-        db = ingame.DevBench(cfg.devbench)
+        db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=False)
         out = os.path.join(build.builds_dir(cfg), mod, "test-saves", time.strftime("%Y%m%d-%H%M%S"))
@@ -73,6 +74,9 @@ def run(args, cfg) -> int:
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
+    except gate.Busy as e:          # the safety gate waited, and the game stayed busy
+        print(f"Busy: {e}")
+        return 3
     except ingame.Failed as e:
         print(f"Stopped: {e}")
         return 1

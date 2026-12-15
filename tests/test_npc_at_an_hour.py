@@ -23,11 +23,14 @@ class FakeTown:
     def __init__(self, fake: FakeDevBench):
         self.hour = 12.0
         self.jumps = []             # each advanceTime's hours
-        self.waits = []             # each wait's hours (the game's own Wait)
+        self.waits = []             # each wait's hours (the game's own Wait menu)
         self.days_broken = False    # an advanceTime past midnight: the game's day count stops (seen 7 Dec)
-        self.refuse_wait = ""       # why the game won't wait (combat, trespassing...)
+        self.refuse_wait = False    # the game won't open the Wait menu (combat, trespassing...)
+        self.slider = None          # the Wait menu's hours while it's open, else None
+        self.helper_waits = []      # DevBench's own `wait hours`: it froze the game (15 Dec), the kit mustn't use it
         self.walk_reads = 0         # how many reads before she gets where her schedule says
-        fake.answers.update(game=self.game, papyrus=self.papyrus, inspect=self.inspect, wait=self.wait)
+        fake.answers.update(game=self.game, papyrus=self.papyrus, inspect=self.inspect, wait=self.wait,
+                            input=self.input, menu=self.menu)
 
     def inspect(self, body):
         if body.get("kind") == "scene":
@@ -45,14 +48,34 @@ class FakeTown:
         return 404, {"error": "no such action in the fake"}
 
     def wait(self, body):
-        hours = body.get("hours")
-        if not isinstance(hours, int) or hours < 1:     # as DevBench answers
-            return 400, {"error": "'hours' must be a positive integer of GAME-time hours"}
-        if self.refuse_wait:
-            return 200, {"completed": False, "reason": self.refuse_wait}
-        self.waits.append(hours)
-        self.hour = (self.hour + hours) % 24
-        return 200, {"completed": True, "hours": hours}
+        if "hours" in body:
+            self.helper_waits.append(body["hours"])
+        return 200, {"completed": True}
+
+    def input(self, body):
+        """The game's Wait menu, as keys work in it: T opens it at 1 hour, Right adds an hour (up to 24),
+        Enter waits that long and closes it. The game won't open it with enemies near (it only says so
+        on screen)."""
+        key = str(body.get("key")).lower()
+        if body.get("action") != "tap":
+            return 400, {"error": "the fake only taps"}
+        if self.slider is None:
+            if key == "t" and not self.refuse_wait:
+                self.slider = 1
+        elif key == "right":
+            self.slider = min(24, self.slider + 1)
+        elif key == "enter":
+            self.waits.append(self.slider)
+            self.hour = (self.hour + self.slider) % 24
+            self.slider = None
+        return 200, {"action": "tap", "key": key}
+
+    def menu(self, body):
+        if body.get("action") == "close" and body.get("name") == "Sleep/Wait Menu":
+            self.slider = None
+            return 200, {"queued": True}
+        menus = ["HUD Menu"] + (["Sleep/Wait Menu"] if self.slider is not None else [])
+        return 200, {"messageBoxOpen": False, "openMenus": menus}
 
     def _settled(self):
         if self.walk_reads:
@@ -97,7 +120,8 @@ class Steps(unittest.TestCase):
         self.addCleanup(self.fake.close)
         self.town = FakeTown(self.fake)
         self.db = ingame.DevBench(self.fake.url)
-        patcher = mock.patch.multiple(ingame, MENU_POLL=0.01, WHERE_POLL=0.01, TIME_SETTLE=0.0)
+        patcher = mock.patch.multiple(ingame, MENU_POLL=0.01, WHERE_POLL=0.01, TIME_SETTLE=0.0,
+                                      KEY_PAUSE=0.0, WAIT_MENU_OPEN=0.2)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.out = tempfile.mkdtemp(prefix="mpm-out-")
@@ -155,10 +179,20 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.town.waits + self.town.jumps, [])
 
     def test_the_game_wont_wait(self):
-        self.town.refuse_wait = "you cannot wait with enemies nearby"
+        self.town.refuse_wait = True
         ok, text = self.run_steps([{"time": "19:00"}])
         self.assertFalse(ok, text)
-        self.assertIn("enemies nearby", text)
+        self.assertIn("wouldn't open the Wait menu", text)
+
+    def test_time_uses_the_games_wait_menu_not_devbenchs_wait(self):
+        # DevBench's own `wait hours` froze the game while a script's game-time update was waiting
+        # (C8, 15 Dec); the Wait menu, pressed as a player does, never did.
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.town.helper_waits, [])
+        keys = [body.get("key") for name, body in self.fake.calls if name == "input"]
+        self.assertEqual(keys, ["T"] + ["Right"] * 6 + ["Enter"])
+        self.assertIsNone(self.town.slider)          # the menu closed again
 
     # --- where -----------------------------------------------------------------------------------
     def test_luna_sits_at_the_mill_in_the_evening_and_sleeps_after_midnight(self):

@@ -520,7 +520,10 @@ class GateTests(unittest.TestCase):
                    ("game", {"action": "setAlwaysActive", "enabled": True}),            # keep_running
                    ("input", {"action": "tap", "device": "keyboard", "key": "E", "owner": ingame.OWNER}),    # pick
                    ("input", {"action": "tap", "device": "keyboard", "key": "Down", "owner": ingame.OWNER}),
-                   ("input", {"action": "tap", "device": "keyboard", "key": "Up", "owner": ingame.OWNER})]
+                   ("input", {"action": "tap", "device": "keyboard", "key": "Up", "owner": ingame.OWNER}),
+                   # wait_hours, in the Wait menu it opened: more hours, then wait
+                   ("input", {"action": "tap", "device": "keyboard", "key": "Right", "owner": ingame.OWNER}),
+                   ("input", {"action": "tap", "device": "keyboard", "key": "Enter", "owner": ingame.OWNER})]
         started = time.monotonic()
         for name, options in allowed:
             with self.subTest(name=name, options=options):
@@ -538,6 +541,23 @@ class GateTests(unittest.TestCase):
         for key in ("Up", "Down", "E"):
             ingame._key(db, key)
         for name, options in sent:
+            with self.subTest(options=options):
+                self.assertTrue(gate.allowed(name, options))
+
+    def test_the_wait_menu_keys_go_through_but_opening_it_waits(self):
+        # Right and Enter land in the Wait menu the kit has just seen open (the gate would wait for that
+        # menu to close: forever). T opens it, and waits for a free game like any key.
+        sent = []
+        db = mock.Mock()
+        db.tool.side_effect = lambda name, options: sent.append((name, options)) or (
+            {"openMenus": ["HUD Menu", ingame.WAIT_MENU]} if sent[-1][1].get("action") == "list" and
+            sum(1 for n, o in sent if o.get("key") == "Enter") == 0 else {"openMenus": ["HUD Menu"]})
+        with mock.patch.multiple(ingame, KEY_PAUSE=0.0, MENU_POLL=0.0):
+            ingame.wait_hours(db, 2)
+        keys = [(name, options) for name, options in sent if name == "input"]
+        self.assertEqual([o["key"] for _, o in keys], ["T", "Right", "Enter"])
+        self.assertIsNone(gate.allowed(*keys[0]))
+        for name, options in keys[1:]:
             with self.subTest(options=options):
                 self.assertTrue(gate.allowed(name, options))
 

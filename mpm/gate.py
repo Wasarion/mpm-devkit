@@ -33,7 +33,8 @@ function on a script type that isn't the game's own, and anything the kit doesn'
 
 Some calls that act must not be gated either, or they would wait for themselves forever: closing a
 menu, answering the game's question while a save loads, and the steps whose whole point is to act on
-an open menu. They're in ALLOWED, each with its reason; of the key presses only pick's own go through.
+an open menu. They're in ALLOWED, each with its reason; of the key presses only the kit's own in a menu
+it opened go through (pick's in the dialogue, and Right and Enter in the Wait menu of a "time" step).
 
 What DevBench answers was seen on this PC (5 Dec, DevBench for SE): /api/health {"frame": 9301,
 "lastLifecycle": "postLoadGame", "pendingTasks": 0, ...}; menu list {"openMenus": ["HUD Menu",
@@ -104,8 +105,10 @@ ALLOWED = {
     ("game", "load"): "loads a test save: also from the main menu, which the gate takes for an open menu",
     ("game", "setAlwaysActive"): "a setting of the game's window, not of the world (keep_running, also at the main menu)",
 }
-KIT_KEYS = "the kit's own key presses in the dialogue menu it opened (pick)"
-PICK_KEYS = {"Up", "Down", "E"}     # all pick presses: the arrows to the topic, and E to choose it
+KIT_KEYS = "the kit's own key presses in a menu it opened (pick's dialogue, wait_hours' Wait menu)"
+# All pick presses: the arrows to the topic, and E to choose it. And wait_hours' in the Wait menu it saw
+# open: Right for another hour, Enter to wait. Not T, which opens that menu: it waits for a free game.
+PICK_KEYS = {"Up", "Down", "E", "Right", "Enter"}
 
 
 class Busy(Exception):
@@ -162,8 +165,9 @@ def allowed(name: str, options: dict):
 
 
 def _pick_key(options: dict) -> bool:
-    """Is this a key press exactly as pick sends it (ingame._key)? One tap of Up, Down or E on the
-    keyboard, as the kit's owner, and nothing more: naming the kit's owner alone lets nothing through."""
+    """Is this a key press exactly as pick or wait_hours sends it (ingame._key)? One tap of one of
+    PICK_KEYS on the keyboard, as the kit's owner, and nothing more: naming the kit's owner alone lets
+    nothing through."""
     key = options.get("key")
     return isinstance(key, str) and key in PICK_KEYS and \
         options == {"action": "tap", "device": "keyboard", "key": key, "owner": OWNER}

@@ -52,7 +52,8 @@ The topic order in the menu changes between conversations: steps find a topic by
 
 Time and place steps (probed in the game on 7 Dec, with Solvig's day):
 - {"time": "19:00"} waits with the game's own Wait until the clock reads 19 (at 18:37: one hour, to
-  19:37; at 20:00: till tomorrow's), whole hours, 12 or less at a time, as a player does.
+  19:37; at 20:00: till tomorrow's), whole hours, 12 or less at a time, as a player does: it presses
+  T, Right and Enter in the Wait menu (DevBench's own `wait hours` froze the game in C8's test).
   Someone near the player changes package at once (Solvig woke and went out to the marsh); walking
   there takes real time, so check with "where", which waits. Someone in a cell that isn't loaded may
   keep their old package until the player comes near: go near them before passing time.
@@ -218,6 +219,13 @@ LOAD_CLOSE_WAIT = 2.0       # seconds, after each close, for the menu to be gone
 CLOCK = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
 MOST_HOURS = 12             # time passes in waits of at most this many hours
 TIME_SETTLE = 2.0           # seconds after a wait, for the game to catch up
+# The game's Wait menu, pressed as a player does: T opens it at 1 hour, each Right adds an hour, Enter
+# waits. Not DevBench's own `wait hours`: that froze the game while a script's game-time update was
+# waiting (C8, 15 Dec), and the menu never did.
+WAIT_MENU = "Sleep/Wait Menu"
+WAIT_MENU_OPEN = 5.0        # seconds for the menu to open after T (it doesn't, with enemies near)
+WAIT_SECONDS = 20.0         # seconds a wait may take, plus WAIT_SECONDS_PER_HOUR for each hour
+WAIT_SECONDS_PER_HOUR = 5.0
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
 WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
@@ -1003,8 +1011,28 @@ def _clock(hour: float) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def _wait_menu_open(db: DevBench) -> bool:
+    return WAIT_MENU in (db.tool("menu", {"action": "list"}).get("openMenus") or [])
+
+
+def wait_hours(db: DevBench, hours: int) -> None:
+    """One wait in the game's Wait menu, pressed as a player does: T, Right for each hour past the
+    first, Enter; then waits for the menu to close (it closes when the time has passed)."""
+    _key(db, "T")
+    if not _until(lambda: _wait_menu_open(db), WAIT_MENU_OPEN):
+        raise Failed("the game wouldn't open the Wait menu (enemies near, trespassing, in the air, "
+                     "or a menu open?)")
+    for _ in range(hours - 1):
+        _key(db, "Right")
+        time.sleep(KEY_PAUSE)
+    _key(db, "Enter")
+    if not _until(lambda: not _wait_menu_open(db), WAIT_SECONDS + WAIT_SECONDS_PER_HOUR * hours):
+        db.tool("menu", {"action": "close", "name": WAIT_MENU})
+        raise Failed(f"the Wait menu was still open after {hours} hours' wait (closed it)")
+
+
 def pass_time(db: DevBench, when: str) -> str:
-    """Waits, as a player does with the game's Wait, until the clock reads `when`'s hour ("19:00"):
+    """Waits, as a player does with the game's Wait menu, until the clock reads `when`'s hour ("19:00"):
     whole hours, MOST_HOURS at a time. At 18:37 that's one hour, to 19:37. Time never goes back:
     at 20:00, "19:00" is tomorrow's."""
     target = int(CLOCK.match(when).group(1))
@@ -1018,9 +1046,7 @@ def pass_time(db: DevBench, when: str) -> str:
     left = hours
     while left:
         step = min(MOST_HOURS, left)
-        answer = db.tool("wait", {"hours": step})
-        if answer.get("completed") is False:
-            raise Failed(f"the game wouldn't wait: {answer.get('reason') or 'no reason given'}")
+        wait_hours(db, step)
         left -= step
     time.sleep(TIME_SETTLE)
     hour = db.tool("inspect", {"kind": "scene"}).get("gameHour", now)

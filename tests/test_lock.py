@@ -570,8 +570,19 @@ class Command(unittest.TestCase):
     def test_the_folder_comes_from_the_settings(self):
         cfg = config.load(os.path.join(tempfile.mkdtemp(), "none.json"), env={"MPM_LOCK_DIR": "X:/locks"})
         self.assertEqual(lock.folder(cfg), "X:/locks")
-        self.assertTrue(lock.default_folder({"LOCALAPPDATA": "C:/Local"}).replace("\\", "/")
-                        .endswith("C:/Local/mpm-devkit/lock"))
+
+    def test_the_folder_is_the_same_for_every_window(self):
+        """Windows gives an app from a package (the Claude app) its own private copy of what it makes
+        in AppData. A lock in there is one file for Claude and another for your own Terminal: on 15 Dec
+        2026 one side said "free" while the other held it. So the lock is in the user's own folder."""
+        home = "C:/Users/someone"
+        where = lock.default_folder({"USERPROFILE": home, "LOCALAPPDATA": home + "/AppData/Local",
+                                     "APPDATA": home + "/AppData/Roaming"}).replace("\\", "/")
+        self.assertEqual(where, home + "/.mpm-devkit/lock")
+        self.assertNotIn("AppData", where)
+
+    def test_the_folder_without_a_windows_user_folder(self):
+        self.assertEqual(lock.default_folder({}), os.path.join(os.path.expanduser("~"), ".mpm-devkit", "lock"))
 
 
 # What py.exe does with `py mpm.py ...`: start Python with the same words, wait for it, and end.

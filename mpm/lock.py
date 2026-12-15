@@ -5,7 +5,11 @@ running from the same MO2 profile get in each other's way (files held open, one 
 So before one is started, its session takes the lock: a small ledger file, lock.json, in one folder
 for the whole PC (outside any repo, so every clone of the kit shares it):
 
-    %LOCALAPPDATA%\\mpm-devkit\\lock\\lock.json     (the "lock_dir" setting, or MPM_LOCK_DIR, moves it)
+    %USERPROFILE%\\.mpm-devkit\\lock\\lock.json     (the "lock_dir" setting, or MPM_LOCK_DIR, moves it)
+
+Not in AppData: Windows gives an app from a package (the Claude app is one) its own private copy of
+what it makes there, so Claude's tools and your own Terminal each had a lock.json of their own (seen
+on 15 Dec 2026). Your user folder itself is the same for both.
 
 It says who holds the lock and who waits for it:
 
@@ -80,13 +84,13 @@ class LedgerError(Exception):
 
 
 def default_folder(env=None) -> str:
+    """In the user's own folder, never in AppData, which isn't the same for every program (see the top)."""
     env = os.environ if env is None else env
-    base = env.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, "mpm-devkit", "lock")
+    return os.path.join(env.get("USERPROFILE") or os.path.expanduser("~"), ".mpm-devkit", "lock")
 
 
 def folder(cfg=None) -> str:
-    """The lock's folder: the "lock_dir" setting, else MPM_LOCK_DIR, else %LOCALAPPDATA%\\mpm-devkit\\lock."""
+    """The lock's folder: the "lock_dir" setting, else MPM_LOCK_DIR, else default_folder()."""
     return (getattr(cfg, "lock_dir", "") or os.environ.get("MPM_LOCK_DIR") or default_folder())
 
 

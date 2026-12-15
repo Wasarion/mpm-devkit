@@ -45,7 +45,7 @@ bottom-left or bottom-right. Once you drag the window somewhere, it opens there 
 
 "lock_dir" (or MPM_LOCK_DIR): the folder of the lock that lets one game, Creation Kit or xEdit run at
 a time on this PC, shared by every clone of the kit (see mpm/lock.py). Default:
-%LOCALAPPDATA%\\mpm-devkit\\lock.
+%USERPROFILE%\\.mpm-devkit\\lock. Not a folder in AppData: the Claude app sees its own copy of that.
 
 "kit_repo": your clone of mpm-devkit. `mpm ready` then says whether this copy of the kit
 matches GitHub's main (when the kit runs from a copy, not from the clone).
@@ -93,7 +93,7 @@ class Config:
     papyrus_compiler: str = ""  # PapyrusCompiler.exe; "" = the game folder's "Papyrus Compiler"
     papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
-    lock_dir: str = ""      # the lock's folder for the whole PC; "" = %LOCALAPPDATA%\mpm-devkit\lock (mpm/lock.py)
+    lock_dir: str = ""      # the lock's folder for the whole PC; "" = %USERPROFILE%\.mpm-devkit\lock (mpm/lock.py)
     game_executable: str = "SKSE"   # the game's entry in MO2's list of executables, for mpm game start
     source: str = ""        # where the settings came from, for `mpm doctor`
     unknown: list = field(default_factory=list)  # (setting, the known one it may mean) in mpm.local.json

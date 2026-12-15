@@ -35,7 +35,7 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 | `screenshots` | where the game writes screenshots, if `test` can't tell from the profile's `Skyrim.ini` | `test` |
 | `journal`, `builds`, `backups` | other folders for these (default: in the kit's folder; `""` turns the journal off) | all |
 | `corner` | the corner the Moth window opens in: `top-left` (default), `top-right`, `bottom-left`, `bottom-right` | `corner` |
-| `lock_dir` | the folder of the lock that lets one game, CK or xEdit run at a time (default `%LOCALAPPDATA%\mpm-devkit\lock`; every clone of the kit on the PC must use the same one) | `lock`, `xedit` |
+| `lock_dir` | the folder of the lock that lets one game, CK or xEdit run at a time (default `%USERPROFILE%\.mpm-devkit\lock`; every clone of the kit on the PC must use the same one, and not one in AppData: the Claude app sees its own copy of that) | `lock`, `xedit` |
 | `kit_repo` | your clone of mpm-devkit, when the kit runs from a copy: `ready` then says whether the copy matches GitHub | `ready` |
 
 Lists are written as lists (`"private_words": ["word"]`, not `"word"`) and paths as text. A file the kit can't read stops every command with a line saying where and why; a setting it doesn't know is named on every run, with a guess at the one meant.

@@ -54,6 +54,8 @@ Time and place steps (probed in the game on 7 Dec, with Solvig's day):
 - {"time": "19:00"} waits with the game's own Wait until the clock reads 19 (at 18:37: one hour, to
   19:37; at 20:00: till tomorrow's), whole hours, 12 or less at a time, as a player does: it presses
   T, Right and Enter in the Wait menu (DevBench's own `wait hours` froze the game in C8's test).
+  Some saves load with the keys dead (MPM_C-Glade, 16 Dec): when T opens nothing, wake_keys opens and
+  closes the Dialogue Menu, and T is pressed once more.
   Someone near the player changes package at once (Solvig woke and went out to the marsh); walking
   there takes real time, so check with "where", which waits. Someone in a cell that isn't loaded may
   keep their old package until the player comes near: go near them before passing time.
@@ -226,6 +228,7 @@ WAIT_MENU = "Sleep/Wait Menu"
 WAIT_MENU_OPEN = 5.0        # seconds for the menu to open after T (it doesn't, with enemies near)
 WAIT_SECONDS = 20.0         # seconds a wait may take, plus WAIT_SECONDS_PER_HOUR for each hour
 WAIT_SECONDS_PER_HOUR = 5.0
+WAKE_KEYS_WAIT = 5.0        # seconds for the Dialogue Menu to open, and to close, when wake_keys wakes the keys
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
 WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
@@ -1015,13 +1018,32 @@ def _wait_menu_open(db: DevBench) -> bool:
     return WAIT_MENU in (db.tool("menu", {"action": "list"}).get("openMenus") or [])
 
 
-def wait_hours(db: DevBench, hours: int) -> None:
+def wake_keys(db: DevBench) -> None:
+    """Opens the Dialogue Menu and closes it again: that wakes the player's keys in a save that loads
+    with them dead (MPM_C-Glade and the Main Quest's first test save, 16 Dec: T, W, Tab, J and E did
+    nothing, Escape still worked, and IsMovementControlsEnabled and the others said true). Talking to
+    anyone woke them too; opening and closing the Tween or the Wait menu didn't."""
+    db.tool("menu", {"action": "open", "name": DIALOGUE})
+    _until(lambda: _dialogue_open(db), WAKE_KEYS_WAIT)
+    db.tool("menu", {"action": "close", "name": DIALOGUE})
+    if not _until(lambda: not _dialogue_open(db), WAKE_KEYS_WAIT):
+        raise Failed("opened the Dialogue Menu to wake the game's keys, and it wouldn't close")
+
+
+def wait_hours(db: DevBench, hours: int) -> str:
     """One wait in the game's Wait menu, pressed as a player does: T, Right for each hour past the
-    first, Enter; then waits for the menu to close (it closes when the time has passed)."""
+    first, Enter; then waits for the menu to close (it closes when the time has passed). When T opens
+    nothing, the keys may be dead (wake_keys): they are woken and T pressed once more, so the game still
+    says no where it would (enemies near...). Returns a note when the keys had to be woken, else ""."""
+    note = ""
     _key(db, "T")
     if not _until(lambda: _wait_menu_open(db), WAIT_MENU_OPEN):
-        raise Failed("the game wouldn't open the Wait menu (enemies near, trespassing, in the air, "
-                     "or a menu open?)")
+        wake_keys(db)
+        note = "the game's keys were dead: opened and closed the Dialogue Menu to wake them"
+        _key(db, "T")
+        if not _until(lambda: _wait_menu_open(db), WAIT_MENU_OPEN):
+            raise Failed("the game wouldn't open the Wait menu (enemies near, trespassing, in the air, "
+                         "or a menu open?)")
     for _ in range(hours - 1):
         _key(db, "Right")
         time.sleep(KEY_PAUSE)
@@ -1029,6 +1051,7 @@ def wait_hours(db: DevBench, hours: int) -> None:
     if not _until(lambda: not _wait_menu_open(db), WAIT_SECONDS + WAIT_SECONDS_PER_HOUR * hours):
         db.tool("menu", {"action": "close", "name": WAIT_MENU})
         raise Failed(f"the Wait menu was still open after {hours} hours' wait (closed it)")
+    return note
 
 
 def pass_time(db: DevBench, when: str) -> str:
@@ -1043,14 +1066,17 @@ def pass_time(db: DevBench, when: str) -> str:
     hours = (target - int(round(now * 60) // 60)) % 24
     if not hours:
         return f"time is {_clock(now)} already"
-    left = hours
+    left, notes = hours, []
     while left:
         step = min(MOST_HOURS, left)
-        wait_hours(db, step)
+        note = wait_hours(db, step)
+        if note:
+            notes.append(note)
         left -= step
     time.sleep(TIME_SETTLE)
     hour = db.tool("inspect", {"kind": "scene"}).get("gameHour", now)
-    return f"time {_clock(now)} -> {_clock(hour)} (waited {hours} hours)"
+    return f"time {_clock(now)} -> {_clock(hour)} (waited {hours} hours" + \
+        "".join(f"; {n}" for n in notes) + ")"
 
 def _member(db: DevBench, script: str, function: str, ref: str, *args):
     call = {"action": "call", "script": script, "function": function, "self": {"form": ref}}

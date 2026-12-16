@@ -27,6 +27,11 @@ class FakeTown:
         self.days_broken = False    # an advanceTime past midnight: the game's day count stops (seen 7 Dec)
         self.refuse_wait = False    # the game won't open the Wait menu (combat, trespassing...)
         self.slider = None          # the Wait menu's hours while it's open, else None
+        # Some saves load with the player's keys dead (MPM_C-Glade, 16 Dec): T, W, Tab do nothing, Escape
+        # still works. Opening a dialogue, and closing it, wakes them.
+        self.keys_dead = False
+        self.dialogue = False       # the Dialogue Menu is open
+        self.menus_opened = []      # each menu open's name
         self.helper_waits = []      # DevBench's own `wait hours`: it froze the game (15 Dec), the kit mustn't use it
         self.walk_reads = 0         # how many reads before she gets where her schedule says
         fake.answers.update(game=self.game, papyrus=self.papyrus, inspect=self.inspect, wait=self.wait,
@@ -59,6 +64,8 @@ class FakeTown:
         key = str(body.get("key")).lower()
         if body.get("action") != "tap":
             return 400, {"error": "the fake only taps"}
+        if self.keys_dead or self.dialogue:
+            return 200, {"action": "tap", "key": key}      # taken, and nothing happens
         if self.slider is None:
             if key == "t" and not self.refuse_wait:
                 self.slider = 1
@@ -74,7 +81,17 @@ class FakeTown:
         if body.get("action") == "close" and body.get("name") == "Sleep/Wait Menu":
             self.slider = None
             return 200, {"queued": True}
-        menus = ["HUD Menu"] + (["Sleep/Wait Menu"] if self.slider is not None else [])
+        if body.get("action") == "open":
+            self.menus_opened.append(body.get("name"))
+            if body.get("name") == "Dialogue Menu":
+                self.dialogue = True
+            return 200, {"queued": True}
+        if body.get("action") == "close" and body.get("name") == "Dialogue Menu":
+            if self.dialogue:
+                self.dialogue = self.keys_dead = False
+            return 200, {"queued": True}
+        menus = ["HUD Menu"] + (["Sleep/Wait Menu"] if self.slider is not None else []) + \
+            (["Dialogue Menu"] if self.dialogue else [])
         return 200, {"messageBoxOpen": False, "openMenus": menus}
 
     def _settled(self):
@@ -183,6 +200,33 @@ class Steps(unittest.TestCase):
         ok, text = self.run_steps([{"time": "19:00"}])
         self.assertFalse(ok, text)
         self.assertIn("wouldn't open the Wait menu", text)
+
+    def test_time_wakes_keys_a_save_left_dead(self):
+        # MPM_C-Glade (16 Dec): after the load T, W, Tab and E did nothing, Escape still worked, and
+        # IsMovementControlsEnabled and the rest said true. Opening the Dialogue Menu and closing it
+        # again woke the keys; then T opened the Wait menu as usual.
+        self.town.keys_dead = True
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.town.waits, [7])
+        self.assertEqual(self.town.menus_opened, ["Dialogue Menu"])
+        self.assertFalse(self.town.dialogue)        # closed again
+        self.assertIn("keys", text)                 # the step says it had to wake them
+
+    def test_time_wakes_the_keys_only_when_t_did_nothing(self):
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.town.menus_opened, [])
+
+    def test_the_game_still_wont_wait_after_waking_the_keys(self):
+        # Enemies near: the game says no to T. Waking the keys doesn't get round that: T is pressed
+        # again, as a player would, and the Wait menu is never opened by name.
+        self.town.refuse_wait = True
+        ok, text = self.run_steps([{"time": "19:00"}])
+        self.assertFalse(ok, text)
+        self.assertIn("wouldn't open the Wait menu", text)
+        self.assertNotIn("Sleep/Wait Menu", self.town.menus_opened)
+        self.assertFalse(self.town.dialogue)
 
     def test_time_uses_the_games_wait_menu_not_devbenchs_wait(self):
         # DevBench's own `wait hours` froze the game while a script's game-time update was waiting

@@ -228,6 +228,8 @@ WAIT_MENU = "Sleep/Wait Menu"
 WAIT_MENU_OPEN = 5.0        # seconds for the menu to open after T (it doesn't, with enemies near)
 WAIT_SECONDS = 20.0         # seconds a wait may take, plus WAIT_SECONDS_PER_HOUR for each hour
 WAIT_SECONDS_PER_HOUR = 5.0
+READY_WAIT = 60.0           # seconds the readiness check asks again while DevBench answers 504 (the game hasn't drawn a frame yet)
+READY_POLL = 2.0
 WAKE_KEYS_WAIT = 5.0        # seconds for the Dialogue Menu to open, and to close, when wake_keys wakes the keys
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
@@ -251,7 +253,8 @@ class Refused(mo2sync.Refused):
 
 
 class Failed(Exception):
-    pass
+    """code: the HTTP code DevBench answered with, when it answered with an error (DevBench.tool)."""
+    code = None
 
 
 class Gone(Failed):
@@ -349,7 +352,9 @@ class DevBench:
             raise self._no_answer(name, e) from None
         if code != 200:
             why = answer.get("error") or answer.get("reason") or json.dumps(answer)[:300]
-            raise Failed(f"{name} answered {code}: {why}")
+            error = Failed(f"{name} answered {code}: {why}")
+            error.code = code
+            raise error
         return answer
 
 
@@ -1308,9 +1313,29 @@ def ready(db: DevBench, m, needs_loaded: bool = True) -> None:
         raise Refused(f"MO2 has the '{selected}' profile open: tests run in {mo2sync.PROFILE} only. "
                       f"Switch MO2 to {mo2sync.PROFILE}, start the game from it and load a save.")
     db.health()
-    state = db.tool("inspect", {"kind": "state"})
+    state = _first_state(db)
     if needs_loaded and not state.get("playerLoaded"):
         raise Refused("the game is running, but no save is loaded: load a save (or a test save) first.")
+
+
+def _first_state(db: DevBench) -> dict:
+    """The readiness check's look at the game (inspect state). Right after the main menu shows, the game
+    may not have drawn a frame yet, and DevBench answers 504: its task wasn't taken by the game's main
+    thread (seen twice on 16 Dec with mpm test --start-game). So a 504 is asked again, every READY_POLL
+    seconds for up to READY_WAIT seconds; any other error fails at once, as before."""
+    deadline = time.monotonic() + READY_WAIT
+    while True:
+        try:
+            return db.tool("inspect", {"kind": "state"})
+        except Gone:
+            raise
+        except Failed as e:
+            if e.code != 504:
+                raise
+            if time.monotonic() >= deadline:
+                raise Failed(f"the game didn't take DevBench's look at it for {READY_WAIT:g} s ({e}): "
+                             "it may still be starting, or be stuck. Try again in a moment.") from None
+            time.sleep(READY_POLL)
 
 
 @contextlib.contextmanager
@@ -1500,6 +1525,43 @@ def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir:
     return save_file(saves_folder, name)
 
 
+def switches_god_mode(test: dict) -> bool:
+    """Does one of the test's own steps send the console's tgm (alone, or among commands joined by ';')?"""
+    for step in test.get("steps", []):
+        command = (step.get("args") or {}).get("command") if step.get("tool") == "console" else None
+        if isinstance(command, str) and any(part.split()[:1] == ["tgm"] for part in command.lower().split(";")):
+            return True
+    return False
+
+
+def god_mode_off(db: DevBench) -> str:
+    """Makes sure god mode is off as a test that switches it itself starts (switches_god_mode), and returns what to say about it ("" when it was off).
+    The console's tgm is a switch, and the game keeps god mode through a load (checked on 16 Dec). So a
+    test that failed before its own closing tgm left god mode on, and the next test's tgm switched it OFF:
+    the player could die in a fight the test had made safe (C7, after a failed C6). The game has no way to
+    read god mode without switching it, so the kit sends tgm and reads what it says: "God Mode enabled."
+    means it was off, and a second tgm puts it back; "God Mode disabled." means it was on, and now is off.
+    If the answer says neither, it says so and doesn't switch again on a guess."""
+    def switch():
+        answer = db.tool("console", {"command": "tgm", "capture": True})
+        said = " ".join(str(line) for line in (answer.get("lines") or [])).lower()
+        return True if "god mode enabled" in said else False if "god mode disabled" in said else None
+    try:
+        now = switch()
+        if now is None:
+            return ("note: couldn't tell whether god mode is on (tgm's answer said neither enabled nor "
+                    "disabled), so it may be either now")
+        if now is False:
+            return "god mode was on (left on by an earlier test, or in the game before): turned it off"
+        if switch() is not False:
+            return "note: tgm switched god mode on and couldn't tell whether it switched back off"
+        return ""
+    except Gone:
+        raise
+    except Failed as e:
+        return f"note: couldn't tell whether god mode is on ({e})"
+
+
 def _tidy(db: DevBench) -> None:
     """When a test ends, passed or failed: close the menus it left open (close_menus), and say so."""
     if getattr(db, "gone", ""):     # the game stopped answering: nobody there to ask
@@ -1561,6 +1623,10 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             shown = load_save(db, test["save"])
             print(f"  0. {shown}")
             record.ok(shown)
+        if switches_god_mode(test):     # its own tgm must switch god mode on, not off (see god_mode_off)
+            said = god_mode_off(db)
+            if said:
+                print(f"  {said}")
         if fixed:
             record.step("find " + ", ".join(fixed))
         for alias, (plugin, object_id) in fixed.items():

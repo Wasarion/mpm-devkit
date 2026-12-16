@@ -397,8 +397,8 @@ class GateTests(unittest.TestCase):
         self.assertIn("couldn't close the Book Menu", text)
 
     def test_a_game_that_dies_as_a_test_ends_is_said_there(self):
-        self.fake.dies_after = "tgm"
-        ok, text = self.run_test([{"tool": "console", "args": {"command": "tgm"}}])
+        self.fake.dies_after = "tai"     # not tgm: a test that sends tgm first has the kit's own (god_mode_off)
+        ok, text = self.run_test([{"tool": "console", "args": {"command": "tai"}}])
         self.assertTrue(ok, text)                           # its steps all passed
         self.assertIn("the game stopped answering: it may have crashed", text)
         ok, text = self.run_test([self.LOOKS])
@@ -856,7 +856,7 @@ class CommandTests(unittest.TestCase):
     def test_a_game_that_dies_mid_run_fails_its_tests_and_still_ends_with_the_summary(self):
         # it ended with "Refused", exit 2, and no summary when the first call after the crash was one that acts
         console = lambda command: {"tool": "console", "args": {"command": command}}     # noqa: E731
-        self.write_tests({"god mode": [console("tgm")],
+        self.write_tests({"first": [console("tai")],
                     "second": [console("tcl"), console("tfc")],     # the game dies after tcl
                     "third": [console("tm")],
                     "fourth": [{"tool": "inspect", "args": {"kind": "state"}}]})
@@ -871,8 +871,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(text.count("FAILED: not run"), 2, text)            # ...and the other tests aren't tried
         self.assertIn("1 passed, 3 failed", text)
         self.assertIn("Papyrus log:", text)                                 # the log is still checked
-        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tgm", "tcl"])
-        self.assertEqual(self.results(), {"god mode": "passed", "second": "failed", "third": "failed", "fourth": "failed"})
+        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tai", "tcl"])
+        self.assertEqual(self.results(), {"first": "passed", "second": "failed", "third": "failed", "fourth": "failed"})
         self.assertLess(time.monotonic() - started, 10)
 
 

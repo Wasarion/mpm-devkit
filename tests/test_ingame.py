@@ -304,7 +304,7 @@ class Tests(unittest.TestCase):
     def test_each_test_starts_with_god_mode_off(self):
         # 16 Dec: the console's tgm is a switch, and god mode stays on through a load. A test that failed
         # before its closing tgm left it on, so the next test's tgm turned it OFF: the player could die
-        # in C7's fight and Ulpius never yielded. Each test now starts with god mode off.
+        # in C7's fight and Ulpius never yielded. A test that sends tgm now starts with god mode off.
         state = self.god_mode(on=True)
         steps = [{"tool": "console", "args": {"command": "tgm", "capture": True},
                   "expect": {"lines.0": "God Mode enabled."}}]
@@ -314,24 +314,41 @@ class Tests(unittest.TestCase):
         self.assertIn("god mode was on", text)
         self.assertTrue(state["on"])        # the last test's own tgm, which it didn't switch back
 
+    TGM_ON_AND_OFF = [{"tool": "console", "args": {"command": "tgm", "capture": True}},
+                      {"tool": "console", "args": {"command": "coc riverwood; TGM", "capture": True}}]
+
     def test_god_mode_already_off_is_left_off_quietly(self):
         state = self.god_mode(on=False)
+        self.recipe([{"name": "fights", "steps": self.TGM_ON_AND_OFF[:1]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertTrue(state["on"])        # the test's own tgm switched it on
+        self.assertNotIn("god mode was on", text)
+        self.assertNotIn("couldn't tell", text)
+        tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
+        self.assertEqual(len(tgms), 3)      # the kit's on and straight back off, then the test's own
+
+    def test_a_test_that_never_sends_tgm_leaves_god_mode_alone(self):
+        state = self.god_mode(on=True)      # the player may want it on: a test that doesn't use it doesn't touch it
         self.recipe([BOOK])
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
-        self.assertFalse(state["on"])
-        self.assertNotIn("god mode", text.lower())
-        tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
-        self.assertEqual(len(tgms), 2)      # on, and straight back off
+        self.assertTrue(state["on"])
+        self.assertNotIn("tgm", [b.get("command") for n, b in self.fake.calls if n == "console"])
+
+    def test_tgm_among_other_commands_counts(self):
+        self.assertTrue(ingame.switches_god_mode({"steps": self.TGM_ON_AND_OFF[1:]}))
+        self.assertFalse(ingame.switches_god_mode({"steps": [{"tool": "console", "args": {"command": "tgmx"}}]}))
+        self.assertFalse(ingame.switches_god_mode(BOOK))
 
     def test_god_mode_unreadable_is_said_and_the_test_goes_on(self):
         self.fake.answers["console"] = lambda body: (200, {"completed": True, "lines": []})
-        self.recipe([BOOK])
+        self.recipe([{"name": "fights", "steps": self.TGM_ON_AND_OFF[:1]}])
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
         self.assertIn("couldn't tell whether god mode is on", text)
         tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
-        self.assertEqual(len(tgms), 1)      # never switched again on a guess
+        self.assertEqual(len(tgms), 2)      # the kit's one (never switched again on a guess), then the test's own
 
     # --- recipes -----------------------------------------------------------------------------------
     # --- starting each test from a save ----------------------------------------------------------

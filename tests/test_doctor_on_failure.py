@@ -169,6 +169,10 @@ class Base(unittest.TestCase):
         [run] = os.listdir(runs)
         return os.path.join(runs, run)
 
+    def doctor_calls(self):
+        """What the game was asked about the quest, without the clock look of mpm test's death watch (ingame.Watch)."""
+        return [call for call in self.game.quest.calls if call != ("inspect", {"kind": "scene"})]
+
     def results(self) -> dict:
         with open(os.path.join(self.run_folder(), "results.json"), encoding="utf-8") as f:
             return json.load(f)
@@ -240,7 +244,7 @@ class AtAFailedTest(Base):
         code, text = self.run_cli()
         self.assertEqual(code, 0, text)
         self.assertEqual(self.doctor_lines(text), [])
-        self.assertEqual(self.game.quest.calls, [])
+        self.assertEqual(self.doctor_calls(), [])
         self.assertNotIn("doctor", self.results()["tests"][0])
 
     def test_switched_off_with_no_doctor(self):
@@ -366,7 +370,7 @@ class WhichQuest(Base):
         self.assertTrue(line.startswith("  Quest doctor skipped: "), line)
         self.assertIn("MPM_TQ_Other, MPM_TQ_Quest", line)
         self.assertEqual(self.reports(), [])
-        self.assertEqual(self.game.quest.calls, [])         # the game wasn't asked about either
+        self.assertEqual(self.doctor_calls(), [])         # the game wasn't asked about either
 
     def test_a_mod_without_spriggit_text_skips_silently(self):
         shutil.rmtree(os.path.join(self.mod, "source"))
@@ -449,7 +453,7 @@ class NeverInTheWay(Base):
         self.assertIn("the game stopped answering", text)
         self.assertIn("not run: the game stopped answering in an earlier test", text)
         self.assertEqual(self.doctor_lines(text), [])
-        self.assertEqual(self.game.quest.calls, [])
+        self.assertEqual(self.doctor_calls(), [])
         for test in self.results()["tests"]:
             self.assertNotIn("doctor", test)
 

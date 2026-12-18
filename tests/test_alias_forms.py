@@ -330,7 +330,7 @@ class Running(unittest.TestCase):
             {"tool": "console", "args": {"action": "read", "note": "{sword}"}})     # not a command: left as it is
         self.assertTrue(ok, self.printed)
         self.assertEqual([o for o in self.game.sent("papyrus") if o["function"] == "IsDead"][0]["self"], {"form": SWORD})
-        self.assertEqual(self.game.sent("inspect")[0]["formId"], SWORD)
+        self.assertEqual([o for o in self.game.sent("inspect") if o.get("kind") == "refs"][0]["formId"], SWORD)
         self.assertEqual([o for o in self.game.sent("console") if o.get("action") == "read"][0]["note"], SWORD)
 
     def test_a_snapshot_step(self):

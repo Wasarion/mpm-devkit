@@ -121,7 +121,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
-| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you) |
+| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |
 | have a voice whisper in the player's head, or a dream on a black screen, at a stage | a `(whisper)` or `(dream)` topic in the dialogue text ([how](docs/dialogue.md#whispers-and-dreams)) |

@@ -142,6 +142,12 @@ while the game loads); {"snapshot": "after", "since": "before", "changes": ["sta
 "only": true} reads them again and checks what changed. Both are kept with the test's results. A quest is
 its editor ID, a form ID or an alias from "forms" (also as the key: "quests": {"{quest}": [10, 20]}).
 
+The player dying, and the clock going back (18 Dec, Watch): after each step the kit reads the game clock
+(GameDaysPassed) and whether the player is dead. When the player died, or the clock went back (the game
+quietly loaded an older autosave after a death, as in E3's night test), the test stops and fails with
+"the player died; the game loaded an older autosave (at day 6.88; ...)", never with what a step read from
+the older game. A save the test loads on purpose (its test save, or a "game" "load" step) is not that.
+
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
 its own results; the files a mod's "test_files" lists are put back afterwards (mpm/testfiles.py). Afterwards it reads what the Papyrus log gained during the tests and counts
@@ -260,6 +266,10 @@ class Failed(Exception):
 class Gone(Failed):
     """The game answered earlier in this run and then stopped answering: it may have crashed. The test
     it happens in fails, and the tests after it aren't tried (run_test)."""
+
+
+class Reloaded(Failed):
+    """The player died, or the game clock went back (the game loaded an older autosave): the test stops (Watch)."""
 
 
 def timed_out(error) -> bool:
@@ -1562,6 +1572,70 @@ def god_mode_off(db: DevBench) -> str:
         return f"note: couldn't tell whether god mode is on ({e})"
 
 
+PLAYER = "0x14"
+CLOCK_SLACK = 0.0001        # in days (under 9 game seconds): a reading this much lower isn't the clock going back
+
+
+def _day_text(days: float) -> str:
+    return f"day {days:.2f}"
+
+
+class Watch:
+    """Notices, between a test's steps, when the player died or the game clock went back (18 Dec).
+    In E3's night test (moth-priest-mods PR #93) Jodanya killed the player, who was trespassing after a coc.
+    The game then quietly loaded its newest autosave (the Wait menu makes one: bSaveOnWait=1), hours older,
+    and the test went on reading that older game: its failure blamed her package. So run_test asks the game
+    after each step: the clock (inspect scene's daysPassed: whole days and the part of the day) and whether
+    the player is dead (Actor.IsDead). A clock lower than the last look means an older save was loaded. Then
+    the test stops and fails with that, never with a reading from the older game, and never passes.
+    The clock only moves forward in a test (waits, scenes); a test save loaded by the kit or by a step
+    ("game" "load") starts the watch again (start). A DevBench that can't tell the clock: no watch, as before."""
+
+    def __init__(self, db: DevBench):
+        self.db = db
+        self.days = None        # the clock at the last look; None: not watching
+
+    def _clock(self):
+        try:
+            days = self.db.tool("inspect", {"kind": "scene"}).get("daysPassed")
+        except Gone:
+            raise
+        except Failed:          # one look that didn't work: not a reason to fail the test
+            return None
+        return days if isinstance(days, (int, float)) and not isinstance(days, bool) else None
+
+    def _dead(self) -> bool:
+        try:
+            return _member(self.db, "Actor", "IsDead", PLAYER) is True
+        except Gone:
+            raise
+        except Failed:
+            return False
+
+    def start(self) -> None:
+        """Watches from now on (as a test starts, and after a save was loaded)."""
+        self.days = self._clock()
+
+    def trouble(self) -> str:
+        """Why the test can't go on (the player died, or an older save was loaded), or "" when all is well."""
+        if self.days is None:
+            return ""
+        days = self._clock()
+        dead = self._dead()
+        if days is not None and days < self.days - CLOCK_SLACK:
+            older = f"the game loaded an older autosave (at {_day_text(days)}; the test was at {_day_text(self.days)})"
+            if dead:
+                return f"the player died; {older}"
+            return (f"the game clock went back: {older}. Most likely the player died (killed, or a fall) and "
+                    "the game loaded its newest autosave: the test can't go on in that older game")
+        if dead:
+            return (f"the player died (at {_day_text(days if days is not None else self.days)}): the game will "
+                    "load an older autosave, so the test can't go on")
+        if days is not None:
+            self.days = days
+        return ""
+
+
 def _tidy(db: DevBench) -> None:
     """When a test ends, passed or failed: close the menus it left open (close_menus), and say so."""
     if getattr(db, "gone", ""):     # the game stopped answering: nobody there to ask
@@ -1600,6 +1674,12 @@ def _who_fills(db: DevBench, number: int, step: dict, by_alias: dict, forms: dic
     record.ok("; ".join(said))
 
 
+def _stop_if_died(watch: Watch) -> None:
+    why = watch.trouble()
+    if why:
+        raise Reloaded(why)
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, doctor=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window.
@@ -1617,6 +1697,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
+    watch = Watch(db)   # the player dying, or the game loading an older autosave, stops the test
     try:
         if test.get("save"):
             record.step(f"load the test save {test['save']}")
@@ -1627,6 +1708,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             said = god_mode_off(db)
             if said:
                 print(f"  {said}")
+        watch.start()
         if fixed:
             record.step("find " + ", ".join(fixed))
         for alias, (plugin, object_id) in fixed.items():
@@ -1640,6 +1722,8 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
         if fixed:
             record.ok("found " + ", ".join(f"{a} = {f}" for a, f in forms.items()))
         for number, step in enumerate(test["steps"], 1):
+            if number > 1:
+                _stop_if_died(watch)    # after the step before
             _who_fills(db, number, step, by_alias, forms, out_dir, record)
             record.step(_what(step, forms))
             if "screenshot" in step:
@@ -1694,15 +1778,27 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                     raise Failed(f"{shown}")
                 checked.append(shown)
             record.ok(_what(step, forms) + "".join(f"\n  ok {c}" for c in checked))
+            if step["tool"] == "game" and options.get("action") == "load":
+                watch.start()           # the test loaded a save itself: its clock is the one to watch now
+        _stop_if_died(watch)            # after the last step
     except Failed as e:
+        if not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
+            # A step that failed on a reading from an older game (it loaded while the step waited) fails
+            # for that reason, not for what it read.
+            try:
+                why = watch.trouble()
+            except Gone as gone:
+                why, e = "", gone
+            if why:
+                e = Reloaded(why)
         if listener is not None:
             listener.stop(out_dir)
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
-        if doctor is not None and not isinstance(e, Gone) and not getattr(db, "gone", ""):
+        if doctor is not None and not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
             # The quest doctor, now, while the game is still as the test failed: before the menus are
-            # closed and the next test loads its save. It only reads, says what it found under the
+            # closed and the next test loads its save. Not after a reload (Reloaded): it would read the older game. It only reads, says what it found under the
             # failure, and never raises or changes the result (mpm/doctor_on_failure.py).
             doctor(db, test, out_dir, record, str(e))
         _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation

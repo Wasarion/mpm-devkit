@@ -85,7 +85,9 @@ def mo2_instance(profile="Mod Dev"):
     return mo2sync.Mo2(inst)
 
 
-class Tests(unittest.TestCase):
+class InGame(unittest.TestCase):
+    """A pretend DevBench and a mod "moth" to test: what the tests of mpm test share (also tests/test_death_watch.py)."""
+
     def setUp(self):
         self.fake = FakeDevBench()
         self.addCleanup(self.fake.close)
@@ -113,6 +115,16 @@ class Tests(unittest.TestCase):
                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
                        mock.patch.object(papyrus_log, "log_path", return_value=self.log))
 
+    def with_save_answers(self, menus=None):
+        """The game loads a save and comes back to the world; menus is what menu list answers meanwhile."""
+        self.fake.answers["game"] = lambda body: (200, {"queued": True})
+        self.fake.answers["console"] = lambda body: (200, {"queued": True})
+        menus = list(menus or [])
+        self.fake.answers["menu"] = lambda body: (200, menus.pop(0) if menus and body.get("action") == "list"
+                                                   else {"messageBoxOpen": False, "openMenus": ["HUD Menu"]})
+
+
+class Tests(InGame):
     # --- listing and readiness ---------------------------------------------------------------------
     def test_list_needs_no_game(self):
         code, text = self.run_cli("moth", "--list", url="http://127.0.0.1:9")
@@ -352,14 +364,6 @@ class Tests(unittest.TestCase):
 
     # --- recipes -----------------------------------------------------------------------------------
     # --- starting each test from a save ----------------------------------------------------------
-    def with_save_answers(self, menus=None):
-        """The game loads a save and comes back to the world; menus is what menu list answers meanwhile."""
-        self.fake.answers["game"] = lambda body: (200, {"queued": True})
-        self.fake.answers["console"] = lambda body: (200, {"queued": True})
-        menus = list(menus or [])
-        self.fake.answers["menu"] = lambda body: (200, menus.pop(0) if menus and body.get("action") == "list"
-                                                   else {"messageBoxOpen": False, "openMenus": ["HUD Menu"]})
-
     def test_each_test_starts_from_the_test_save(self):
         # In a new game made with coc, our Run Once quest didn't start again after resetquest
         # (8 Dec): each test loads the same save first, so every test finds the quest as the save has it.

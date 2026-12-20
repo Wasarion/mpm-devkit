@@ -211,6 +211,22 @@ They are left alone, unless you add `--prune` to `--apply`. Then they are moved 
 - Never listed and never moved: MO2's `meta.ini`, the voices (everything under `Sound\Voice\`: stand-in voices stay on the PC, by rule), and what the mod's `mod.json` lists under `"pull"`: `"leave_out"` (above). `deploy` only counts them: "3 file(s) that live in MO2 only".
 - How `deploy` tells the two kinds apart: by git's history, the same way it tells an earlier deploy from a CK save. It doesn't go by the files' dates or by when the last deploy was: git's answer is exact (the very same file or not), and it needs no record of earlier deploys.
 
+## `ck-done`
+
+`py mpm.py ck-done <mod>`, after you saved in the Creation Kit and closed it. It runs the steps we used to do by hand:
+
+1. `next-id` on the plugin in the `[WIP]` mod;
+2. `pull` into the repo (what `mod.json` lists under `"pull": {"leave_out": [...]}` stays out: the CK's silent voice files, say);
+3. `compile` for each script that came in new or changed: the CK writes your user name, PC name and paths into a `.pex`, and this takes them out;
+4. `spriggit save`;
+5. `deploy`, so the compiled scripts are in MO2 too;
+6. `release --check`;
+7. a list of the records that are new, changed or gone since the last commit. **The game's own records are listed apart**: each one should be a change we meant to make.
+
+Each step is one line; a step that fails shows everything it said, and the rest isn't run. It's safe to run again. Nothing is committed.
+
+When several MO2 mods have the plugin, name the one the CK saved in: `--from "[WIP] ..."`. When a script has changes in the repo that aren't committed and MO2 has another version, it stops before changing anything; commit or deploy the script first (`--force` takes MO2's).
+
 ## `build`
 
 ```

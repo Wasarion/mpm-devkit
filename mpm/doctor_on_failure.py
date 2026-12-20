@@ -16,8 +16,8 @@ and keeps the whole report with the test's results:
 Which quest (choose): each quest of the mod that the test names: its editor ID as a word anywhere in the
 test's steps or "forms" (a "stage" step, a "snapshot" step's "quests", a Papyrus call on it, "setstage
 MPM_MQ_Quest 30" in a console command), a scene of the quest named the same way (a "scene" step), or a form
-in "forms" that is the quest's own record. A test that names none gets the mod's only quest with stages, as
-`mpm quest-doctor <mod>` picks it; when that can't be decided, one line says so and the game isn't asked.
+in "forms" that is the quest's own record. A test that names none gets the mod's only quest with stages (or,
+when several have them, the only one with objectives too), as `mpm quest-doctor <mod>` picks it; when that can't be decided, one line says so and the game isn't asked.
 The quests are read from the mod's Spriggit text (<mod>/source/spriggit/<plugin>/), at the run's first
 failed test. A mod without Spriggit text, or with no quest in it, has nothing to ask about: nothing is said.
 

@@ -648,6 +648,18 @@ class Choosing(Base):
         self.assertEqual(code, 0, text)            # only one has stages: that one
         self.assertIn("MPM_TQ_Quest", text)
 
+    def test_a_helper_quest_with_stages_but_no_objectives_is_passed_over(self):
+        """The main quest since F5: Mora's and the whispers' quests have stages, only The Last Dusk has objectives."""
+        def quest(edid, stages, objectives):
+            return quest_doctor.Quest(fk(0x900), edid, "", [], "", "", stages, objectives, {})
+        main, helper = quest("MPM_TQ_Quest", [1], [1]), quest("MPM_TQ_Mora", [1], [])
+        chosen, note = quest_doctor.choose({q.edid: q for q in (helper, main)})
+        self.assertIs(chosen, main)
+        self.assertIn("MPM_TQ_Mora", note)
+        second = quest("MPM_TQ_Second", [1], [1])
+        with self.assertRaises(LookupError):
+            quest_doctor.choose({q.edid: q for q in (helper, main, second)})
+
     def test_an_unknown_quest_is_refused(self):
         code, text = self.run_cli(FakeGame(up=False), "--quest", "MPM_Nope")
         self.assertEqual(code, 2, text)

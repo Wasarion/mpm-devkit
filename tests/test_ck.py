@@ -195,5 +195,101 @@ class Words(Base):
         self.assertEqual(clicks, [(5, 5)])
 
 
+class Box:
+    """An edit box of the CK. busy: it drops the letters that come after one it took, until somebody reads it (a
+    filter box looking up its list)."""
+
+    def __init__(self, busy=0, multiline=False, lag=False):
+        self.text, self.busy, self.dropping, self.multiline, self.keys = "", busy, False, multiline, []
+        self.lag, self.waiting = lag, []
+
+    def letter(self, char):
+        self.keys.append(char)
+        if self.lag:
+            self.waiting.append(char)
+        elif not self.dropping:
+            self.text += char
+            self.dropping = self.busy
+
+    def read(self):
+        """lag: the letters typed wait in line, and one more shows up each time somebody looks."""
+        if self.waiting:
+            self.text += self.waiting.pop(0)
+        self.dropping = self.busy == "always"
+        return self.text.replace("\n", "\r\n")
+
+
+class Typing(Base):
+    def setUp(self):
+        super().setUp()
+        self.box = Box()
+        box = lambda: self.box     # noqa: E731
+
+        def send(event):
+            ki = event.u.ki
+            if ki.dwFlags & 0x0004 and not ki.dwFlags & 0x0002:     # a letter, down
+                box().letter(chr(ki.wScan))
+
+        def tap(vk, mods=()):
+            if vk == ord("A") and mods == ("ctrl",):
+                box().text = ""
+            elif vk == VK["enter"]:
+                box().letter("\n")
+            elif vk == VK["tab"]:
+                box().keys.append("<tab>")
+        VK = {"enter": 13, "tab": 9, "delete": 46}
+        self.ck._in = types.SimpleNamespace(VK=VK, tap=tap, _send=send, INPUT=lambda kind, u: types.SimpleNamespace(u=u),
+                                            _Union=lambda ki: types.SimpleNamespace(ki=ki),
+                                            KEYBDINPUT=lambda vk, scan, flags, t, extra: types.SimpleNamespace(wScan=scan, dwFlags=flags))
+        self.ck._win = types.SimpleNamespace(control_text=lambda h: self.box.read())
+        self.ck._user = types.SimpleNamespace(GetWindowLongW=lambda h, i: 0x4 if self.box.multiline else 0)
+        self.ck._click = lambda h: None
+        self.sleep = mock.patch.object(ck.time, "sleep")
+        self.sleep.start()
+        self.addCleanup(self.sleep.stop)
+
+    def test_dollar_and_every_letter_are_typed_as_letters_whatever_the_keyboard(self):
+        self.ck._type(1, "Game.GetPlayer().AddItem(Gold001, 5) ; $ å")
+        self.assertEqual(self.box.text, "Game.GetPlayer().AddItem(Gold001, 5) ; $ å")
+        self.assertEqual(self.box.keys[-1], "<tab>")
+
+    def test_a_box_that_drops_letters_is_typed_again_one_letter_at_a_time(self):
+        self.box = Box(busy=True)      # the Add Script filter: "MPM_MQ_DocksTellerScript" came out as "MP"
+        with mock.patch.object(ck.time, "monotonic", side_effect=range(10 ** 6)):
+            self.ck._type(1, "MPM_MQ_DocksTellerScript")
+        self.assertEqual(self.box.text, "MPM_MQ_DocksTellerScript")
+
+    def test_letters_that_show_up_late_are_waited_for_not_typed_again(self):
+        """The Add Script filter in the real CK (20 Dec): every letter arrived, seconds later. Typing again gave
+        'MMPPPMMM___'."""
+        self.box = Box(lag=True)
+        with mock.patch.object(ck.time, "monotonic", side_effect=range(10 ** 6)):
+            self.ck._type(1, "MPM_MQ_DocksTellerScript")
+        self.assertEqual(self.box.text, "MPM_MQ_DocksTellerScript")
+        self.assertEqual("".join(k for k in self.box.keys if k != "<tab>"), "MPM_MQ_DocksTellerScript")
+
+    def test_a_box_that_never_takes_the_text_is_a_failure(self):
+        self.box = Box(busy="always")
+        with mock.patch.object(ck.time, "monotonic", side_effect=range(10 ** 6)), \
+                self.assertRaisesRegex(ck.Failed, "typed 'MPM', but the box holds ''"):
+            self.ck._type(1, "MPM")
+
+    def test_a_fragment_keeps_its_lines_and_gets_no_tab(self):
+        self.box = Box(multiline=True)
+        self.ck._type(1, "SetStage(82)\nGetOwningQuest().SetObjectiveDisplayed(82)")
+        self.assertEqual(self.box.text, "SetStage(82)\nGetOwningQuest().SetObjectiveDisplayed(82)")
+        self.assertNotIn("<tab>", self.box.keys)
+
+
+class Controls(Base):
+    def test_a_list_is_found_by_its_kind_when_a_button_has_the_same_number(self):
+        controls = [types.SimpleNamespace(hwnd=1, visible=True, cls="Button", text="Spends Favor Points"),
+                    types.SimpleNamespace(hwnd=2, visible=True, cls="SysListView32", text="")]
+        self.ck._win = types.SimpleNamespace(child_controls=lambda w: controls)
+        self.ck._user = types.SimpleNamespace(GetDlgCtrlID=lambda h: ck.SCRIPTS)
+        self.assertEqual(self.ck._control(0, ck.SCRIPTS), 1)
+        self.assertEqual(self.ck._control(0, ck.SCRIPTS, cls=ck.LIST), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

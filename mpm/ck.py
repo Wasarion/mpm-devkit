@@ -34,6 +34,7 @@ CELL_FILTER, INITIALLY_DISABLED, BOX_ACTIVATION, BOX_SIZE = 2584, 4019, 5741, (2
 BRANCHES = 5338
 OBJECT_TREE, OBJECT_LIST, OBJECT_FILTER = 2093, 1041, 2581
 LONGEST_LINE = 150
+LIST = "SysListView32"
 
 
 class Refused(mo2sync.Refused):
@@ -228,8 +229,11 @@ class Ck:
         self._click_at(handle, (r.left + r.right) // 2, (r.top + r.bottom) // 2)
         time.sleep(0.5)
 
-    def _control(self, window, number, nth=0):
-        found = [c.hwnd for c in self._win.child_controls(window) if c.visible and self._user.GetDlgCtrlID(c.hwnd) == number]
+    def _control(self, window, number, nth=0, cls=""):
+        """A box or list by its number; with cls only of that kind (in Topic Info, 5401 is a list of scripts and
+        also the button "Spends Favor Points")."""
+        found = [c.hwnd for c in self._win.child_controls(window)
+                 if c.visible and self._user.GetDlgCtrlID(c.hwnd) == number and (not cls or c.cls == cls)]
         if len(found) <= nth:
             raise Failed(f"this tab of the window has no box or list number {number}")
         return found[nth]
@@ -240,12 +244,60 @@ class Ck:
             raise Failed(f"no button '{text}' there")
         self._click(found[nth])
 
+    def _key(self, char):
+        """One letter as the letter itself, not as a key of the keyboard: on a Swedish keyboard '$' is AltGr+4,
+        and typing it as a key gave '4'. Windows hands the letter to the box as if typed (so the CK sees the
+        change, unlike text set by message). A new line is the Enter key."""
+        if char == "\n":
+            self._in.tap(self._in.VK["enter"])
+            return
+        if char == "\r":
+            return
+        unicode, up = 0x0004, 0x0002
+        for flags in (unicode, unicode | up):
+            self._in._send(self._in.INPUT(1, self._in._Union(ki=self._in.KEYBDINPUT(0, ord(char), flags, 0, 0))))
+
+    def _holds(self, box):
+        return self._win.control_text(box).replace("\r\n", "\n")
+
     def _type(self, box, text):
-        self._click(box)
-        self._kit._type_into(box, text)
-        got = self._win.control_text(box)
-        if got != text:
-            raise Failed(f"typed '{text[:60]}', but the box holds '{got[:60]}'")
+        """Types into a box and reads it back. The filter of Add Script looks up its list after each letter: the
+        letters typed meanwhile wait in line and show up seconds later (G1 and G2 read 'MP' too early). So it waits
+        until the box holds the text, or stops changing; if a letter is still missing then, it types again, one
+        letter at a time, each one waited for."""
+        want = text.replace("\r\n", "\n")
+        multiline = self._user.GetWindowLongW(box, -16) & 0x4      # ES_MULTILINE: Tab would go into the text
+        for slow in (False, True):
+            self._click(box)
+            self._in.tap(ord("A"), ("ctrl",))
+            self._in.tap(self._in.VK["delete"])
+            for i, char in enumerate(want):
+                self._key(char)
+                time.sleep(0.01)
+                if slow and self._settled(box, want[:i + 1]) == want[:i]:
+                    self._key(char)         # lost: once more
+                    self._settled(box, want[:i + 1])
+            if self._settled(box, want) == want:
+                break
+        else:
+            raise Failed(f"typed '{text[:60]}', but the box holds '{self._holds(box)[:60]}'")
+        if not multiline:
+            self._in.tap(self._in.VK["tab"])
+            time.sleep(0.1)
+
+    def _settled(self, box, want, quiet=1.5, seconds=30.0):
+        """What the box holds once it holds `want`, or once it hasn't changed for `quiet` seconds."""
+        end, last, since = time.monotonic() + seconds, None, time.monotonic()
+        while True:
+            held = self._holds(box)
+            if held == want:
+                return held
+            now = time.monotonic()
+            if held != last:
+                last, since = held, now
+            elif now - since >= quiet or now > end:
+                return held
+            time.sleep(0.1)
 
     def _column(self, lst, column=0):
         return self._kit.remote.lv_column(lst, column)
@@ -608,7 +660,7 @@ class Ck:
         """0 = begin, 1 = end. Compile makes the TIF_ script, and the CK lists it when it's done."""
         self._type(self._control(window, FRAGMENT, which), code)
         self._button(window, "Compile", which)
-        wait_for(lambda: any(s.startswith("TIF_") for s in self._column(self._control(window, SCRIPTS))), 25,
+        wait_for(lambda: any(s.startswith("TIF_") for s in self._column(self._control(window, SCRIPTS, cls=LIST))), 25,
                  f"'{code}' didn't compile")
 
     def _read_info(self, window):
@@ -705,7 +757,7 @@ class Ck:
             self._button(window, "Add")
             chooser = wait_for(lambda: self._kit.window("Add script") or self._kit.window("Add Script"), 10,
                                "the Add Script window didn't open")
-            lst = self._control(chooser, SCRIPTS)
+            lst = self._control(chooser, SCRIPTS, cls=LIST)
             self._type(self._control(chooser, SCRIPT_FILTER), script)
 
             def names():

@@ -100,11 +100,15 @@ class Lines(unittest.TestCase):
         with self.assertRaises(ValueError):
             voice.read_lines(os.path.join(src, "lines.csv"))
 
-    def test_rejects_empty_text_and_duplicates(self):
+    def test_a_line_without_words_is_left_out_and_the_rest_read(self):
+        src, wordless = tempfile.mkdtemp(), []
+        write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleOrc,MPM_MQ_UlpiusGo_000000F1_1,\nMaleNord,B_1,After.\n")
+        lines = voice.read_lines(os.path.join(src, "lines.csv"), wordless)
+        self.assertEqual([x.file for x in lines], ["B_1"])
+        self.assertEqual(wordless, ["MPM_MQ_UlpiusGo_000000F1_1"])
+
+    def test_rejects_duplicates(self):
         src = tempfile.mkdtemp()
-        write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleNord,A_1,\n")
-        with self.assertRaises(ValueError):
-            voice.read_lines(os.path.join(src, "lines.csv"))
         write(os.path.join(src, "lines.csv"), "voicetype,file,text\nMaleNord,A_1,Hi.\nMaleNord,A_1,Again.\n")
         with self.assertRaises(ValueError):
             voice.read_lines(os.path.join(src, "lines.csv"))
@@ -192,6 +196,17 @@ class Command(unittest.TestCase):
         with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
             code = cli.main(["voice", src, "--plugin", "Moth Priest - Follower.esp", "--out", mod])
         self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("1 voice file", buf.getvalue())
+
+    def test_cli_goes_past_a_line_without_words(self):
+        """G2: `mpm voice` stopped at MPM_MQ_UlpiusGo_000000F1_1, so nothing after it was made."""
+        game, mod = fake_game(), tempfile.mkdtemp()
+        src = recordings([("MaleOrc", "MPM_MQ_UlpiusGo_000000F1_1", ""), ("MaleArgonian", "MPM_MQ_Que_MPM_MQ_ScoutsSong_000002D5_1", "The song?")])
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
+            code = cli.main(["voice", src, "--plugin", "Moth Priest - Main Quest.esp", "--out", mod])
+        self.assertEqual(code, 0, buf.getvalue())
+        self.assertIn("left out MPM_MQ_UlpiusGo_000000F1_1: no words", buf.getvalue())
         self.assertIn("1 voice file", buf.getvalue())
 
     def test_cli_without_game(self):

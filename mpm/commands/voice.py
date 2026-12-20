@@ -34,7 +34,10 @@ def run(args, cfg) -> int:
         print("Refused: the game folder isn't known: set game_dir in mpm.local.json (see `mpm doctor`).")
         return 2
     try:
-        lines = voice.read_lines(os.path.join(args.recordings, "lines.csv"))
+        wordless = []
+        lines = voice.read_lines(os.path.join(args.recordings, "lines.csv"), wordless)
+        for name in wordless:
+            print(f"  left out {name}: no words, so no voice file")
         made = voice.make(lines, args.recordings, os.path.abspath(args.out), args.plugin, cfg.game_dir,
                           force=args.force, bitrate=args.bitrate, language=args.language,
                           keep_wav_lip=args.with_wav_lip)

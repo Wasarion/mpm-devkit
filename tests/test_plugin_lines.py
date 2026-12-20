@@ -150,6 +150,47 @@ class Lines(unittest.TestCase):
         self.assertEqual(len(why), 1)
         self.assertIn("no single speaker", why[0].reason)
 
+    def test_a_line_several_people_say_gets_a_file_per_voice_type(self):
+        # G2: GetIsID Scouts OR Neetrenaza OR Stands, all MaleArgonian: one file. Shahvee too: one more, FemaleArgonian
+        self.f = Fixture()
+        write(os.path.join(self.f.data, "Skyrim.esm"),
+              esm(vtyp={0x013ADC: "FemaleYoungEager", 0x13AD8: "MaleArgonian", 0x13AD9: "FemaleArgonian"},
+                  npcs={0x1412E: ("ScoutsManyMarshes", 0x13AD8), 0x1412F: ("Neetrenaza", 0x13AD8),
+                        0x14130: ("StandsInShallows", 0x13AD8), 0x1411A: ("Shahvee", 0x13AD9)}))
+        self.f.topic(0x2D4, "MPM_MQ_ScoutsSong", f"FormKey: {fk(0x2D5)}\nConditions:\n" + getisid("01412E:Skyrim.esm")
+                     + getisid("01412F:Skyrim.esm") + getisid("014130:Skyrim.esm") + "Responses:\n" + response(1, "The song?"), info=0x2D5)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        said = [(x.voice_type, x.speaker) for x in lines if x.text == "The song?"]
+        self.assertEqual(said, [("MaleArgonian", "Neetrenaza / ScoutsManyMarshes / StandsInShallows")])
+        self.f.topic(0x2D4, "MPM_MQ_ScoutsSong", f"FormKey: {fk(0x2D5)}\nConditions:\n" + getisid("01412E:Skyrim.esm")
+                     + getisid("01411A:Skyrim.esm") + "Responses:\n" + response(1, "The song?"), info=0x2D5)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        said = sorted((x.voice_type, x.file) for x in lines if x.text == "The song?")
+        self.assertEqual([v for v, _ in said], ["FemaleArgonian", "MaleArgonian"])
+        self.assertEqual(said[0][1], said[1][1])        # the same file name, in two voice type folders
+        self.assertFalse([s for s in skipped if s.text == "The song?"])
+
+    def test_a_scene_actor_a_script_fills_is_any_of_the_quests_actors(self):
+        # G1, the dock song: Leader (alias 5) is filled by a script from the dockworkers (aliases 1 and 2)
+        self.f.put("Quests/MPM_MQ_DockSong - 0002CE_x.yaml",
+                   f"FormKey: {fk(0x2CE)}\nEditorID: MPM_MQ_DockSong\nAliases:\n- ID: 1\n  Name: Urag\n"
+                   f"  UniqueActor: 013BBB:Skyrim.esm\n  VoiceTypes: Null\n- ID: 2\n  Name: Luna\n  ForcedReference: {fk(0xD64)}\n"
+                   "  VoiceTypes: Null\n- ID: 5\n  Name: Leader\n  Flags:\n  - Optional\n  VoiceTypes: Null\n")
+        self.f.put("Scenes/MPM_MQ_DockSongScene - 0002D0_x.yaml",
+                   f"FormKey: {fk(0x2D0)}\nEditorID: MPM_MQ_DockSongScene\nActions:\n- Name: ''\n  ActorID: 5\n"
+                   f"  Topic: {fk(0x2B0)}\nQuest: {fk(0x2CE)}\n")
+        self.f.topic(0x2B0, None, f"FormKey: {fk(0x2B1)}\nResponses:\n" + response(1, "Haul the line!") + "Speaker: Null\n", info=0x2B1)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        said = sorted((x.voice_type, x.speaker) for x in lines if x.text == "Haul the line!")
+        self.assertEqual(said, [("FemaleYoungEager", "MPM_MQ_Luna"), ("MaleOrc", "UragGroShub")])
+
+    def test_a_line_without_words_gets_no_voice_file(self):
+        self.f.topic(0xF0, "MPM_MQ_UlpiusGo", f"FormKey: {fk(0xF1)}\nConditions:\n" + getisid("013BBB:Skyrim.esm")
+                     + "Responses:\n" + response(1, "''"), info=0xF1)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        self.assertFalse([x for x in lines if x.topic == "MPM_MQ_UlpiusGo"])
+        self.assertIn("no words", [s for s in skipped if s.topic == "MPM_MQ_UlpiusGo"][0].reason)
+
     def test_an_unknown_master_is_said(self):
         self.f.topic(0x30, "MPM_MQ_DexionTalk", f"FormKey: {fk(0x31)}\nConditions:\n" + getisid("0123AB:Dawnguard.esm")
                      + "Responses:\n" + response(1, "An honest hand."), info=0x31)

@@ -45,8 +45,10 @@ def fuz_unpack(data: bytes):
     return data[12:12 + size], data[12 + size:]
 
 
-def read_lines(path: str) -> list:
-    """lines.csv with the columns voicetype, file, text (Excel's CSV works too)."""
+def read_lines(path: str, wordless: list = None) -> list:
+    """lines.csv with the columns voicetype, file, text (Excel's CSV works too). A row with no text is a line
+    without words (MPM_MQ_UlpiusGo, C6): it needs no voice file, so it is left out, and its file name goes into
+    `wordless` when that is given."""
     with open(path, encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         missing = {"voicetype", "file", "text"} - set(reader.fieldnames or [])
@@ -60,7 +62,9 @@ def read_lines(path: str) -> list:
                 if not value or not _SAFE.match(value) or ".." in value:
                     raise ValueError(f"lines.csv row {n}: '{value}' is not a plain {field_name} name")
             if not line.text:
-                raise ValueError(f"lines.csv row {n}: no text for {line.file}")
+                if wordless is not None:
+                    wordless.append(line.file)
+                continue
             key = (line.voicetype.lower(), line.file.lower())
             if key in seen:
                 raise ValueError(f"lines.csv row {n}: {line.voicetype}/{line.file} is listed twice")

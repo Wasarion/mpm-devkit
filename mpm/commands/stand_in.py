@@ -6,8 +6,9 @@ line not recorded yet, into <builds>/<mod>/voice-plugin/<voice type>/<file>.wav,
 them. Then `mpm voice` makes the game's voice files from them, and the game needs a restart to find new
 loose files. For dialogue written as text, `mpm dialogue stand-in` does the same from the text.
 
-Each line's voice type comes from its speaker (mpm/plugin_lines.py); a line with no single speaker (the
-whole town's) is skipped and listed. A recording is never replaced (mpm/stand_in.py).
+Each line's voice type comes from its speakers (mpm/plugin_lines.py): a line several people can say gets a
+file for each of their voice types. A line with no known speaker (the whole town's) or without words is
+skipped and listed. A recording is never replaced (mpm/stand_in.py).
 """
 import os
 

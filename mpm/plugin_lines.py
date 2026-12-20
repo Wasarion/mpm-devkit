@@ -7,10 +7,14 @@ hand; this does what it did, and finds the voice types itself.
 
 Who says a line (the first that applies):
 1. its Speaker (a scene line can name one: Velenne's lines, B5);
-2. one GetIsID condition that must be true (== 1): the NPC it names (Luna's motto; a vanilla scholar);
+2. its GetIsID conditions that must be true (== 1): the NPCs they name (Luna's motto; a vanilla scholar;
+   "Scouts OR Neetrenaza OR Stands", G2);
 3. the scene that says its topic: the action's actor is a quest alias, filled by a forced reference or a
-   unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Ulpius, C6).
-A line with none of these (anyone in a faction, the town's line) has no single speaker: it's skipped,
+   unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Ulpius, C6). An alias
+   that a script fills while the game runs (the dock song's Leader, G1) can be any of the quest's other
+   actors: then every alias of the quest that is filled with an NPC is a speaker.
+A line that several people say gets a voice file for each of their voice types (once for all who share
+one). A line with none of these (anyone in a faction, the town's line) has no single speaker: it's skipped,
 and says so. The speaker's voice type is their NPC's Voice. Records of our plugin come from its text;
 a vanilla NPC or voice type is read from its master in the game's Data folder (only the NPC_ and VTYP
 groups, by seeking past the others).
@@ -288,27 +292,50 @@ def lines(folder: str, data_dir: str = "") -> tuple:
             responses = _responses(info)
             if not key or key[1] != text.plugin or not responses:
                 continue
-            speaker = (_top(info).get("Speaker") or "Null").strip()
-            if speaker == "Null":
-                by_condition = sorted(set(_speakers_by_condition(info)))
-                if len(by_condition) == 1:
-                    speaker = by_condition[0]
-                elif len(by_condition) > 1:
-                    speaker = None
-                    why = "its conditions name several speakers: " + ", ".join(by_condition)
-                elif topic_key in text.scene_actor:
-                    scene_quest, actor = text.scene_actor[topic_key]
-                    fill = text.quests.get(scene_quest, ("", {}))[1].get(actor)
-                    speaker = text.placed.get(fill, fill) if fill and fill != "Null" else None
-                    why = f"the scene's actor (alias {actor}) has no forced reference, unique actor or created reference"
+            wordless = [n for n, t in responses if not t.strip()]
+            if wordless:        # a line without words (MPM_MQ_UlpiusGo, C6) needs no voice file
+                skipped += [Skipped(topic_edid, info_key, "", f"response {n} has no words, so it needs no voice file")
+                            for n in wordless]
+                responses = [(n, t) for n, t in responses if t.strip()]
+                if not responses:
+                    continue
+            speakers, why = _speakers(text, info, topic_key)
+            voices, unknown = {}, []
+            for speaker in speakers:
+                name, vt = voice_of(speaker)
+                if name:
+                    voices.setdefault(vt, []).append(name)
                 else:
-                    speaker = None
-                    why = "no single speaker (no Speaker, no GetIsID, no scene): a line for many, e.g. a whole town"
-            name, vt = voice_of(speaker) if speaker else (None, why)
-            if not name:
-                skipped += [Skipped(topic_edid, info_key, t, vt) for _, t in responses]
+                    unknown.append(vt)
+            if not voices:
+                skipped += [Skipped(topic_edid, info_key, t, "; ".join(unknown) or why) for _, t in responses]
                 continue
-            for n, t in responses:
-                out.append(dialogue_voice.VoiceLine(name, vt, dialogue_voice.file_name(quest_edid, topic_edid, key[0], n),
-                                                    t, "", topic_edid, "", info_key))
+            if unknown:
+                skipped.append(Skipped(topic_edid, info_key, responses[0][1], "voiced for the others, but " + "; ".join(unknown)))
+            for vt, names in sorted(voices.items()):
+                for n, t in responses:
+                    out.append(dialogue_voice.VoiceLine(" / ".join(sorted(set(names))), vt,
+                                                        dialogue_voice.file_name(quest_edid, topic_edid, key[0], n),
+                                                        t, "", topic_edid, "", info_key))
     return out, skipped
+
+
+def _speakers(text: "PluginText", info: str, topic_key: str) -> tuple:
+    """([speaker FormKey], why none) for one line, by the rules at the top."""
+    speaker = (_top(info).get("Speaker") or "Null").strip()
+    if speaker != "Null":
+        return [speaker], ""
+    by_condition = sorted(set(_speakers_by_condition(info)))
+    if by_condition:
+        return by_condition, ""
+    if topic_key in text.scene_actor:
+        scene_quest, actor = text.scene_actor[topic_key]
+        aliases = text.quests.get(scene_quest, ("", {}))[1]
+        fill = aliases.get(actor)
+        if fill and fill != "Null":
+            return [text.placed.get(fill, fill)], ""
+        cast = [text.placed.get(f, f) for a, f in sorted(aliases.items()) if f and f != "Null"]
+        if cast:        # filled by a script while the game runs: by one of the quest's actors
+            return cast, ""
+        return [], f"the scene's actor (alias {actor}) has no forced reference, unique actor or created reference"
+    return [], "no single speaker (no Speaker, no GetIsID, no scene): a line for many, e.g. a whole town"

@@ -221,7 +221,7 @@ They are left alone, unless you add `--prune` to `--apply`. Then they are moved 
 4. `spriggit save`;
 5. `deploy`, so the compiled scripts are in MO2 too;
 6. `release --check`;
-7. a list of the records that are new, changed or gone since the last commit. **The game's own records are listed apart**: each one should be a change we meant to make.
+7. a list of the records that are new, changed or gone since the last commit. **The game's own records are listed apart**: each one should be a change we meant to make. The CK also rewrites records nobody touched on every save (regions in another order, noise in unused bits); those are only counted, so they don't hide the real changes.
 
 Each step is one line; a step that fails shows everything it said, and the rest isn't run. It's safe to run again. Nothing is committed.
 

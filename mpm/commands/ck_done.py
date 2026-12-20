@@ -8,6 +8,8 @@ Everything that comes after saving in the Creation Kit, in the right order, with
 5. deploy: the compiled scripts back into MO2, so the game has what the repo has;
 6. release --check;
 7. what changed: each record that is new, changed or gone since the last commit, the game's own records apart.
+   Every save of the CK also rewrites records nobody touched (lists in another order, noise in unused bits): those are
+   only counted.
 It stops at the first step that fails and shows everything that step said. Nothing is committed.
 
 The scripts' source in the repo is never lost: when one has changes that aren't committed and MO2 has another
@@ -19,6 +21,7 @@ import argparse
 import contextlib
 import io
 import os
+import re
 
 from .. import mo2sync, release
 from . import compile as compile_command
@@ -34,6 +37,9 @@ def add_arguments(p):
     p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     p.add_argument("--from", dest="source", metavar="MO2_MOD", help="the MO2 mod the CK saved in (default: the one in Mod Dev with its plugin)")
     p.add_argument("--force", action="store_true", help="also replace scripts in the repo with changes that aren't committed")
+
+
+REWRITTEN = "rewritten"     # by the CK, with nothing changed in it
 
 
 class Stopped(Exception):
@@ -62,6 +68,41 @@ def changed_scripts(folder: str, items) -> list:
             if n.lower().endswith(".psc") and n[:-4].lower() in names]
 
 
+SHUFFLED = re.compile(r"^( *)(Regions|LocationRefTypeReferencesStatic):$")
+CELL_FLAGS = re.compile(r"^( +Flags: )(\d+)$")
+
+
+def settled(text: str) -> list:
+    """A record's text without what the CK changes on every save (seen 20 Dec 2026, saving with nothing changed): the
+    order of a cell's regions and of a location's references, and the bits of a cell's land flags that mean nothing (only
+    the lowest four hide a quarter of the land). The order of other lists, like conditions, does mean something."""
+    lines, out, i = text.splitlines(), [], 0
+    while i < len(lines):
+        line, i = lines[i], i + 1
+        flags = CELL_FLAGS.match(line)
+        if flags and out and out[-1].strip().startswith(("Grid:", "Point: ")):
+            line = flags.group(1) + str(int(flags.group(2)) & 0xF)
+        out.append(line)
+        head = SHUFFLED.match(line)
+        if head:
+            entries = []
+            while i < len(lines) and lines[i].startswith((head.group(1) + "- ", head.group(1) + "  ")):
+                if lines[i].startswith(head.group(1) + "- "):
+                    entries.append([])
+                entries[-1].append(lines[i])
+                i += 1
+            out.extend(line for entry in sorted(entries) for line in entry)
+    return out
+
+
+def _only_rewritten(repo: str, path: str) -> bool:
+    old = release.run_git(repo, "show", f"HEAD:{path}")
+    if old is None:
+        return False
+    with open(os.path.join(repo, *path.split("/")), encoding="utf-8") as f:
+        return settled(old.decode("utf-8", "replace")) == settled(f.read())
+
+
 def records_changed(repo: str, mod: str, plugins: list) -> list:
     """(new/changed/gone, the record as its file is called, is it our own?) since the last commit, from git."""
     base = f"{mod}/source/spriggit/"
@@ -75,12 +116,16 @@ def records_changed(repo: str, mod: str, plugins: list) -> list:
             continue
         rel = rel[:-len("/RecordData.yaml")] if rel.endswith("/RecordData.yaml") else rel[:-len(".yaml")]
         word = "new" if code in ("??", "A ", "AM") else "gone" if "D" in code else "changed"
+        if word == "changed" and _only_rewritten(repo, path):
+            word = REWRITTEN
         ours = any(rel.lower().endswith("_" + p.lower()) for p in plugins)
         found.append((word, rel, ours))
     return sorted(found)
 
 
 def report(changes: list) -> None:
+    rewritten = sum(1 for word, _, _ in changes if word == REWRITTEN)
+    changes = [c for c in changes if c[0] != REWRITTEN]
     for ours, title in ((True, "Our records"), (False, "The game's own records (check that each one is meant)")):
         these = [(word, rel) for word, rel, mine in changes if mine == ours]
         if these:
@@ -92,6 +137,8 @@ def report(changes: list) -> None:
                 print(f"  ... and {len(these) - MOST} more (git status)")
     if not changes:
         print("No record changed since the last commit.")
+    if rewritten:
+        print(f"{rewritten} more record(s) only look different: the CK writes some lists in another order on every save.")
 
 
 def run(args, cfg) -> int:

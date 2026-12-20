@@ -63,6 +63,23 @@ class CkDone(unittest.TestCase):
         self.assertIn("new      Cells/1/House - 016787_Skyrim.esm", game)
         self.assertNotIn("House", own)
 
+    def test_what_the_ck_rewrites_on_every_save_is_only_counted(self):
+        cell = "Grid:\n  Point: -4, -24\n  Flags: %d\nRegions:\n%sLocation: 1\nConditions:\n%s"
+        path = os.path.join(self.text, "Cells", "Marsh - 009CBE_Skyrim.esm.yaml")
+        write(path, cell % (1195617536, "- A\n- B\n", "- X\n- Y\n"))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "cell")
+
+        def changes(text):
+            write(path, text)
+            return [word for word, _, _ in ck_done.records_changed(self.repo, "book", [ESP])]
+        self.assertEqual(changes(cell % (1195371008, "- B\n- A\n", "- X\n- Y\n")), ["rewritten"])
+        nested = "TopCell:\n  Grid:\n    Flags: %d\n  Regions:\n%s  Persistent: 1\n"
+        self.assertEqual(ck_done.settled(nested % (1210011904, "  - A\n  - B\n")), ck_done.settled(nested % (1210013952, "  - B\n  - A\n")))
+        for real in (cell % (1195371009, "- A\n- B\n", "- X\n- Y\n"),        # a quarter of the land is hidden
+                     cell % (1195617536, "- A\n- C\n", "- X\n- Y\n"), cell % (1195617536, "- A\n- B\n", "- Y\n- X\n")):
+            self.assertEqual(changes(real), ["changed"])
+
     def test_a_script_changed_in_the_repo_and_not_committed_is_never_lost(self):
         psc = os.path.join(self.repo, "book", "mod", *PSC.split("/"))
         write(psc, b"Scriptname MPM_BookScript\n; new work\n")

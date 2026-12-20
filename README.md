@@ -131,6 +131,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |
 | run xEdit's error check on our plugin | `py mpm.py xedit check_errors "<plugin>"` (MO2 may stay open on Mod Dev) |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
+| look up a record: what it is, who uses it, where it stands, who says a line | `py mpm.py find <name, words or form ID>` (add `--uses` or `--placed`; `--near X,Y` for a place) |
 | look at a vanilla file for reference | `py mpm.py vanilla "<pattern>" --list` |
 
 Each command's details are in [docs/commands.md](docs/commands.md). Commands that change files show what they'd do first: they change things only with `--apply` (or as their help says), and never replace a file without `--force`.
@@ -197,6 +198,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`voice`](docs/commands.md#voice) | Turns recorded lines (.wav) into the game's voice files with lip sync (.fuz) | on the PC with the Creation Kit |
 | [`spriggit`](docs/commands.md#spriggit) | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | [`vanilla`](docs/commands.md#vanilla) | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
+| [`find`](docs/commands.md#find) | Looks up a record of the game or of our mods in their Spriggit text: short, with a name after each form ID; who uses it, where it stands, what is near a point | where the vanilla Spriggit text is |
 | [`next-id`](docs/commands.md#next-id) | Sets a plugin header's next object ID to its newest record + 1, after the Creation Kit reset it | anywhere |
 | [`xedit`](docs/commands.md#xedit) | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | [`papyrus-log`](docs/commands.md#papyrus-log) | Turns Papyrus logging on or off, and shows our mods' lines from the log | on the PC, MO2's Mod Dev profile |

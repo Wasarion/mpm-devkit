@@ -349,6 +349,27 @@ Commit the text with the plugin: the pull request then shows exactly which recor
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: with Spriggit 0.41, a plugin rebuilt from its text has the same records and values, but a book's text gets Windows line breaks, some fields come out in another order, and the header's record count changes.
 
+## `find`
+
+`py mpm.py find <text>` looks a record up in the game's own plugins and in ours, and answers in a few lines. It is made to be read by a Claude session: one language, no version numbers, face shapes or skill tables, and a name after each form ID (`Voice: 013AEE:Skyrim.esm (MaleArgonian)`).
+
+| Ask | What you get |
+|---|---|
+| `find ScoutsManyMarshes` | the record |
+| `find 01B140` or `find 01B140:Skyrim.esm` | the same by form ID; a placed reference too |
+| `find "swamp-folk"` | by its name in the game, or by words someone says |
+| `find Windhelm --type Packages` | only one type, called as Spriggit's folders are |
+| `find ScoutsManyMarshes --uses` | the records that name it |
+| `find CommonShelf01 --placed` | where it stands |
+| `find --near 140269,34150 --within 300` | what stands around a point in Tamriel; `--in <cell>` for a house or another worldspace. Write `--near=-13595,7200` when the first number is negative |
+| `--all` | every line as it is |
+
+Several matches give a list of at most 30 (`--limit`). A record that another plugin changes too (USSEP) is shown once per plugin.
+
+**The text it reads:** the vanilla plugins in `<builds>/vanilla-reference/spriggit/<plugin>/` (made once each with `py mpm.py spriggit to-text`; they are Bethesda's, so they stay on the PC), and the Spriggit text of each of our mods. The first run reads it all into one file, `<builds>/records.sqlite` (about a minute for the game, its DLC and USSEP); after that an answer takes about a second, and only a mod that changed is read again. If you delete the file, the next run makes it again.
+
+**Whose mods?** A plain mod name (`main-quest`), here and in every other command, means the worktree of the mods repo you stand in, when you stand in one; else `mods_repo` from the settings.
+
 ## `vanilla`
 
 ```
@@ -652,7 +673,7 @@ Supper at Solvig's, with these steps:
 
 What keeps it safe: it runs only when MO2 has the Mod Dev profile open (asked of MO2 itself while it runs, see [MO2 while it runs](#mo2-while-it-runs)) and a save is loaded. It never saves the game (a test that would save or delete a save is refused), so what the tests change stays in that game session. It changes no files except its own results, and the files in `"test_files"` are put back afterwards. Settings: `"devbench"` (another address) and `"screenshots"` (where the game writes screenshots, when the Mod Dev profile's `Skyrim.ini` doesn't say).
 
-**The quest doctor at a failed test** (`mpm/doctor_on_failure.py`). When a test fails, `mpm test` asks the [quest doctor](#quest-doctor) by itself, at that moment: before it closes the menus the test left open and before the next test loads its save, so the game is still as it failed. Under the test's `FAILED:` line it prints what the doctor found wrong, most likely first (the first five, and how many more there are), and the full path of the whole report: `quest doctor <quest>.txt` in that test's results folder, next to its screenshots and snapshots (what the console answered to `sqv` goes there too, as `sqv <quest>.txt`). The studio's Tests panel shows the same lines under the failed test (they are in the run's `results.json`, with the report's name and the findings). Which quest: each quest of the mod that the test names: its editor ID anywhere in the test's steps or `"forms"` (a `stage` step, a `snapshot` step's `"quests"`, a Papyrus call on it, `setstage MPM_MQ_Quest 30` in a console command), a scene of the quest (a `scene` step), or a form in `"forms"` that is the quest itself. A test that names none gets the mod's only quest with stages, as `quest-doctor <mod>` picks it; when that can't be decided, one line says so (`Quest doctor skipped: ...`). A mod whose plugin isn't in the repo as Spriggit text, or has no quest, gets nothing, silently. It only reads, like the command, and none of its calls waits at the safety gate, also with a conversation open; a call that would act is refused before it is sent. It never changes a test's result or the exit code: anything that goes wrong in it is one line, `The quest doctor couldn't run: ...`, and it stops after 15 s for one failed test (5 s for one question to the game; the report takes about 3 s). It isn't asked when the game has stopped answering, nor for the tests marked "not run" after that. `py mpm.py test <mod> --no-doctor` switches it off. `test-save` doesn't use it.
+**The quest doctor at a failed test** (`mpm/doctor_on_failure.py`). When a test fails, `mpm test` asks the [quest doctor](#quest-doctor) by itself, at that moment: before it closes the menus the test left open and before the next test loads its save, so the game is still as it failed. Under the test's `FAILED:` line it prints what the doctor found wrong, most likely first (the first five, and how many more there are), and the full path of the whole report: `quest doctor <quest>.txt` in that test's results folder, next to its screenshots and snapshots (what the console answered to `sqv` goes there too, as `sqv <quest>.txt`). The studio's Tests panel shows the same lines under the failed test (they are in the run's `results.json`, with the report's name and the findings). Which quest: each quest of the mod that the test names: its editor ID anywhere in the test's steps or `"forms"` (a `stage` step, a `snapshot` step's `"quests"`, a Papyrus call on it, `setstage MPM_MQ_Quest 30` in a console command), a scene of the quest (a `scene` step), or a form in `"forms"` that is the quest itself. A test that names none gets the mod's only quest with stages (or, when several have them, the only one with objectives too), as `quest-doctor <mod>` picks it; when that can't be decided, one line says so (`Quest doctor skipped: ...`). A mod whose plugin isn't in the repo as Spriggit text, or has no quest, gets nothing, silently. It only reads, like the command, and none of its calls waits at the safety gate, also with a conversation open; a call that would act is refused before it is sent. It never changes a test's result or the exit code: anything that goes wrong in it is one line, `The quest doctor couldn't run: ...`, and it stops after 15 s for one failed test (5 s for one question to the game; the report takes about 3 s). It isn't asked when the game has stopped answering, nor for the tests marked "not run" after that. `py mpm.py test <mod> --no-doctor` switches it off. `test-save` doesn't use it.
 
 **The safety gate** (`mpm/gate.py`, for `test` and `test-save`). A console command or a key press that lands while a save loads, behind an open menu or in a kill move can wedge the game, or go nowhere. So before each call that **acts** on the game (console commands, `moveto`, `setstage`, passing time, activating someone, opening a book, saving), the kit looks first, and waits while:
 

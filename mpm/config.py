@@ -92,6 +92,7 @@ class Config:
     kit_repo: str = ""      # a clone of mpm-devkit, so mpm ready can tell if this copy is up to date
     papyrus_compiler: str = ""  # PapyrusCompiler.exe; "" = the game folder's "Papyrus Compiler"
     papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
+    agent_creation_kit: str = ""    # AgentCreationKit's folder, for mpm ck
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     lock_dir: str = ""      # the lock's folder for the whole PC; "" = %USERPROFILE%\.mpm-devkit\lock (mpm/lock.py)
     game_executable: str = "SKSE"   # the game's entry in MO2's list of executables, for mpm game start
@@ -178,6 +179,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         kit_repo=data.get("kit_repo", ""),
         papyrus_compiler=data.get("papyrus_compiler", ""),
         papyrus_imports=[p for p in data.get("papyrus_imports", []) if p],
+        agent_creation_kit=data.get("agent_creation_kit", ""),
         texconv=data.get("texconv", ""),
         lock_dir=env.get("MPM_LOCK_DIR") or data.get("lock_dir", ""),
         game_executable=data.get("game_executable") or "SKSE",

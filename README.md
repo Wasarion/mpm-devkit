@@ -119,6 +119,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | turn pictures into game textures (.dds) | `py mpm.py textures <pictures> --out <folder>` |
 | check a texture: size, format, video memory, other mods' copies | `py mpm.py dds <textures or folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
+| build in the Creation Kit by script instead of by mouse (MO2 open on Mod Dev) | `py mpm.py ck --start "<our plugin>"`, then `py mpm.py ck <script>` (`--words` lists what it can say), then `py mpm.py ck --stop` |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
@@ -210,6 +211,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 
 | Command | What it does | Runs where |
 |---|---|---|
+| [`ck`](docs/commands.md#ck) | Drives the open Creation Kit with a short script (stages, dialogue, conditions, references), and opens and closes it under the lock | on the PC, MO2 open on the Mod Dev profile; needs [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) |
 | [`game`](docs/commands.md#game) | Starts the game for a test session through the open MO2 and waits for the main menu, quits it again (nothing is saved), and takes and releases the lock along the way | on the PC, MO2 open on the Mod Dev profile |
 | [`test`](docs/commands.md#test) | Runs a mod's tests (in its `mod.json`, and one per line of its dialogue text) in the running game, through DevBench | on the PC, the game running from MO2's Mod Dev profile |
 | [`live`](docs/commands.md#live) | Runs a short script against the running game: load, go, look, ask, take pictures, in one command. Nothing can save | on the PC, the game running from MO2's Mod Dev profile |
@@ -255,7 +257,7 @@ The safety gate before `mpm test` acts on the game (`mpm/gate.py`: wait while a 
 
 The guard on the files a test changes (`mpm/testfiles.py`: back them up when a test starts, put them back three-way when it ends so other sessions' edits are kept, never a save) follows the ideas of the `--test-file`/`--game-file` backup and restore in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License), written again in our own code.
 
-`mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice.
+`mpm xedit` follows the design of AgentCreationKit too: its xEdit runner, the dialog allowlist and its rule format, DONE.txt and the Messages pane. `mpm/win32.py` and `mpm/xedit_scripts/check_errors.pas` are ported from it, with its MIT notice. `mpm ck` uses AgentCreationKit itself, as a separate program on the PC, to read the Creation Kit's windows and place references.
 
 Game snapshots (`mpm snapshot`, the `snapshot` test step, `mpm/snapshot.py`) follow the ideas of `game_snapshot.py` in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License): a snapshot before and after, refused while a save loads, and a comparison that ignores what always changes. Written again for the kit; no code was copied.
 

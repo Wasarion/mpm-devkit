@@ -37,10 +37,12 @@ FINE = {"tool": "wait", "args": {"ms": 10}, "expect": {"completed": True}}
 FAILS = {"name": "the dusk scene", "steps": [STUCK]}
 PASSES = {"name": "a pause", "steps": [FINE]}
 
-# A second quest with stages, so "the mod's only quest with stages" can't be decided.
+# A second quest with stages and objectives, so the mod's quest can't be decided.
 OTHER_STAGED = f"""FormKey: {fk(0x900)}
 EditorID: MPM_TQ_Other
 Stages:
+- Index: 10
+Objectives:
 - Index: 10
 """
 
@@ -495,7 +497,7 @@ class RealMods(unittest.TestCase):
         test = {"name": "t", "steps": [{"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 30"}},
                                        {"talk": "MPM_MQ_LunaRef"}]}
         self.assertEqual([q.edid for q in doctor_on_failure.named(test, quests)], ["MPM_MQ_Quest"])
-        # a test that names none (only dialogue steps) gets the only quest with stages
+        # a test that names none (only dialogue steps) gets the only quest with stages and objectives
         chosen, why_not = doctor_on_failure.choose({"name": "t", "steps": [{"talk": "MPM_MQ_LunaRef"}]}, quests)
         self.assertEqual(([q.edid for q in chosen], why_not), (["MPM_MQ_Quest"], ""))
 

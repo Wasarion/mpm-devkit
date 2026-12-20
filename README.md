@@ -120,6 +120,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | check a texture: size, format, video memory, other mods' copies | `py mpm.py dds <textures or folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
+| do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
 | test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
@@ -188,6 +189,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 |---|---|---|
 | [`deploy`](docs/commands.md#deploy-and-pull) | Copies a mod from the repo into its `[WIP]` mod in MO2, to try it | on the PC, MO2's Mod Dev profile |
 | [`pull`](docs/commands.md#deploy-and-pull) | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
+| [`ck-done`](docs/commands.md#ck-done) | Everything that comes after saving in the Creation Kit, in the right order, with one short report | on the PC, MO2's Mod Dev profile; game and Creation Kit closed |
 | [`build`](docs/commands.md#build) | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
 | [`compile`](docs/commands.md#compile) | Compiles Papyrus scripts (.psc to .pex) with the Creation Kit's compiler, and takes your user name, PC name and paths out of them | on the PC with the Creation Kit |
 | [`textures`](docs/commands.md#textures) | Turns pictures (PNG...) into game textures (.dds) with texconv | on the PC with xEdit (texconv comes with it) |

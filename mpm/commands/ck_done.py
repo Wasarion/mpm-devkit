@@ -1,6 +1,10 @@
 """mpm ck-done <mod> [--from "[WIP] ..."] [--force] [--keep-scripts]
 
 Everything that comes after saving in the Creation Kit, in the right order, with one short report:
+0. before anything: a light plugin with new records outside its range means Compact Active File Form IDs was forgotten
+   (the CK numbered them like 0x5E82). Then it stops, says how to compact, and changes nothing;
+   then the fragment scripts (TIF_, QF_, SF_, PF_...) the plugin names that the CK wrote into the mod "ck_output"
+   instead of the [WIP] mod (it does so after compacting, which renames them) are copied into the [WIP] mod;
 1. next-id: the plugin header's next object ID, which the CK resets when it saves;
 2. pull: the CK's work from the [WIP] mod in MO2 into the repo;
 3. compile: each script that changed is compiled again, which takes the paths and names the CK wrote out of it;
@@ -22,8 +26,9 @@ import contextlib
 import io
 import os
 import re
+import shutil
 
-from .. import mo2sync, release
+from .. import mo2sync, plugin, release
 from . import compile as compile_command
 from . import deploy, next_id, pull, spriggit
 from . import release as release_command
@@ -31,6 +36,8 @@ from . import release as release_command
 NAME = "ck-done"
 HELP = "after saving in the Creation Kit: next-id, pull, compile, spriggit save, deploy and release --check, in one go"
 MOST = 40       # records shown in each list
+CK_OUTPUT = "ck_output"     # the MO2 mod the CK writes its compiled fragments and FaceGen into
+FRAGMENT = re.compile(r"^(TIF|QF|SF|PF|PRKF|SCEN)_\w+$", re.I)    # the names the CK gives its fragment scripts
 
 
 def add_arguments(p):
@@ -57,6 +64,75 @@ def _step(title: str, command, cfg, **options) -> str:
         raise Stopped(title)
     print(f"  {title}: done")
     return text
+
+
+def not_compacted(path: str) -> str:
+    """What to do, when a light plugin has new records outside its range: the CK wasn't told to compact."""
+    try:
+        with open(path, "rb") as f:
+            info = plugin.read(f.read())
+    except (OSError, ValueError):
+        return ""
+    first, last = plugin.light_range(info)
+    outside = sorted(i for i in info.own_ids if not first <= i <= last)
+    if not info.light or not outside:
+        return ""
+    shown = ", ".join(f"0x{i:X}" for i in outside[:5]) + (" ..." if len(outside) > 5 else "")
+    return (f"{os.path.basename(path)} has {len(outside)} new record(s) outside the light range ({shown}): the form IDs "
+            "weren't compacted. Open the CK on the plugin again, File > Compact Active File Form IDs (yes), close its Done "
+            "box, File > Save, close the CK, and run ck-done again (it brings the renamed fragment scripts along).")
+
+
+def _script_names(folder: str) -> dict:
+    """{lowercase name: (.psc path, .pex path or None)} of the fragment scripts in an MO2 mod."""
+    found = {}
+    sources = os.path.join(folder, "Source", "Scripts")
+    for n in sorted(os.listdir(sources)) if os.path.isdir(sources) else []:
+        name, ext = os.path.splitext(n)
+        if ext.lower() == ".psc" and FRAGMENT.match(name):
+            pex = os.path.join(folder, "Scripts", name + ".pex")
+            found[name.lower()] = (os.path.join(sources, n), pex if os.path.isfile(pex) else None)
+    return found
+
+
+def fragments_from_ck_output(m, source: str, plugins: list) -> list:
+    """Copies into the [WIP] mod each fragment script that the plugin names, that is in ck_output and that the [WIP] mod
+    has not (or has older). Returns their names."""
+    output, wip = m.mod_dir(CK_OUTPUT), m.mod_dir(source)
+    if not os.path.isdir(output):
+        return []
+    named = b""
+    for name in plugins:
+        path = os.path.join(wip, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                named += f.read().lower()
+    copied = []
+    for key, (psc, pex) in _script_names(output).items():
+        if key.encode("ascii", "replace") not in named:
+            continue
+        for path, part in ((psc, ("Source", "Scripts")), (pex, ("Scripts",))):
+            if path is None:
+                continue
+            target = os.path.join(wip, *part, os.path.basename(path))
+            if not os.path.isfile(target) or os.path.getmtime(target) < os.path.getmtime(path):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copy2(path, target)
+                if path == psc:
+                    copied.append(os.path.splitext(os.path.basename(psc))[0])
+    return copied
+
+
+def unused_fragments(folder: str, plugins: list) -> list:
+    """The fragment scripts in the repo that the plugin doesn't name any more (renamed by compacting): to delete."""
+    named = b""
+    for name in plugins:
+        path = os.path.join(folder, "mod", name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                named += f.read().lower()
+    return [os.path.splitext(os.path.basename(psc))[0] for key, (psc, _) in _script_names(os.path.join(folder, "mod")).items()
+            if key.encode("ascii", "replace") not in named]
 
 
 def changed_scripts(folder: str, items) -> list:
@@ -151,6 +227,10 @@ def run(args, cfg) -> int:
         m = mo2sync.instance_mo2(cfg)
         plugins = mo2sync.plugins_of(os.path.join(folder, "mod"))
         source = mo2sync.pick_target(m, plugins, args.source or cfg.mo2_mods.get(mod))
+        for name in plugins:
+            why = not_compacted(os.path.join(m.mod_dir(source), name))
+            if why:
+                raise mo2sync.Refused(why)
         items = mo2sync.pull_plan(repo, mod, m.mod_dir(source))
         dirty = [i.rel for i in items if i.action == "replace" and i.rel.lower().endswith(".psc") and mo2sync._uncommitted(repo, i.dst)]
         if dirty and not args.force:
@@ -160,13 +240,22 @@ def run(args, cfg) -> int:
         print(f"Refused: {e}")
         return 2
     print(f"{mod}: the Creation Kit's work from {source}")
-    scripts = changed_scripts(folder, items)
+    brought = fragments_from_ck_output(m, source, plugins)
+    if brought:
+        print(f"  {len(brought)} fragment script(s) from {CK_OUTPUT} into {source}: {', '.join(brought)}")
+        items = mo2sync.pull_plan(repo, mod, m.mod_dir(source))
+        dirty = [i.rel for i in items if i.action == "replace" and i.rel.lower().endswith(".psc") and mo2sync._uncommitted(repo, i.dst)]
+        if dirty and not args.force:
+            print("Refused: these scripts have changes in the repo that aren't committed, and the CK made another version: "
+                  + ", ".join(dirty) + ". Commit them first, or --force to take the CK's.")
+            return 2
     try:
         for name in plugins:
             path = os.path.join(m.mod_dir(source), name)
             if os.path.isfile(path):
                 _step(f"next-id {name}", next_id, cfg, plugin=path, apply=True, out=None, force=False)
         _step("pull", pull, cfg, mod=folder, source=source, apply=True, force=True)
+        scripts = changed_scripts(folder, items)     # after pull: a new script is only in the repo from now on
         if scripts:
             _step(f"compile {len(scripts)} script(s)", compile_command, cfg, sources=scripts, force=True,
                   out=os.path.join(folder, "mod", "Scripts"))
@@ -178,5 +267,9 @@ def run(args, cfg) -> int:
         return 1
     print("\n".join(line for line in check.splitlines() if "WARNING" in line or "error(s)" in line))
     report(records_changed(repo, mod, plugins))
+    unused = unused_fragments(folder, plugins)
+    if unused:
+        print(f"The plugin doesn't name these fragment scripts any more (renamed when compacting?): {', '.join(unused)}. "
+              "Delete their .psc and .pex from the repo and from MO2 if they are old names.")
     print("Nothing is committed: look at the list above, then commit.")
     return 0

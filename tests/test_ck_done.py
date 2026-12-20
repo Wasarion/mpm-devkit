@@ -7,7 +7,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, mo2live, mo2sync, papyrus, spriggit  # noqa: E402
 from mpm.commands import ck_done  # noqa: E402
-from helpers import git, pex, plugin, run_mpm, write  # noqa: E402
+from helpers import git, group, pex, plugin, record, run_mpm, subrecord, write  # noqa: E402
 from test_mo2sync import ESP, WIP, mo2, mods_repo, read, same_as_repo  # noqa: E402
 
 PSC = "Source/Scripts/MPM_BookScript.psc"
@@ -40,8 +40,10 @@ class CkDone(unittest.TestCase):
 
         def compile_scripts(cfg, sources, out, force=False):
             self.calls.append([os.path.basename(s) for s in sources])
-            write(os.path.join(out, "MPM_BookScript.pex"), b"clean")
-            return [os.path.join(out, "MPM_BookScript.pex")]
+            made = [os.path.join(out, os.path.basename(s)[:-4] + ".pex") for s in sources]
+            for path in made:
+                write(path, b"clean")
+            return made
         cfg = config.Config(mods_repo=self.repo, own_plugins=["*Test*"], spriggit=sys.executable, backups=os.path.join(self.repo, "..", "b"))
         return run_mpm(["ck-done", "book", "--from", WIP, *more], cfg,
                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
@@ -103,6 +105,38 @@ class CkDone(unittest.TestCase):
         self.assertIn("line 7: no viable alternative", said)
         self.assertIn("Stopped at compile", said)
         self.assertNotIn("spriggit", self.calls)
+
+    def test_forgotten_compacting_is_refused_with_what_to_do(self):
+        write(os.path.join(self.wip, ESP), plugin(light=True, own_ids=(0x800, 0x5E82)))
+        code, said = self.run_it()
+        self.assertEqual(code, 2, said)
+        self.assertIn("0x5E82", said)
+        self.assertIn("Compact Active File Form IDs", said)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.isfile(os.path.join(self.repo, "book", "mod", ESP)) and
+                         read(os.path.join(self.repo, "book", "mod", ESP)) == read(os.path.join(self.wip, ESP)))
+
+    def test_renamed_fragments_come_from_ck_output(self):
+        """After compacting, the CK wrote TIF__060002D9 into ck_output, not into the [WIP] mod (G1 and G2)."""
+        names = subrecord(b"VMAD", b"\x05\x00\x02\x00\x01\x0d\x00TIF__060002D9")
+        write(os.path.join(self.wip, ESP), plugin(light=True, own_ids=(0x800, 0x801), extra=group(b"INFO", record(b"INFO", 0x01000802, names))))
+        output = self.mo2.mod_dir(ck_done.CK_OUTPUT)
+        for name in ("TIF__060002D9", "TIF__06000777"):        # the second is another plugin's
+            write(os.path.join(output, "Source", "Scripts", name + ".psc"), f"ScriptName {name}\n")
+            write(os.path.join(output, "Scripts", name + ".pex"), b"from the CK")
+        old = os.path.join(self.repo, "book", "mod", "Source", "Scripts", "TIF__060002C1.psc")      # its name before compacting
+        write(old, "ScriptName TIF__060002C1\n")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 fragment script(s) from ck_output", said)
+        mine = os.path.join(self.repo, "book", "mod")
+        self.assertTrue(os.path.isfile(os.path.join(mine, "Source", "Scripts", "TIF__060002D9.psc")))
+        self.assertEqual(read(os.path.join(mine, "Scripts", "TIF__060002D9.pex")), b"clean")        # compiled again
+        self.assertFalse(os.path.isfile(os.path.join(mine, "Source", "Scripts", "TIF__06000777.psc")))
+        self.assertIn("TIF__060002D9.psc", self.calls[0])
+        self.assertIn("doesn't name these fragment scripts any more", said)
+        self.assertIn("TIF__060002C1", said.split("any more")[1])
+        self.assertTrue(os.path.isfile(old))        # only said, never deleted
 
 
 if __name__ == "__main__":

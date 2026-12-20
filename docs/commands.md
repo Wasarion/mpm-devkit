@@ -706,6 +706,31 @@ A DevBench whose health has no frame counter, or that gives no true/false for th
 
 Seen in the game on 14 Dec 2026 (Skyrim SE 1.7.104.0, DevBench 1.41.0): `mpm test main-quest` ran all 21 tests through the gate in about 20 minutes (18 passed, 3 failed for reasons outside the kit). Loads went through from the main menu and from inside the game. After a `player.moveto` the output said `waiting: the game is busy (loading: the Loading Menu is open)`, and the step then went on. At the main menu the frame counter is above 0 and goes up (833, then 1409 a few seconds later) and DevBench's health says `"lastLifecycle": "dataLoaded"`; what tells the main menu is the menu list, which names the `Main Menu` in `blockedBy`. No check was skipped. Not seen in the game yet: `preLoadGame`, a kill move, a frame counter below 0 (the gate would read that as "no save is loaded"), and a frozen game.
 
+## `live`
+
+`py mpm.py live <script.py>` runs a short Python script against the running game, through DevBench. A look at the game used to be many small calls; here it is one script with one answer. `-` reads the script from a pipe:
+
+```
+py mpm.py live - <<'END'
+load("MPM_G-Docks")
+go("0x1B140")
+show("Scouts", where("0x1B140"), people(1500))
+shot("docks")
+face("0x1B13F"); shot("bench")
+sheet()
+END
+```
+
+`py mpm.py live --words` lists every word with what it does: `load`, `go`, `hour`, `walk`, `face`, `use`, `show`, `where`, `people`, `near`, `locked`, `stages`, `objective`, `running`, `has`, `listen`, `heard`, `fly`, `shot`, `sheet`, and `con` (console), `pap` (Papyrus) and `tool` (any DevBench tool) for the rest.
+
+- **It never saves:** the save commands, DevBench's save and Papyrus's `RequestSave` are refused.
+- Every call that acts waits at the safety gate until the game is free, as in `mpm test`.
+- The free camera is put back at the end, also when the script fails.
+- **Pictures** go to `<builds>/live/<time>/`, 1280 wide. `sheet()` puts all of them on one page: one picture to look at costs a Claude session far less than six. Both need [Pillow](https://pypi.org/project/pillow/) (`py -m pip install pillow`), the one package from outside Python the kit can use. Without it the pictures stay as the game made them, and `sheet()` says so.
+- A mistake names the line in your script.
+
+It is for looking. What must stay true belongs in a test in `mod.json`. It doesn't take the lock itself: start the game with `mpm game start`, which does.
+
 ## `snapshot`
 
 ```

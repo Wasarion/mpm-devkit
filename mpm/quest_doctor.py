@@ -296,9 +296,12 @@ def choose(quests: dict, wanted: str = ""):
     if len(quests) == 1:
         return next(iter(quests.values())), ""
     staged = [q for q in quests.values() if q.stages]
-    if len(staged) == 1:
-        return staged[0], "(the plugin's only quest with stages; the others: " + \
-            ", ".join(sorted(e for e in quests if e != staged[0].edid)) + "; pick one with --quest)"
+    # helper quests can have stages too; objectives belong to a quest the player follows in the journal
+    followed = [q for q in staged if q.objectives]
+    for found, what in ((staged, "stages"), (followed, "stages and objectives")):
+        if len(found) == 1:
+            return found[0], f"(the plugin's only quest with {what}; the others: " + \
+                ", ".join(sorted(e for e in quests if e != found[0].edid)) + "; pick one with --quest)"
     raise LookupError("the plugin has several quests: say which with --quest (" + ", ".join(sorted(quests)) + ")")
 
 

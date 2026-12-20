@@ -26,6 +26,7 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 | `xedit` | `SSEEdit.exe` | `xedit`, `textures` (texconv is next to it) |
 | `papyrus_compiler` | `PapyrusCompiler.exe`, if it isn't in the game folder's `Papyrus Compiler` | `compile`, `dialogue build` (its fragments) |
 | `papyrus_imports` | more folders of script sources your scripts use (SKSE's, say); a list | `compile` |
+| `agent_creation_kit` | the folder of your clone of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) (with its own `config.local.json`, as its README says) | `ck` |
 | `texconv` | `texconv.exe`, if not the one that comes with xEdit | `textures` |
 | `mo2` | `ModOrganizer.exe` | `xedit` (starts xEdit through MO2); `test` and `ready` (ask the running MO2 which profile is open) |
 | `mo2_instance` | MO2's instance name (default `Skyrim Special Edition`): the folder in `%LOCALAPPDATA%\ModOrganizer` with your profiles and mods | `deploy`, `pull`, `xedit`, `test`, `ready`, `papyrus-log` |

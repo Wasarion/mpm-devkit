@@ -414,6 +414,31 @@ It sets `bEnableLogging`, `bEnableTrace` and `bLoadDebugInformation` in a `[Papy
 
 # Testing and releasing
 
+## `ck`
+
+`py mpm.py ck` drives the open Creation Kit with a short Python script. It is still the CK that does the work: the script opens its windows, types in its boxes and presses its buttons. What is gone is finding each button on a picture of the screen.
+
+```
+py mpm.py ck --start "Moth Priest - Main Quest.esp" --owner "G1 song"
+py mpm.py ck - <<'END'
+quest("MPM_MQ_Mora"); tab("Player Dialogue"); branch("MPM_MQ_MoraBranch")
+info("MPM_MQ_MoraTopicWhy", ["Bring it to me."], [("GetIsID", "MPM_MQ_MoraVoice")], links=["MPM_MQ_MoraTopicGet"])
+ok(); save()
+END
+py mpm.py ck --stop --owner "G1 song"
+```
+
+- `--start` opens it through the open MO2 on Mod Dev, takes the lock, and loads one of our plugins as the active file (about two minutes). `--stop` closes it and releases the lock. While work isn't saved it refuses; `--discard` throws that work away.
+- `--words` lists what a script can use: stages, aliases, branches, topics, answers with conditions, links and end scripts; cells, references, trigger boxes, scripts on references; `save()`, and `controls("window title")` for a window there's no word for yet.
+- `info()` and `stage()` read back what the CK holds after typing it, so a wrong or lost text is noticed at once.
+- **Before every click it looks what lies there.** When another window covers the place it brings the right one forward, and else stops without clicking.
+- `save()` saves our plugins only, and waits until the file is written.
+- When a word fails, the script stops, names the line and the open windows, and leaves a picture in `<builds>/ck/<time>/`.
+
+It moves the real mouse, so nobody should use the PC meanwhile. After the last `save()`: the usual steps that bring the work back into the repo.
+
+It needs [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) (MIT), cloned on the PC, with `"agent_creation_kit"` in `mpm.local.json` naming its folder.
+
 ## `game`
 
 ```

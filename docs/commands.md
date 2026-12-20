@@ -349,6 +349,27 @@ Commit the text with the plugin: the pull request then shows exactly which recor
 
 The text is for reviewing changes. Ship the plugin made in the CK or xEdit, not one rebuilt from the text: with Spriggit 0.41, a plugin rebuilt from its text has the same records and values, but a book's text gets Windows line breaks, some fields come out in another order, and the header's record count changes.
 
+## `find`
+
+`py mpm.py find <text>` looks a record up in the game's own plugins and in ours, and answers in a few lines. It is made to be read by a Claude session: one language, no version numbers, face shapes or skill tables, and a name after each form ID (`Voice: 013AEE:Skyrim.esm (MaleArgonian)`).
+
+| Ask | What you get |
+|---|---|
+| `find ScoutsManyMarshes` | the record |
+| `find 01B140` or `find 01B140:Skyrim.esm` | the same by form ID; a placed reference too |
+| `find "swamp-folk"` | by its name in the game, or by words someone says |
+| `find Windhelm --type Packages` | only one type, called as Spriggit's folders are |
+| `find ScoutsManyMarshes --uses` | the records that name it |
+| `find CommonShelf01 --placed` | where it stands |
+| `find --near 140269,34150 --within 300` | what stands around a point in Tamriel; `--in <cell>` for a house or another worldspace. Write `--near=-13595,7200` when the first number is negative |
+| `--all` | every line as it is |
+
+Several matches give a list of at most 30 (`--limit`). A record that another plugin changes too (USSEP) is shown once per plugin.
+
+**The text it reads:** the vanilla plugins in `<builds>/vanilla-reference/spriggit/<plugin>/` (made once each with `py mpm.py spriggit to-text`; they are Bethesda's, so they stay on the PC), and the Spriggit text of each of our mods. The first run reads it all into one file, `<builds>/records.sqlite` (about a minute for the game, its DLC and USSEP); after that an answer takes about a second, and only a mod that changed is read again. If you delete the file, the next run makes it again.
+
+**Whose mods?** A plain mod name (`main-quest`), here and in every other command, means the worktree of the mods repo you stand in, when you stand in one; else `mods_repo` from the settings.
+
 ## `vanilla`
 
 ```

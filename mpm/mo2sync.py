@@ -379,9 +379,38 @@ def ours_in_overwrite(m: Mo2, plugin_names: list, script_names) -> list:
     return found
 
 
+def _git_home(folder: str) -> str:
+    """The .git folder a checkout belongs to: its own, or for a worktree (where .git is a small file) the main clone's."""
+    git = os.path.join(folder, ".git")
+    if os.path.isfile(git):
+        with open(git, encoding="utf-8", errors="replace") as f:
+            line = f.read().strip()
+        git = os.path.join(folder, line.partition("gitdir: ")[2])
+        above, name = os.path.split(os.path.dirname(os.path.normpath(git)))
+        if name != "worktrees":
+            return ""
+        git = above
+    return os.path.normcase(os.path.realpath(git)) if os.path.isdir(git) else ""
+
+
+def mods_repo_here(mods_repo: str) -> str:
+    """The mods repo to use: the worktree of it we stand in, when we stand in one, else "mods_repo" itself.
+    Claude sessions work in their own worktrees: a mod's plain name must mean the copy they are working on."""
+    home = _git_home(mods_repo) if mods_repo else ""
+    here = os.getcwd()
+    while home:
+        if os.path.exists(os.path.join(here, ".git")):
+            return here if _git_home(here) == home else mods_repo
+        if os.path.dirname(here) == here:
+            break
+        here = os.path.dirname(here)
+    return mods_repo
+
+
 def split_mod(folder: str, mods_repo: str = ""):
     """(repo, mod) for a mod's folder in the mods repo, e.g. H:/Repos/moth-priest-mods/duskwing-moth,
-    or just its name (duskwing-moth) when mods_repo is set."""
+    or just its name (duskwing-moth) when mods_repo is set (mods_repo_here: the worktree we stand in wins)."""
+    mods_repo = mods_repo_here(mods_repo)
     if not os.path.isdir(os.path.join(folder, "mod")) and mods_repo and os.path.isdir(os.path.join(mods_repo, folder, "mod")):
         folder = os.path.join(mods_repo, folder)
     given, folder = folder, os.path.abspath(folder)

@@ -8,7 +8,8 @@ Without --apply it only says what it would do. With --apply it copies the plugin
 folder first, writes the new bytes next to it, reads them back, and only then replaces the plugin.
 --out FILE writes the changed plugin there instead and leaves the plugin alone; a file already
 there is only replaced with --force. Only our own plugins (own_plugins in mpm.local.json), and
-never while the game or the CK is open. Exit codes: 0 done (or already right), 2 refused.
+never while the game or the CK is open. For a light plugin it also says how many records it has and how
+many new ones still fit (a whole dungeon is mostly placed references, each a record). Exit codes: 0 done (or already right), 2 refused.
 """
 import fnmatch
 import os
@@ -68,6 +69,11 @@ def run(args, cfg) -> int:
         now, want = info.next_id & 0xFFFFFF, plugin.wanted_next_id(info)
         newest = f"0x{max(info.own_ids):06X}" if info.own_ids else "none yet"
         print(f"{os.path.basename(path)}: next object ID 0x{now:06X}, newest own record {newest}.")
+        if info.light:
+            used, most, left, free = plugin.light_room(info)
+            above = f" above {newest}" if info.own_ids else ""
+            print(f"Light plugin: {used} of {most} records used. {left} new records fit{above}"
+                  + (f"; {free} after Compact Active File Form IDs." if free > left else "."))
         if now == want:
             print(f"The next object ID is already right (0x{want:06X}). Nothing to do.")
             return 0

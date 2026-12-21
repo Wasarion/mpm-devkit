@@ -264,6 +264,7 @@ def _place(args, cfg) -> int:
 
 def _compare(args, cfg) -> int:
     lay, spots = _checked(args, cfg)
+    _text_is_fresh(cfg, args, lay)
     name = os.path.splitext(os.path.basename(args.layout))[0]
     code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg))
     print("\n".join(lines))

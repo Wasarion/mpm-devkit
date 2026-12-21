@@ -220,6 +220,13 @@ class CompareCommand(CommandBase):
         self.assertIn("0 in place, 2 missing, 0 moved, 0 not in the layout", said)
         self.assertTrue(os.path.isfile(os.path.join(self.top, "builds", "layout", "ruin.json")))
 
+    def test_compare_before_ck_done_is_refused(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        self.assertEqual(self.run_place(self.LAYOUT, "--apply")[0], 0)
+        code, said = run_mpm(["layout", "compare", self.file], self.cfg)
+        self.assertEqual(code, 2, said)
+        self.assertIn("ck-done", said)
+
 
 class Compare(unittest.TestCase):
     def setUp(self):

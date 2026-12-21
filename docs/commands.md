@@ -418,11 +418,17 @@ Fix it where the CK will read it next: the `[WIP]` mod in MO2 (before the next C
 ```
 py mpm.py layout joins DweRmLgCorIn01          # how the game's own ruins put pieces next to this one
 py mpm.py layout joins DweRmLgCorIn01 --all    # also the joins vanilla uses only once
+py mpm.py layout check <layout file>           # what is wrong with a layout, and the record count
+py mpm.py layout picture <layout file>         # the layout seen from above, as an SVG picture
 ```
 
-For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. More actions (`check`, `picture`, `place`, `compare`) come in the next PRs.
+For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. More actions (`place`, `compare`) come in the next PRs.
 
 `joins` lists how vanilla puts other kit pieces next to this one: on which side (north = +y in the piece's own frame, however it is turned in its cell), how far, turned how, and how often. It learns this once from the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`) and keeps it in `builds\layout\`; the first time takes about two minutes. `--kit` names the letters a kit's pieces start with (default `Dwe`, the Dwarven kit). Only reads.
+
+`check` reads the lines and stops at the first it can't read, saying which; then it says whether every piece is a record of the game or our mods, whether vanilla has a join for every `next to` (with its turn, if the line gives one), whether two pieces of one kind stand in the same place, and whether the pieces fit in the layout's `budget` and in the new records its plugin still has room for (a light plugin, as `next-id` counts them). Exit code 0 when all is fine, 1 with problems.
+
+`picture` draws the layout from above (north up): each piece the outline of its record's Object Bounds, turned as it stands, with its name; one drawing per level (heights rounded to 128 units), side by side. It writes `builds\layout\<layout>.svg`, or `--out FILE`; a file already there is only replaced with `--force`. Open it in a web browser. A piece whose `next to` can't be worked out, or whose name is given twice, is left out; an unknown piece is drawn as a small square.
 
 ## `xedit`
 

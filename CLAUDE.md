@@ -11,6 +11,12 @@ The MPM dev kit is Wasarion's (Mercury71, SilentSilo45 on Nexus) set of command-
   python -W error::ResourceWarning -m unittest discover -s tests
   ```
   With `MPM_MODS_REPO` pointing at a clone of moth-priest-mods, the checks against the real mods run too (GitHub's test run always does this).
+- **Every PR gets one independent review before it is opened**, because a session that checks its own work tends to find what it expects. In this order:
+  1. Run the tests (the command above) and commit.
+  2. Start a subagent (the Agent tool) as the reviewer. It has not seen your session, which is the point. Its prompt gives only the branch to compare (`git diff origin/main...HEAD`), the list of changed files, and the task: "Read `CLAUDE.md` at the repository root, then look for bugs in this change and for anything that breaks its rules (personal paths, usernames, `mpm.local.json`, credits for borrowed code, tests for new commands)." Never put your reasons or your own opinion of the change in the prompt.
+  3. When the PR changes only text (Markdown files, docstrings, comments), the reviewer also reads it as a newcomer who must follow it and points out every place they can't, since Wasarion is learning from these texts.
+  4. Fix each finding that is a wrong result, a broken rule or a text he can't follow. Then run the tests again. Don't start a second review: one per PR is enough and keeps the cost in tokens down.
+  5. Push and open the PR. In its body, under a heading `## Review`, write one line per finding: what it was, and either "fixed" or "left, because …".
 - New commands need tests in `tests/`. Write the failing test first.
 - Use the language that's best for the task. Python with only its standard library is the default (the PC runs Python 3.14; GitHub's tests run 3.12): it needs no installs and Wasarion can read it. When another language is clearly better (C++ or Rust for speed or for reading binary game files, say), use it, and say in the PR why, what it needs installed to build and run, and how GitHub's tests build and test it. Keep each such part a separate program in its own folder that `mpm` runs, with tests like the rest. Python packages from outside the standard library follow the same rule: only when clearly better, and said in the PR. External programs (xEdit, the Creation Kit's tools, Spriggit) are run as separate programs, never bundled.
 - Programs that change files run in a scratch folder, refuse to overwrite without `--force`, and change nothing unless asked (read-only by default).

@@ -27,6 +27,7 @@ import time
 
 RESULTS = "results.json"
 TESTS = "tests"
+RETRY_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)    # seconds between tries, when a reader holds results.json
 
 
 def _now() -> str:
@@ -52,7 +53,16 @@ class Record:
         part = self.path + ".part"
         with open(part, "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=1)
-        os.replace(part, self.path)     # never a half-written file for the studio to read
+        # Swapped in whole, so the studio never reads a half-written file. On Windows the swap is
+        # refused ("access denied") while the studio or the corner window has results.json open:
+        # wait a little and try again. The file is only for showing the run, so if it stays locked
+        # the run goes on, and the next write brings it up to date.
+        for wait in RETRY_WAITS:
+            try:
+                os.replace(part, self.path)
+                return
+            except PermissionError:
+                time.sleep(wait)
 
     def start_test(self, name: str, steps: int):
         self.test = next(t for t in self.data["tests"] if t["name"] == name and t["state"] == "waiting")

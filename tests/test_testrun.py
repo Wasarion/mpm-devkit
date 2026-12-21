@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import testrun  # noqa: E402
@@ -30,6 +31,35 @@ class Record(unittest.TestCase):
         self.assertEqual(d["state"], "running")
         self.assertEqual([t["name"] for t in d["tests"]], ["moths at night", "read the book"])
         self.assertEqual({t["state"] for t in d["tests"]}, {"waiting"})
+
+    def test_a_reader_holding_the_file_doesnt_stop_the_run(self):
+        # G7: the studio or the corner window had results.json open, and Windows refused the swap
+        # ("access denied" on results.json.part). The run must wait a little and try again.
+        r = a_record(self.builds)
+        real_replace, calls = os.replace, []
+
+        def busy_twice(src, dst):
+            calls.append(src)
+            if len(calls) <= 2:
+                raise PermissionError(5, "Access is denied", dst)
+            real_replace(src, dst)
+
+        with mock.patch.object(testrun.os, "replace", busy_twice), mock.patch.object(testrun.time, "sleep"):
+            r.start_test("moths at night", 2)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(saved(r)["tests"][0]["state"], "running")
+
+    def test_a_file_held_for_long_is_left_for_the_next_write(self):
+        # results.json is only for showing the run: if it stays locked, the run goes on without it.
+        r = a_record(self.builds)
+
+        def always_busy(src, dst):
+            raise PermissionError(5, "Access is denied", dst)
+
+        with mock.patch.object(testrun.os, "replace", always_busy), mock.patch.object(testrun.time, "sleep"):
+            r.start_test("moths at night", 2)       # no error
+        r.step("looked at the moths")                # the next write works again and has everything
+        self.assertEqual(saved(r)["tests"][0]["state"], "running")
 
     def test_each_step_as_it_goes(self):
         r = a_record(self.builds)

@@ -441,7 +441,7 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 - Only the turn about Z is compared and set: kit pieces stand upright, so a tilt by hand about X or Y isn't seen.
 - The CK saves every 25 changes and at the end. When a step, opening the cell or a save fails, it stops there, says how many changes it made, and saves nothing more; look at the CK, save if it is right, run `ck-done`, and `place` again goes on where it stopped.
 
-`compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved).
+`compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.compare.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved). That line is the last compare's result, with its time, not a fresh look: after changing the cell, run `ck-done` and `compare` again.
 
 ## `xedit`
 

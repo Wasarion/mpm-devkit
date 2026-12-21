@@ -101,7 +101,7 @@ def _at(at: tuple) -> str:
 
 def compare(name: str, spots: list, prefix: str, standing: list, builds: str) -> tuple:
     """(exit code, lines to show, counts) of how the cell stands against the layout: 0 when every piece is in
-    place. The counts are kept in <builds>/layout/<name>.json for `mpm ready`, the studio and the corner window."""
+    place. The counts are kept in <builds>/layout/<name>.compare.json for `mpm ready`, the studio and the corner window."""
     todo, extra = steps(spots, prefix, standing)
     missing = [s.edid for s in todo if s.do == "place"]
     moved = [s.edid for s in todo if s.do == "move"]
@@ -113,6 +113,6 @@ def compare(name: str, spots: list, prefix: str, standing: list, builds: str) ->
                  f"{len(extra)} not in the layout.")
     folder = os.path.join(builds, "layout")
     os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, f"{name}.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(folder, f"{name}.compare.json"), "w", encoding="utf-8") as f:
         json.dump(counts, f)
     return (0 if not (missing or moved or extra) else 1), lines, counts

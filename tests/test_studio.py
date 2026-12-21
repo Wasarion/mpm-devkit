@@ -282,7 +282,7 @@ class Layouts(unittest.TestCase):
 
     def test_the_last_compare(self):
         s, _ = make_studio()
-        write(os.path.join(s.cfg.builds, "layout", "ruin.json"),
+        write(os.path.join(s.cfg.builds, "layout", "ruin.compare.json"),
               b'{"layout": "ruin", "when": "2026-12-21 22:00", "in_place": 3, "missing": 1, "moved": 0, "extra": 0}')
         [shown] = s.live()["layouts"]
         self.assertEqual(shown["level"], "warn")

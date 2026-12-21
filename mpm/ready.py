@@ -408,12 +408,13 @@ def fetch(repo: str) -> bool:
 
 
 def layouts(builds: str) -> list:
-    """The last `mpm layout compare` of each layout (kept in <builds>/layout/<name>.json): ok when every piece
-    stands where its layout says, warn when some are missing, moved or not in the layout."""
+    """The last `mpm layout compare` of each layout (kept in <builds>/layout/<name>.compare.json): ok when every piece
+    stands where its layout says, warn when some are missing, moved or not in the layout. It is the last
+    compare's result, not a fresh look at the cell."""
     folder = os.path.join(builds, "layout") if builds else ""
     out = []
     for name in sorted(os.listdir(folder)) if folder and os.path.isdir(folder) else []:
-        if not name.endswith(".json"):
+        if not name.endswith(".compare.json"):
             continue
         try:
             with open(os.path.join(folder, name), encoding="utf-8") as f:
@@ -421,7 +422,7 @@ def layouts(builds: str) -> list:
             text = (f"Layout {c['layout']}: {c['in_place']} in place, {c['missing']} missing, {c['moved']} moved, "
                     f"{c['extra']} not in the layout (compared {c['when']})")
         except (OSError, ValueError, KeyError, TypeError):
-            continue            # the joins kept there, or a file that isn't one
+            continue            # a broken file
         level = "ok" if not (c["missing"] or c["moved"] or c["extra"]) else "warn"
         out.append(Check("Layouts", level, text + ("" if level == "ok" else ": py mpm.py layout place shows what to do")))
     return out

@@ -218,7 +218,7 @@ class CompareCommand(CommandBase):
         code, said = run_mpm(["layout", "compare", self.file], self.cfg)
         self.assertEqual(code, 1, said)
         self.assertIn("0 in place, 2 missing, 0 moved, 0 not in the layout", said)
-        self.assertTrue(os.path.isfile(os.path.join(self.top, "builds", "layout", "ruin.json")))
+        self.assertTrue(os.path.isfile(os.path.join(self.top, "builds", "layout", "ruin.compare.json")))
 
     def test_compare_before_ck_done_is_refused(self):
         lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
@@ -251,7 +251,7 @@ class Compare(unittest.TestCase):
 
     def test_compare_writes_its_counts(self):
         layout_place.compare("ruin", self.spots, "MPM_T_", self.standing, self.builds)
-        with open(os.path.join(self.builds, "layout", "ruin.json"), encoding="utf-8") as f:
+        with open(os.path.join(self.builds, "layout", "ruin.compare.json"), encoding="utf-8") as f:
             saved = json.load(f)
         self.assertEqual({k: saved[k] for k in ("layout", "in_place", "missing", "moved", "extra")},
                          {"layout": "ruin", "in_place": 2, "missing": 1, "moved": 1, "extra": 1})

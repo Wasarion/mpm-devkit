@@ -89,12 +89,41 @@ def game_path(plugin: str, line: VoiceLine) -> str:
     return os.path.join("Sound", "Voice", plugin, line.voice_type, line.file + ".fuz")
 
 
+PAGE_NAMES = 3          # names in a page's file name; a line many can say names the first three "and N more"
+LONGEST_PAGE_NAME = 100
+
+
+def page_name(speaker: str) -> str:
+    """The file name of a speaker's page. A line several people can say has the speaker "A / B / C", and Windows
+    takes no / or \\ : * ? " < > | in a file name, so "A / B / C" becomes "A, B, C.md" and the rest become -.
+    A line many can say is named after the first three ("A, B, C and 9 more.md"), so the name stays short."""
+    names = speaker.split(" / ")
+    name = ", ".join(names[:PAGE_NAMES]) + (f" and {len(names) - PAGE_NAMES} more" if len(names) > PAGE_NAMES else "")
+    name = "".join("-" if c in '<>:"/\\|?*' else c for c in name)[:LONGEST_PAGE_NAME].rstrip(" .")
+    return (name or "-") + ".md"
+
+
+def _pages(speakers: list) -> dict:
+    """Each speaker's page name. Two speakers whose names come out the same ("A / B" and "A, B") get
+    "(2)" and so on, so no page writes over another (Windows doesn't tell upper and lower case apart)."""
+    pages, taken = {}, set()
+    for s in speakers:
+        name, n = page_name(s), 1
+        while name.lower() in taken:
+            n += 1
+            name = page_name(s)[:-3] + f" ({n}).md"
+        taken.add(name.lower())
+        pages[s] = name
+    return pages
+
+
 def write_script(out_dir: str, lines: list, force: bool = False) -> list:
     """lines.csv (what mpm voice reads: voicetype, file, text, plus speaker, note and voice) with every
     line, and a page per speaker with the lines an actor records ('voice: ai' lines aren't on it).
     Refuses to replace them without force. Returns the files written."""
     speakers = sorted({x.speaker for x in lines if x.voice == "actor"})
-    targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, s + ".md") for s in speakers]
+    pages = _pages(speakers)
+    targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, pages[s]) for s in speakers]
     there = [t for t in targets if os.path.exists(t)]
     if there and not force:
         raise FileExistsError(f"{there[0]} is there already (add --force to replace it)")
@@ -127,7 +156,7 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
                 page += [f"## {topic}", "", said, ""]
             page += [f"**{n}.** {x.text}" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]
-        with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:
+        with open(os.path.join(out_dir, pages[s]), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(page))
     return targets
 

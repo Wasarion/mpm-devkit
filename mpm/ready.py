@@ -407,6 +407,27 @@ def fetch(repo: str) -> bool:
     return bool(repo) and release.run_git(repo, "fetch", "--quiet") is not None
 
 
+def layouts(builds: str) -> list:
+    """The last `mpm layout compare` of each layout (kept in <builds>/layout/<name>.compare.json): ok when every piece
+    stands where its layout says, warn when some are missing, moved or not in the layout. It is the last
+    compare's result, not a fresh look at the cell."""
+    folder = os.path.join(builds, "layout") if builds else ""
+    out = []
+    for name in sorted(os.listdir(folder)) if folder and os.path.isdir(folder) else []:
+        if not name.endswith(".compare.json"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                c = json.load(f)
+            text = (f"Layout {c['layout']}: {c['in_place']} in place, {c['missing']} missing, {c['moved']} moved, "
+                    f"{c['extra']} not in the layout (compared {c['when']})")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue            # a broken file
+        level = "ok" if not (c["missing"] or c["moved"] or c["extra"]) else "warn"
+        out.append(Check("Layouts", level, text + ("" if level == "ok" else ": py mpm.py layout place shows what to do")))
+    return out
+
+
 def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:
     """Every check, in group order. mo2, running and health can be swapped in the tests.
     full=False (the corner window) asks MO2's plugin nothing that shows in MO2's activity list."""
@@ -420,7 +441,7 @@ def checks(cfg, mo2=None, running=None, health=None, full=True) -> list:
     return (setup(cfg, m) + _mo2(m) + mo2_live(cfg.mo2, full) + _repo(cfg) + _mods(cfg, m) + _programs(is_open)
             + kit_copy(config.KIT_DIR, cfg.kit_repo) + ingame(cfg, m, game_open, health)
             + test_saves(cfg.mods_repo or "", m, cfg.game_dir)
-            + addons(cfg.mods_repo or ""))
+            + addons(cfg.mods_repo or "") + layouts(build.builds_dir(cfg)))
 
 
 def worst(found: list) -> str:

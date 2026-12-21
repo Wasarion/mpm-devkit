@@ -11,6 +11,9 @@ Where the pieces stand now is read from our plugin's Spriggit text (after the CK
 Only the turn about Z is compared and set: kit pieces stand upright, so a tilt about X or Y isn't seen.
 The CK saves every 25 changes and at the end. The CK makes every record: nothing here writes a plugin.
 """
+import json
+import os
+import time
 from collections import namedtuple
 
 EVERY = 25          # changes between two saves
@@ -94,3 +97,22 @@ def _save(kit, done: int) -> None:
 
 def _at(at: tuple) -> str:
     return ", ".join(f"{n:g}" for n in at)
+
+
+def compare(name: str, spots: list, prefix: str, standing: list, builds: str) -> tuple:
+    """(exit code, lines to show, counts) of how the cell stands against the layout: 0 when every piece is in
+    place. The counts are kept in <builds>/layout/<name>.compare.json for `mpm ready`, the studio and the corner window."""
+    todo, extra = steps(spots, prefix, standing)
+    missing = [s.edid for s in todo if s.do == "place"]
+    moved = [s.edid for s in todo if s.do == "move"]
+    counts = {"layout": name, "when": time.strftime("%Y-%m-%d %H:%M"), "in_place": len(todo) - len(missing) - len(moved),
+              "missing": len(missing), "moved": len(moved), "extra": len(extra)}
+    lines = ([f"  missing: {e}" for e in missing] + [f"  moved: {e}" for e in moved]
+             + [f"  not in the layout: {e}" for e in extra])
+    lines.append(f"{counts['in_place']} in place, {len(missing)} missing, {len(moved)} moved, "
+                 f"{len(extra)} not in the layout.")
+    folder = os.path.join(builds, "layout")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{name}.compare.json"), "w", encoding="utf-8") as f:
+        json.dump(counts, f)
+    return (0 if not (missing or moved or extra) else 1), lines, counts

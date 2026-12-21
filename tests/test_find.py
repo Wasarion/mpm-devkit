@@ -201,9 +201,6 @@ class WorktreeHere(unittest.TestCase):
             self.assertEqual((os.path.normcase(repo), mod), (os.path.normcase(want), "quest"), here)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 TURNED = """FormKey: 016777:Skyrim.esm
 EditorID: TurnHall
@@ -271,3 +268,37 @@ class TurnsAndEditorIDs(unittest.TestCase):
         self.addCleanup(index.close)
         index.refresh(records.sources_in(self.top))
         self.assertEqual(len(index.placed_in("TurnHall")), 3)
+
+    def test_a_kit_piece_moved_by_a_later_plugin_counts_once_where_it_moved(self):
+        update = os.path.join(self.top, "Update.esm")
+        moved = TURNED.replace("Position: 10, 20, 30", "Position: 15, 20, 30").replace("EditorID: TurnHall\n", "EditorID: TurnHall\n")
+        hall = "FormKey: 0AAAAA:Skyrim.esm\nEditorID: DweHall\n"
+        for path, text in {os.path.join(update, "spriggit-meta.json"): "{}",
+                           os.path.join(update, "Cells", "2", "2", "TurnHall - 016777_Skyrim.esm", "RecordData.yaml"): moved,
+                           os.path.join(update, "Statics", "DweHall - 0AAAAA_Skyrim.esm.yaml"): hall,
+                           os.path.join(self.top, "Skyrim.esm", "Statics", "DweHall - 0AAAAA_Skyrim.esm.yaml"): hall}.items():
+            write(path, text.encode())
+        self.touch_meta()
+        self.index.refresh(records.sources_in(self.top))
+        pieces = self.index.kit_pieces("Dwe")["TurnHall"]
+        # 016782 has no Placement: it stands nowhere, so it joins nothing
+        self.assertEqual(sorted(p.form for p in pieces), ["016780:Skyrim.esm", "016781:Skyrim.esm"])
+        self.assertEqual({p.form: p.x for p in pieces}["016780:Skyrim.esm"], 15)
+        self.assertEqual({p.edid for p in pieces}, {"DweHall"})
+
+    def test_a_kit_prefix_is_letters_not_a_pattern(self):
+        write(os.path.join(self.top, "Skyrim.esm", "Statics", "DweHall - 0AAAAA_Skyrim.esm.yaml"),
+              b"FormKey: 0AAAAA:Skyrim.esm\nEditorID: DweHall\n")
+        self.touch_meta()
+        self.index.refresh(records.sources_in(self.top))
+        self.assertEqual(self.index.kit_pieces("D_e"), {})
+        self.assertEqual(len(self.index.kit_pieces("dwe")["TurnHall"]), 2)
+
+    def touch_meta(self):
+        """The game's text is read again only when Spriggit's meta file changes (as when Spriggit writes it)."""
+        meta = os.path.join(self.top, "Skyrim.esm", "spriggit-meta.json")
+        os.utime(meta, ns=(os.stat(meta).st_mtime_ns + 10**9,) * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

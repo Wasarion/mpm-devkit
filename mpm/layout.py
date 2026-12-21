@@ -27,7 +27,7 @@ Spot = namedtuple("Spot", "name base x y z turn")
 NUMBER = r"-?\d+(?:\.\d+)?"
 PIECE = re.compile(
     rf"^(?P<name>\w+)\s+(?P<base>\w+)\s+(?:at\s+(?P<x>{NUMBER})\s*,\s*(?P<y>{NUMBER})\s*,\s*(?P<z>{NUMBER})"
-    rf"|next\s+to\s+(?P<other>\w+)\s*,\s*(?P<side>north|east|south|west))(?:\s+turn\s+(?P<turn>{NUMBER}))?$")
+    rf"|next\s+to\s+(?P<other>\w+)\s*,\s*(?P<side>north|east|south|west))(?:\s+turn\s+(?P<turn>{NUMBER}))?$", re.IGNORECASE)
 HEADS = ("plugin", "cell", "prefix", "budget")
 
 
@@ -45,15 +45,18 @@ def _number(text: str):
 
 
 def read(text: str) -> Layout:
-    heads, pieces = {}, []
+    heads, heads_at, pieces = {}, {}, []
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        word, _, rest = line.partition(" ")
+        word, rest = (line.split(None, 1) + [""])[:2]
         if word in HEADS:
             if not rest.strip():
                 raise Wrong(number, f"`{word}` needs a value")
+            if word in heads:
+                raise Wrong(number, f"a second `{word}` line (the first is line {heads_at[word]})")
+            heads_at[word] = number
             if word == "budget" and not rest.strip().isdigit():
                 raise Wrong(number, f"the budget must be a whole number, not {rest.strip()!r}")
             heads[word] = rest.strip()
@@ -64,7 +67,8 @@ def read(text: str) -> Layout:
                                 "or `<name> <base> next to <name>, <north|east|south|west> [turn t]`")
         at = tuple(_number(m[k]) for k in "xyz") if m["x"] is not None else None
         turn = _number(m["turn"]) if m["turn"] is not None else None
-        pieces.append(Piece(m["name"], m["base"], at, turn, m["other"], m["side"], number))
+        side = m["side"].lower() if m["side"] else None
+        pieces.append(Piece(m["name"], m["base"], at, turn, m["other"], side, number))
     for word in ("plugin", "cell", "prefix"):
         if word not in heads:
             raise Wrong(0, f"the layout has no `{word}` line")
@@ -78,13 +82,17 @@ def _same_turn(a: float, b: float) -> bool:
 
 def resolve(lay: Layout, joins: joins_mod.Joins) -> tuple:
     """([Spot], [(line, problem)]): where each piece goes. A piece with a problem gets no spot."""
-    spots, problems, given = [], [], {}
+    spots, problems, given, failed = [], [], {}, {}
     for p in lay.pieces:
         if p.name in given:
             problems.append((p.line, f"the name {p.name} is given twice (first on line {given[p.name][0]})"))
             continue
         if p.at is not None:
             spot = Spot(p.name, p.base, *p.at, (p.turn or 0) % 360)
+        elif p.next_to in failed:
+            problems.append((p.line, f"next to {p.next_to}, but {p.next_to} has a problem of its own (line {failed[p.next_to]})"))
+            failed[p.name] = p.line
+            continue
         elif p.next_to not in given:
             problems.append((p.line, f"next to {p.next_to}, but no piece called {p.next_to} comes before this line"))
             continue
@@ -96,6 +104,7 @@ def resolve(lay: Layout, joins: joins_mod.Joins) -> tuple:
             if not found:
                 turned = f" turned {_number(str(p.turn))}" if p.turn is not None else ""
                 problems.append((p.line, f"vanilla never puts {p.base}{turned} {p.side} of {other.base}: give `at` instead"))
+                failed[p.name] = p.line
                 continue
             j = found[0]
             dx, dy = joins_mod.to_cell(j.dx, j.dy, other.turn)

@@ -160,6 +160,16 @@ def _read_some(job):
     return [read_file(os.path.join(folder, rel), rel) for rel in rels]
 
 
+GAME_ORDER = ["skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm"]
+
+
+def load_rank(plugin: str) -> tuple:
+    """Where a plugin stands in the load order: the game's own masters first in the game's order, then the
+    others by name (USSEP and ours). A later one wins."""
+    name = plugin.lower()
+    return (GAME_ORDER.index(name), "") if name in GAME_ORDER else (len(GAME_ORDER), name)
+
+
 # --- the database -------------------------------------------------------------------------------------
 def source(folder: str) -> Source:
     """A plugin's text folder, with a stamp that changes when its files do. The vanilla text is written once
@@ -293,15 +303,29 @@ class Index:
             f"WHERE t.src IN ({ids}) AND t.place = ? COLLATE NOCASE", (place,))]
 
     def kit_pieces(self, prefix: str) -> dict:
-        """{cell or worldspace: [Placed]} of every reference whose base's editor ID starts with prefix (a kit's
-        pieces, "Dwe" for the Dwarven kit). The Placed's edid is the base's editor ID."""
+        """{cell or worldspace: [Placed]} of every reference whose base's editor ID starts with these letters
+        ("Dwe": the Dwarven kit's pieces, and its clutter too). The Placed's edid is the base's editor ID.
+        A record or reference that a later plugin changes (Update.esm, a DLC, USSEP) counts once, as that
+        plugin has it: the game's load order decides, as it does in the game."""
         ids = ",".join(map(str, self.use)) or "0"
-        out = {}
+        rank = {plugin: load_rank(plugin) for plugin, in self.db.execute(f"SELECT plugin FROM sources WHERE id IN ({ids})")}
+        names = {}
+        for plugin, form, edid in self.db.execute(
+                f"SELECT s.plugin, t.form, t.edid FROM records t JOIN sources s ON s.id = t.src WHERE t.src IN ({ids})"
+                " AND lower(substr(t.edid, 1, ?)) = lower(?)", (len(prefix), prefix)):
+            if form not in names or rank[plugin] >= names[form][0]:
+                names[form] = (rank[plugin], edid)
+        if not names:
+            return {}
+        best = {}
         for r in self.db.execute(
-                "SELECT s.plugin, t.form, b.edid, t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t "
-                "JOIN records b ON b.form = t.base AND b.src IN (" + ids + ") JOIN sources s ON s.id = t.src "
-                f"WHERE t.src IN ({ids}) AND b.edid LIKE ? AND t.x IS NOT NULL", (prefix.replace("%", "") + "%",)):
-            out.setdefault(r[4], []).append(Placed(*r))
+                "SELECT s.plugin, t.form, '', t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t JOIN sources s ON s.id = t.src "
+                f"WHERE t.src IN ({ids}) AND t.x IS NOT NULL"):
+            if r[3] in names and (r[1] not in best or rank[r[0]] >= best[r[1]][0]):
+                best[r[1]] = (rank[r[0]], r)
+        out = {}
+        for _, r in best.values():
+            out.setdefault(r[4], []).append(Placed(*r[:2], names[r[3]][1], *r[3:]))
         return out
 
     def placed(self, form: str) -> list:

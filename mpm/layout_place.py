@@ -8,6 +8,7 @@ name, so the pieces in the cell are matched to the layout by editor ID:
 - one that stands where it should is kept, so a run can go on after a stop;
 - a piece with our prefix that the layout no longer has is only reported: the tool never deletes.
 Where the pieces stand now is read from our plugin's Spriggit text (after the CK saved and `ck-done` ran).
+Only the turn about Z is compared and set: kit pieces stand upright, so a tilt about X or Y isn't seen.
 The CK saves every 25 changes and at the end. The CK makes every record: nothing here writes a plugin.
 """
 from collections import namedtuple
@@ -23,7 +24,9 @@ class Stopped(Exception):
     """The CK failed on one step. done: how many changes it made before that (those up to the last save are saved)."""
 
     def __init__(self, step, done: int, cause: Exception):
-        super().__init__(f"stopped at {step.do} {step.edid}: {cause}")
+        """step: the Step that failed, or a text for what else failed (opening the cell, a save)."""
+        what = f"{step.do} {step.edid}" if isinstance(step, Step) else step
+        super().__init__(f"stopped at {what}: {cause}")
         self.step, self.done, self.cause = step, done, cause
 
 
@@ -56,7 +59,10 @@ def run(kit, cell: str, todo: list, say=print, every: int = EVERY) -> int:
     """Does the steps in the open CK (a mpm.ck.Ck): opens the cell, places and moves, saves every so many
     changes and at the end. Returns how many changes it made; raises Stopped at the first that fails
     (nothing is saved after it: the CK may have a window open that a save would get wrong)."""
-    kit.cell(cell)
+    try:
+        kit.cell(cell)
+    except Exception as e:
+        raise Stopped(f"opening the cell {cell}", 0, e) from e
     done = 0
     for step in todo:
         if step.do == "keep":
@@ -72,11 +78,18 @@ def run(kit, cell: str, todo: list, say=print, every: int = EVERY) -> int:
         done += 1
         say(f"  {'placed' if step.do == 'place' else 'moved back'} {step.edid} at {_at(step.at)}, turned {step.turn:g}")
         if done % every == 0:
-            kit.save()
+            _save(kit, done)
             say(f"  saved ({done} so far)")
     if done % every:
-        kit.save()
+        _save(kit, done)
     return done
+
+
+def _save(kit, done: int) -> None:
+    try:
+        kit.save()
+    except Exception as e:
+        raise Stopped("the save", done, e) from e
 
 
 def _at(at: tuple) -> str:

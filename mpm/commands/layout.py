@@ -195,8 +195,30 @@ def _standing(cfg, lay) -> list:
         index.close()
 
 
+def _placed_stamp(cfg, args) -> str:
+    """The file `place --apply` touches when it starts: the plugin's text must be newer than it (ck-done ran)."""
+    name = os.path.splitext(os.path.basename(args.layout))[0]
+    return os.path.join(build.builds_dir(cfg), "layout", f"{name}.placed")
+
+
+def _text_is_fresh(cfg, args, lay) -> None:
+    """Refuses when the plugin's Spriggit text is older than the last `place --apply`: then what stands in the
+    cell can't be known, and every piece placed since would be placed again."""
+    stamp = _placed_stamp(cfg, args)
+    if not os.path.exists(stamp):
+        return
+    folders = [s.folder for s in find.mod_sources(cfg.mods_repo or "") if s.plugin.lower() == lay.plugin.lower()]
+    newest = max((os.stat(os.path.join(top, n)).st_mtime_ns for f in folders for top, _, names in os.walk(f)
+                  for n in names), default=0)
+    if newest <= os.stat(stamp).st_mtime_ns:
+        raise mo2sync.Refused(f"{lay.plugin}'s text is older than the last layout place: run py mpm.py ck-done "
+                              "first, so it knows what the CK placed (else every piece would be placed again)")
+
+
 def _place(args, cfg) -> int:
     lay, spots = _checked(args, cfg)
+    if args.apply:
+        _text_is_fresh(cfg, args, lay)
     todo, extra = layout_place.steps(spots, lay.prefix, _standing(cfg, lay))
     changes = [s for s in todo if s.do != "keep"]
     for name in extra:
@@ -217,6 +239,13 @@ def _place(args, cfg) -> int:
     kit = ck.attach(cfg, out=os.path.join(build.builds_dir(cfg), "ck", time.strftime("%Y%m%d-%H%M%S")))
     if kit is None:
         raise mo2sync.Refused("the Creation Kit isn't open: py mpm.py ck --start <plugin> opens it")
+    if lay.plugin.lower() not in kit.title().lower():
+        raise mo2sync.Refused(f"the Creation Kit's active file isn't {lay.plugin} (its title: {kit.title()}): "
+                              f"open it with py mpm.py ck --start \"{lay.plugin}\"")
+    stamp = _placed_stamp(cfg, args)
+    os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
     try:
         done = layout_place.run(kit, lay.cell, changes)
     except layout_place.Stopped as e:

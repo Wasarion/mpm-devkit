@@ -35,6 +35,8 @@ BRANCHES = 5338
 OBJECT_TREE, OBJECT_LIST, OBJECT_FILTER = 2093, 1041, 2581
 LONGEST_LINE = 150
 LIST = "SysListView32"
+YES_NO = {"Yes": 6, "No": 7}    # Windows' own numbers for these buttons, in any language (Ja and Nej on our PC)
+BM_CLICK = 0x00F5               # the message that clicks a button
 
 
 class Refused(mo2sync.Refused):
@@ -169,7 +171,18 @@ def _our_kit(session, user, rect):
             return super()._ref_row(ref)
 
         def press(self, dialog, text, post=False):
-            """OK may ask "Rename Confirmation" first; a sent click would wait for that answer forever, so it is posted."""
+            """OK may ask "Rename Confirmation" first; a sent click would wait for that answer forever, so it is posted.
+            Yes and No: the CK on our PC asks in Swedish (Ja, Nej). Windows numbers those buttons 6 and 7 in every
+            language, so a question with no "Yes" on it is answered by the number."""
+            if text in YES_NO:
+                try:
+                    return super().press(dialog, text, post)
+                except session.CKError:
+                    button = user.GetDlgItem(dialog, YES_NO[text])
+                    if not button:
+                        raise
+                    (user.PostMessageW if post else user.SendMessageW)(button, BM_CLICK, 0, 0)
+                    return None
             if text != "OK":
                 return super().press(dialog, text, post)
             super().press(dialog, text, True)
@@ -177,7 +190,7 @@ def _our_kit(session, user, rect):
                 time.sleep(0.25)
                 asks = self.window("Rename Confirmation")
                 if asks:
-                    user.PostMessageW(user.GetDlgItem(asks, 6), 0xF5, 0, 0)
+                    user.PostMessageW(user.GetDlgItem(asks, YES_NO["Yes"]), BM_CLICK, 0, 0)
                 elif not user.IsWindow(dialog) or not user.IsWindowVisible(dialog):
                     break
             return None

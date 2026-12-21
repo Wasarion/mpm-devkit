@@ -67,6 +67,9 @@ class Scripts(Base):
         self.assertEqual(code, 0, said)
         self.assertIn("['Cell View'] False", said)
 
+    def test_title_names_the_active_file(self):
+        self.assertEqual(self.ck.title(), f"Creation Kit - [{PLUGIN}]")
+
     def test_a_mistake_names_its_line_and_the_open_windows(self):
         self.take()
         self.kit.title += "*"

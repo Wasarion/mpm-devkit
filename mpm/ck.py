@@ -449,6 +449,10 @@ class Ck:
         return path
 
     # --- files ---
+    def title(self) -> str:
+        """The Creation Kit's window title: it names the active file."""
+        return self._kit.title
+
     def unsaved(self) -> bool:
         """Is there work that isn't saved yet (the * in the title)?"""
         return "*" in self._kit.title

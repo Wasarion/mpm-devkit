@@ -23,8 +23,11 @@ def standing(edid, x, y, z=0, turn=0.0, base="03B6AB:Skyrim.esm"):
 class StandIn:
     """Writes down what the CK is asked to do. fail_at: the place or move (counted from 1) that fails."""
 
-    def __init__(self, fail_at=None):
-        self.calls, self.fail_at, self.done = [], fail_at, 0
+    def __init__(self, fail_at=None, active="Moth Priest - Test.esp", save_fails=False):
+        self.calls, self.fail_at, self.done, self.active, self.save_fails = [], fail_at, 0, active, save_fails
+
+    def title(self):
+        return f"Creation Kit - [{self.active}]"
 
     def cell(self, name):
         self.calls.append(("cell", name))
@@ -42,6 +45,8 @@ class StandIn:
         self._do(("move", ref, at, turned))
 
     def save(self):
+        if self.save_fails:
+            raise ck.Failed("the plugin wasn't written within 90 s")
         self.calls.append(("save",))
 
 
@@ -100,6 +105,13 @@ class Run(unittest.TestCase):
         self.assertEqual(kit.calls.count(("save",)), 1)              # after 25; nothing saved after the error
         self.assertNotIn(("place", "DweHallBg1way01", "MPM_T_p41", (0, 768 * 41, 0), (0, 0, 0)), kit.calls)
 
+    def test_a_failed_save_is_a_stop_too(self):
+        kit = StandIn(save_fails=True)
+        with self.assertRaises(layout_place.Stopped) as e:
+            layout_place.run(kit, "TestCell", self.places(3), say=lambda *a: None)
+        self.assertEqual(e.exception.done, 3)
+        self.assertIn("save", str(e.exception))
+
 
 class CommandBase(unittest.TestCase):
     LAYOUT = "entry DweHallBg1way01 at 0, 0, 0\nhall2 DweHallBg1way01 next to entry, north\n"
@@ -114,6 +126,14 @@ class CommandBase(unittest.TestCase):
         self.cfg = config.Config(builds=os.path.join(self.top, "builds"), mods_repo=self.repo, lock_dir=self.lock_dir)
         self.file = os.path.join(self.top, "ruin.txt")
         self.kit = StandIn()
+        self.text = os.path.join(self.repo, "test", "source", "spriggit", "Moth Priest - Test.esp", "RecordData.yaml")
+        write(self.text, b"FormKey: 000800:Moth Priest - Test.esp\n")
+
+    def ck_done(self):
+        """As ck-done would: the plugin's text written again, after the CK saved."""
+        stamp = os.path.join(self.top, "builds", "layout", "ruin.placed")
+        later = max(os.stat(stamp).st_mtime_ns if os.path.exists(stamp) else 0, os.stat(self.text).st_mtime_ns) + 10**9
+        os.utime(self.text, ns=(later, later))
 
     def run_place(self, text, *argv):
         with open(self.file, "w", encoding="utf-8") as f:
@@ -154,6 +174,33 @@ class Command(CommandBase):
                                           ("place", "DweHallBg1way01", "MPM_T_hall2", (0, 768, 0), (0, 0, 0)),
                                           ("save",)])
         self.assertIn("ck-done", said)
+
+    def test_refused_when_the_ck_has_another_plugin_open(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        self.kit.active = "Moth Priest - Main Quest.esp"
+        code, said, _ = self.run_place(self.LAYOUT, "--apply")
+        self.assertEqual(code, 2, said)
+        self.assertIn("Moth Priest - Main Quest.esp", said)
+        self.assertEqual(self.kit.calls, [])
+
+    def test_a_second_run_before_ck_done_is_refused(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        self.assertEqual(self.run_place(self.LAYOUT, "--apply")[0], 0)
+        self.kit.calls.clear()
+        code, said, _ = self.run_place(self.LAYOUT, "--apply")
+        self.assertEqual(code, 2, said)
+        self.assertIn("ck-done", said)
+        self.assertEqual(self.kit.calls, [])
+        self.ck_done()
+        code, said, _ = self.run_place(self.LAYOUT, "--apply")
+        self.assertEqual(code, 0, said)
+
+    def test_a_failed_save_says_what_was_done(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        self.kit.save_fails = True
+        code, said, _ = self.run_place(self.LAYOUT, "--apply")
+        self.assertEqual(code, 1, said)
+        self.assertIn("2 done", said)
 
     def test_a_stop_says_what_was_done(self):
         lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())

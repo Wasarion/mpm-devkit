@@ -179,8 +179,9 @@ def _our_kit(session, user, rect):
                     return super().press(dialog, text, post)
                 except session.CKError:
                     button = user.GetDlgItem(dialog, YES_NO[text])
-                    if not button:
-                        raise
+                    kind = ctypes.create_unicode_buffer(32)
+                    if not button or not user.GetClassNameW(button, kind, 32) or kind.value != "Button":
+                        raise       # no such button: say so, never click whatever else has that number
                     (user.PostMessageW if post else user.SendMessageW)(button, BM_CLICK, 0, 0)
                     return None
             if text != "OK":

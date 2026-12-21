@@ -309,10 +309,16 @@ class YesAndNo(unittest.TestCase):
                     raise CKError(f"no {text!r} button")
                 self.pressed.append((dialog, text))
 
-        buttons = {1: {"Ja": 106, "Nej": 107}, 2: {"Yes": 206, "No": 207}, 3: {"OK": 306}}
+        buttons = {1: {"Ja": 106, "Nej": 107}, 2: {"Yes": 206, "No": 207}, 3: {"OK": 306}, 4: {"Spara": 406}}
         self.clicked = []
-        numbers = {(1, 6): 106, (1, 7): 107, (2, 6): 206, (2, 7): 207}
-        user = types.SimpleNamespace(GetDlgItem=lambda dialog, n: numbers.get((dialog, n), 0),
+        numbers = {(1, 6): 106, (1, 7): 107, (2, 6): 206, (2, 7): 207, (4, 6): 406}
+        kinds = {406: "Edit"}       # dialog 4's control number 6 is a text box, not a button
+
+        def class_name(h, buffer, size):
+            buffer.value = kinds.get(h, "Button")
+            return len(buffer.value)
+
+        user = types.SimpleNamespace(GetDlgItem=lambda dialog, n: numbers.get((dialog, n), 0), GetClassNameW=class_name,
                                      SendMessageW=lambda h, msg, w, l: self.clicked.append(("sent", h, msg)),
                                      PostMessageW=lambda h, msg, w, l: self.clicked.append(("posted", h, msg)))
         session = types.SimpleNamespace(CreationKit=CreationKit, CKError=CKError)
@@ -332,6 +338,11 @@ class YesAndNo(unittest.TestCase):
     def test_a_dialog_without_yes_still_says_so(self):
         with self.assertRaises(self.CKError):
             self.kit.press(3, "Yes")
+
+    def test_a_number_6_that_isnt_a_button_is_never_clicked(self):
+        with self.assertRaises(self.CKError):
+            self.kit.press(4, "Yes")
+        self.assertEqual(self.clicked, [])
 
 
 if __name__ == "__main__":

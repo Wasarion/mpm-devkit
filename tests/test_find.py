@@ -203,3 +203,71 @@ class WorktreeHere(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+TURNED = """FormKey: 016777:Skyrim.esm
+EditorID: TurnHall
+Temporary:
+- MutagenObjectType: PlacedObject
+  FormKey: 016780:Skyrim.esm
+  Base: 0AAAAA:Skyrim.esm
+  Placement:
+    Position: 10, 20, 30
+    Rotation: 0, -0, 1.5707964
+- MutagenObjectType: PlacedObject
+  FormKey: 016781:Skyrim.esm
+  Base: 0AAAAA:Skyrim.esm
+  TeleportDestination:
+    Door: 015D5A:Skyrim.esm
+    Position: 9999, 9999, 9999
+    Rotation: 0, -0, 3.14159
+  Placement:
+    Position: -5, 6, 7
+- MutagenObjectType: PlacedObject
+  FormKey: 016782:Skyrim.esm
+  Base: 0AAAAA:Skyrim.esm
+"""
+
+
+class TurnsAndEditorIDs(unittest.TestCase):
+    """For mpm layout: where each piece in a cell stands and how it is turned, and a record by its editor ID."""
+
+    def setUp(self):
+        self.top = tempfile.mkdtemp()
+        sky = os.path.join(self.top, "Skyrim.esm")
+        for path, text in {os.path.join(sky, "spriggit-meta.json"): "{}",
+                           os.path.join(sky, "VoiceTypes", "MaleDocks - 013AEE_Skyrim.esm.yaml"): VOICE,
+                           os.path.join(sky, "Cells", "2", "2", "TurnHall - 016777_Skyrim.esm", "RecordData.yaml"): TURNED
+                           }.items():
+            write(path, text.encode())
+        self.index = records.Index(os.path.join(self.top, "records.sqlite"), workers=1)
+        self.addCleanup(self.index.close)
+        self.index.refresh(records.sources_in(self.top))
+
+    def test_a_reference_keeps_its_turn(self):
+        found = {p.form: p for p in self.index.placed_in("turnhall")}
+        self.assertEqual(len(found), 3)
+        turned = found["016780:Skyrim.esm"]
+        self.assertEqual((turned.x, turned.y, turned.z, turned.base), (10, 20, 30, "0AAAAA:Skyrim.esm"))
+        self.assertAlmostEqual(turned.turn, 90, places=2)
+        self.assertEqual(found["016782:Skyrim.esm"].turn, 0)
+
+    def test_a_door_stands_where_it_is_placed_not_where_it_leads(self):
+        door = {p.form: p for p in self.index.placed_in("TurnHall")}["016781:Skyrim.esm"]
+        self.assertEqual((door.x, door.y, door.z, door.turn), (-5, 6, 7, 0))
+
+    def test_by_edid_is_exact(self):
+        self.assertEqual([r.form for r in self.index.by_edid("maledocks")], ["013AEE:Skyrim.esm"])
+        self.assertEqual(self.index.by_edid("Male"), [])
+
+    def test_an_old_index_is_made_again(self):
+        path = os.path.join(self.top, "old.sqlite")
+        old = records.sqlite3.connect(path)
+        old.execute("CREATE TABLE refs(src INT, form TEXT)")
+        old.execute(f"PRAGMA user_version = {records.VERSION - 1}")
+        old.commit()
+        old.close()
+        index = records.Index(path, workers=1)
+        self.addCleanup(index.close)
+        index.refresh(records.sources_in(self.top))
+        self.assertEqual(len(index.placed_in("TurnHall")), 3)

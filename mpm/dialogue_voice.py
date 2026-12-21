@@ -89,12 +89,19 @@ def game_path(plugin: str, line: VoiceLine) -> str:
     return os.path.join("Sound", "Voice", plugin, line.voice_type, line.file + ".fuz")
 
 
+def page_name(speaker: str) -> str:
+    """The file name of a speaker's page. A line several people can say has the speaker "A / B / C", and Windows
+    takes no / or \\ : * ? " < > | in a file name, so "A / B / C" becomes "A, B, C.md" and the rest become -."""
+    name = speaker.replace(" / ", ", ")
+    return "".join("-" if c in '<>:"/\\|?*' else c for c in name) + ".md"
+
+
 def write_script(out_dir: str, lines: list, force: bool = False) -> list:
     """lines.csv (what mpm voice reads: voicetype, file, text, plus speaker, note and voice) with every
     line, and a page per speaker with the lines an actor records ('voice: ai' lines aren't on it).
     Refuses to replace them without force. Returns the files written."""
     speakers = sorted({x.speaker for x in lines if x.voice == "actor"})
-    targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, s + ".md") for s in speakers]
+    targets = [os.path.join(out_dir, "lines.csv")] + [os.path.join(out_dir, page_name(s)) for s in speakers]
     there = [t for t in targets if os.path.exists(t)]
     if there and not force:
         raise FileExistsError(f"{there[0]} is there already (add --force to replace it)")
@@ -127,7 +134,7 @@ def write_script(out_dir: str, lines: list, force: bool = False) -> list:
                 page += [f"## {topic}", "", said, ""]
             page += [f"**{n}.** {x.text}" + (f" ({x.note})" if x.note else ""),
                      f"`{x.voice_type}\\{x.file}.wav`", ""]
-        with open(os.path.join(out_dir, s + ".md"), "w", encoding="utf-8", newline="\n") as f:
+        with open(os.path.join(out_dir, page_name(s)), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(page))
     return targets
 

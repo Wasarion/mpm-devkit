@@ -122,6 +122,23 @@ class Script(unittest.TestCase):
         self.assertNotIn("Leave me be", page)                               # Shelur's line is on her page
         self.assertTrue(os.path.isfile(os.path.join(out, "Shelur.md")))
 
+    def test_a_page_for_several_speakers_has_a_name_windows_takes(self):
+        # G6: a line several people can say has the speaker "A / B / C". Its page was written as
+        # "A / B / C.md", which Windows reads as folders, so the whole stand-in run stopped.
+        lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
+        for x in lines:
+            if x.speaker == "Luna":
+                x.speaker = "Neetrenaza / ScoutsManyMarshes / StandsInShallows"
+            elif x.speaker == "Shelur":
+                x.speaker = 'Odd: "name"?'
+        out = tempfile.mkdtemp(prefix="mpm-script-")
+        written = dialogue_voice.write_script(out, lines)
+        self.assertEqual(sorted(os.listdir(out)),
+                         ["Neetrenaza, ScoutsManyMarshes, StandsInShallows.md", "Odd- -name--.md", "lines.csv"])
+        self.assertEqual(sorted(os.path.basename(w) for w in written), sorted(os.listdir(out)))
+        with open(os.path.join(out, "Neetrenaza, ScoutsManyMarshes, StandsInShallows.md"), encoding="utf-8") as f:
+            self.assertIn("# Neetrenaza / ScoutsManyMarshes / StandsInShallows: lines to record", f.read())
+
     def test_the_page_says_how_to_record(self):
         lines, _ = dialogue_voice.voice_lines(parsed(), IDS)
         out = tempfile.mkdtemp(prefix="mpm-script-")

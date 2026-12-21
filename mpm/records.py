@@ -13,6 +13,7 @@ with each form ID followed by its name.
 A source is one plugin's text folder. One that changed since it was read (Source.stamp) is read again by itself.
 Only text is read; nothing here writes to a plugin.
 """
+import math
 import os
 import re
 import sqlite3
@@ -21,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 FORM = re.compile(r"\b([0-9A-Fa-f]{6}):([^\n:'\"]+?\.es[mpl])\b")
 ITEM = re.compile(r"^( *)- (?:MutagenObjectType: \w+|FormKey: .*)$")
-VERSION = 2         # of the database's own layout: another number means it is made again
+VERSION = 3         # of the database's own layout: another number means it is made again
 CHUNK = 400         # files per piece of work
 NOISE = {"FormVersion", "VersionControl", "Version2", "MajorRecordFlagsRaw", "IsCompressed", "SkyrimMajorRecordFlags",
          "Fluff", "FaceMorph", "FaceParts", "TintLayers", "TextureLighting", "HeadTexture", "ObjectBounds",
@@ -32,6 +33,7 @@ NOISE_START = re.compile(r"^(Unknown|Unused|Timestamp|UnknownGroup)")
 
 Source = namedtuple("Source", "plugin folder stamp")
 Record = namedtuple("Record", "plugin form edid name type path place base x y z")
+Placed = namedtuple("Placed", "plugin form edid base place x y z turn")    # turn: degrees about Z, as the CK shows it
 
 
 class NotFound(Exception):
@@ -110,6 +112,17 @@ def _value(lines: list, key: str) -> str:
     return ""
 
 
+def _placement(ref: list) -> tuple:
+    """([x, y, z], turn about Z in degrees) from a reference's Placement block. A door's TeleportDestination
+    has a Position and Rotation too: those say where it leads, not where it stands."""
+    at = next((i for i, line in enumerate(ref) if line.strip() == "Placement:"), None)
+    block = ref[at + 1:_block_end(ref, at)] if at is not None else []
+    position, rotation = _value(block, "Position"), _value(block, "Rotation")
+    xyz = [float(n) for n in position.split(",")] if position else [None] * 3
+    turn = math.degrees(float(rotation.split(",")[2])) % 360 if rotation else 0.0
+    return xyz, round(turn, 4) % 360
+
+
 def _forms(lines: list, own: str) -> set:
     return {f"{a.upper()}:{b}" for line in lines for a, b in FORM.findall(line)} - {own}
 
@@ -136,8 +149,8 @@ def read_file(path: str, rel: str):
         base = _value(ref, "Base")
         if not its or not base:
             continue
-        at = [float(n) for n in _value(ref, "Position").split(",")] if _value(ref, "Position") else [None] * 3
-        places.append((its, _value(ref, "EditorID"), base, world or edid or form, rel, *at))
+        at, turn = _placement(ref)
+        places.append((its, _value(ref, "EditorID"), base, world or edid or form, rel, *at, turn))
         use |= {(its, f) for f in _forms(ref, its) if f != base}
     return row, places, use
 
@@ -145,6 +158,16 @@ def read_file(path: str, rel: str):
 def _read_some(job):
     folder, rels = job
     return [read_file(os.path.join(folder, rel), rel) for rel in rels]
+
+
+GAME_ORDER = ["skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm"]
+
+
+def load_rank(plugin: str) -> tuple:
+    """Where a plugin stands in the load order: the game's own masters first in the game's order, then the
+    others by name (USSEP and ours). A later one wins."""
+    name = plugin.lower()
+    return (GAME_ORDER.index(name), "") if name in GAME_ORDER else (len(GAME_ORDER), name)
 
 
 # --- the database -------------------------------------------------------------------------------------
@@ -180,7 +203,7 @@ class Index:
             self.db.executescript(f"""
                 CREATE TABLE sources(id INTEGER PRIMARY KEY, plugin TEXT, folder TEXT UNIQUE, stamp TEXT);
                 CREATE TABLE records(src INT, form TEXT, edid TEXT, name TEXT, type TEXT, path TEXT, world TEXT);
-                CREATE TABLE refs(src INT, form TEXT, edid TEXT, base TEXT, place TEXT, path TEXT, x REAL, y REAL, z REAL);
+                CREATE TABLE refs(src INT, form TEXT, edid TEXT, base TEXT, place TEXT, path TEXT, x REAL, y REAL, z REAL, rz REAL);
                 CREATE TABLE uses(src INT, form TEXT, used TEXT);
                 CREATE INDEX r_form ON records(form); CREATE INDEX r_edid ON records(edid COLLATE NOCASE);
                 CREATE INDEX p_form ON refs(form); CREATE INDEX p_base ON refs(base); CREATE INDEX p_place ON refs(place COLLATE NOCASE, x);
@@ -223,7 +246,7 @@ class Index:
 
     def _keep(self, src: int, done: list) -> None:
         self.db.executemany("INSERT INTO records VALUES(?,?,?,?,?,?,?)", [(src, *row) for row, _, _ in done if row])
-        self.db.executemany("INSERT INTO refs VALUES(?,?,?,?,?,?,?,?,?)", [(src, *p) for _, places, _ in done for p in places])
+        self.db.executemany("INSERT INTO refs VALUES(?,?,?,?,?,?,?,?,?,?)", [(src, *p) for _, places, _ in done for p in places])
         self.db.executemany("INSERT INTO uses VALUES(?,?,?)", [(src, *u) for _, _, use in done for u in use])
 
     # --- asking ---
@@ -265,6 +288,45 @@ class Index:
         ids = ",".join(map(str, self.use)) or "0"
         forms = [f for f, in self.db.execute(f"SELECT DISTINCT form FROM uses WHERE used = ? AND src IN ({ids})", (form,))]
         return [r for f in forms for r in self.by_form(f)[:1]]
+
+    def by_edid(self, edid: str, kind: str = "") -> list:
+        """The records with exactly this editor ID (any case), only of this type when one is given."""
+        if kind:
+            return self._ask("records", "t.edid = ? COLLATE NOCASE AND t.type = ?", (edid, kind))
+        return self._ask("records", "t.edid = ? COLLATE NOCASE", (edid,))
+
+    def placed_in(self, place: str) -> list:
+        """Every reference in a cell (by its editor ID) or worldspace, with its turn: [Placed]."""
+        ids = ",".join(map(str, self.use)) or "0"
+        return [Placed(*r) for r in self.db.execute(
+            "SELECT s.plugin, t.form, t.edid, t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t JOIN sources s ON s.id = t.src "
+            f"WHERE t.src IN ({ids}) AND t.place = ? COLLATE NOCASE", (place,))]
+
+    def kit_pieces(self, prefix: str) -> dict:
+        """{cell or worldspace: [Placed]} of every reference whose base's editor ID starts with these letters
+        ("Dwe": the Dwarven kit's pieces, and its clutter too). The Placed's edid is the base's editor ID.
+        A record or reference that a later plugin changes (Update.esm, a DLC, USSEP) counts once, as that
+        plugin has it: the game's load order decides, as it does in the game."""
+        ids = ",".join(map(str, self.use)) or "0"
+        rank = {plugin: load_rank(plugin) for plugin, in self.db.execute(f"SELECT plugin FROM sources WHERE id IN ({ids})")}
+        names = {}
+        for plugin, form, edid in self.db.execute(
+                f"SELECT s.plugin, t.form, t.edid FROM records t JOIN sources s ON s.id = t.src WHERE t.src IN ({ids})"
+                " AND lower(substr(t.edid, 1, ?)) = lower(?)", (len(prefix), prefix)):
+            if form not in names or rank[plugin] >= names[form][0]:
+                names[form] = (rank[plugin], edid)
+        if not names:
+            return {}
+        best = {}
+        for r in self.db.execute(
+                "SELECT s.plugin, t.form, '', t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t JOIN sources s ON s.id = t.src "
+                f"WHERE t.src IN ({ids}) AND t.x IS NOT NULL"):
+            if r[3] in names and (r[1] not in best or rank[r[0]] >= best[r[1]][0]):
+                best[r[1]] = (rank[r[0]], r)
+        out = {}
+        for _, r in best.values():
+            out.setdefault(r[4], []).append(Placed(*r[:2], names[r[3]][1], *r[3:]))
+        return out
 
     def placed(self, form: str) -> list:
         return self._ask("refs", "t.base = ?", (form,))

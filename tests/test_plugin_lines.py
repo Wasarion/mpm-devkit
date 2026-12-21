@@ -134,6 +134,30 @@ class Lines(unittest.TestCase):
         said = [(x.speaker, x.voice_type) for x in lines if x.text == "Stand aside."]
         self.assertEqual(said, [("MPM_MQ_Ulpius", "MaleOrc")])         # 013AE0 in the made-up Skyrim.esm
 
+    def test_a_talking_activator_speaks_with_its_voice_type(self):
+        # Mora (F5) has no body: his lines are said by a talking activator, MPM_MQ_MoraVoice, by a GetIsID
+        # condition on it, or in a scene whose alias is forced to its placed reference in the Hall
+        self.f.put("TalkingActivators/MPM_MQ_MoraVoice - 0001F7_x.yaml",
+                   f"FormKey: {fk(0x1F7)}\nEditorID: MPM_MQ_MoraVoice\nName:\n  TargetLanguage: English\n"
+                   f"  Value: Hermaeus Mora\nVoice: 013AE0:Skyrim.esm\n")
+        self.f.put("Cells/8/0/MPM_MQ_PinnedHallCell - 0001FC_x/RecordData.yaml",
+                   f"FormKey: {fk(0x1FC)}\nTemporary:\n- MutagenObjectType: PlacedObject\n  FormKey: {fk(0x1F8)}\n"
+                   f"  EditorID: MPM_MQ_MoraRef\n  Base: {fk(0x1F7)}\n")
+        self.f.put("Quests/MPM_MQ_Mora - 000285_x.yaml",
+                   f"FormKey: {fk(0x285)}\nEditorID: MPM_MQ_Mora\nAliases:\n- Name: Mora\n  ForcedReference: {fk(0x1F8)}\n")
+        self.f.put("Scenes/MPM_MQ_MoraScene - 000299_x.yaml",
+                   f"FormKey: {fk(0x299)}\nEditorID: MPM_MQ_MoraScene\nActions:\n- Name: ''\n  ActorID: 0\n"
+                   f"  Topic: {fk(0x298)}\nQuest: {fk(0x285)}\n")
+        self.f.topic(0x298, None, f"FormKey: {fk(0x297)}\nResponses:\n" + response(1, "A reader. Do come in.")
+                     + "Speaker: Null\n", info=0x297)
+        self.f.topic(0x296, "MPM_MQ_MoraTopicAgreed", f"FormKey: {fk(0x295)}\nConditions:\n" + getisid(fk(0x1F7))
+                     + "Responses:\n" + response(1, "Of course."), info=0x295)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        said = {x.text: (x.speaker, x.voice_type) for x in lines}
+        self.assertEqual(said["A reader. Do come in."], ("MPM_MQ_MoraVoice", "MaleOrc"))     # 013AE0 here
+        self.assertEqual(said["Of course."], ("MPM_MQ_MoraVoice", "MaleOrc"))
+        self.assertFalse([s for s in skipped if "Of course." in s.text or "A reader." in s.text])
+
     def test_a_line_with_a_getisid_condition(self):
         x = self.by_text["Moths fly at night: lay whispers in our dreams."]     # the quotes come off
         self.assertEqual(x.voice_type, "FemaleYoungEager")

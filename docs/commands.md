@@ -413,6 +413,17 @@ A plugin's header (HEDR) names the object ID the Creation Kit gives the next new
 
 Fix it where the CK will read it next: the `[WIP]` mod in MO2 (before the next CK round), and the repo's copy after `pull`.
 
+## `layout`
+
+```
+py mpm.py layout joins DweRmLgCorIn01          # how the game's own ruins put pieces next to this one
+py mpm.py layout joins DweRmLgCorIn01 --all    # also the joins vanilla uses only once
+```
+
+For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. More actions (`check`, `picture`, `place`, `compare`) come in the next PRs.
+
+`joins` lists how vanilla puts other kit pieces next to this one: on which side (north = +y in the piece's own frame, however it is turned in its cell), how far, turned how, and how often. It learns this once from the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`) and keeps it in `builds\layout\`; the first time takes about two minutes. `--kit` names the letters a kit's pieces start with (default `Dwe`, the Dwarven kit). Only reads.
+
 ## `xedit`
 
 ```

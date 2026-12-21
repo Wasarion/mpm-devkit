@@ -292,6 +292,18 @@ class Index:
             "SELECT s.plugin, t.form, t.edid, t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t JOIN sources s ON s.id = t.src "
             f"WHERE t.src IN ({ids}) AND t.place = ? COLLATE NOCASE", (place,))]
 
+    def kit_pieces(self, prefix: str) -> dict:
+        """{cell or worldspace: [Placed]} of every reference whose base's editor ID starts with prefix (a kit's
+        pieces, "Dwe" for the Dwarven kit). The Placed's edid is the base's editor ID."""
+        ids = ",".join(map(str, self.use)) or "0"
+        out = {}
+        for r in self.db.execute(
+                "SELECT s.plugin, t.form, b.edid, t.base, t.place, t.x, t.y, t.z, t.rz FROM refs t "
+                "JOIN records b ON b.form = t.base AND b.src IN (" + ids + ") JOIN sources s ON s.id = t.src "
+                f"WHERE t.src IN ({ids}) AND b.edid LIKE ? AND t.x IS NOT NULL", (prefix.replace("%", "") + "%",)):
+            out.setdefault(r[4], []).append(Placed(*r))
+        return out
+
     def placed(self, form: str) -> list:
         return self._ask("refs", "t.base = ?", (form,))
 

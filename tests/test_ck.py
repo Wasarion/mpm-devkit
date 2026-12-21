@@ -291,5 +291,59 @@ class Controls(Base):
         self.assertEqual(self.ck._control(0, ck.SCRIPTS, cls=ck.LIST), 2)
 
 
+class YesAndNo(unittest.TestCase):
+    """Our CK asks its Yes/No questions in Swedish (Ja, Nej), so AgentCreationKit's press(dialog, "Yes") found no
+    button, and Compact Active File Form IDs stopped at its question (G3). Windows numbers those two buttons 6 and 7
+    in every language."""
+
+    def setUp(self):
+        class CKError(Exception):
+            pass
+
+        class CreationKit:
+            def __init__(self):
+                self.pressed = []
+
+            def press(self, dialog, text, post=False):     # as AgentCreationKit's: by the button's text only
+                if text not in buttons[dialog]:
+                    raise CKError(f"no {text!r} button")
+                self.pressed.append((dialog, text))
+
+        buttons = {1: {"Ja": 106, "Nej": 107}, 2: {"Yes": 206, "No": 207}, 3: {"OK": 306}, 4: {"Spara": 406}}
+        self.clicked = []
+        numbers = {(1, 6): 106, (1, 7): 107, (2, 6): 206, (2, 7): 207, (4, 6): 406}
+        kinds = {406: "Edit"}       # dialog 4's control number 6 is a text box, not a button
+
+        def class_name(h, buffer, size):
+            buffer.value = kinds.get(h, "Button")
+            return len(buffer.value)
+
+        user = types.SimpleNamespace(GetDlgItem=lambda dialog, n: numbers.get((dialog, n), 0), GetClassNameW=class_name,
+                                     SendMessageW=lambda h, msg, w, l: self.clicked.append(("sent", h, msg)),
+                                     PostMessageW=lambda h, msg, w, l: self.clicked.append(("posted", h, msg)))
+        session = types.SimpleNamespace(CreationKit=CreationKit, CKError=CKError)
+        self.kit = ck._our_kit(session, user, lambda h: None)()
+        self.CKError = CKError
+
+    def test_yes_and_no_are_found_in_swedish(self):
+        self.kit.press(1, "Yes")
+        self.kit.press(1, "No", post=True)
+        self.assertEqual(self.clicked, [("sent", 106, 0xF5), ("posted", 107, 0xF5)])
+
+    def test_an_english_question_is_answered_by_its_text_as_before(self):
+        self.kit.press(2, "Yes")
+        self.assertEqual(self.kit.pressed, [(2, "Yes")])
+        self.assertEqual(self.clicked, [])
+
+    def test_a_dialog_without_yes_still_says_so(self):
+        with self.assertRaises(self.CKError):
+            self.kit.press(3, "Yes")
+
+    def test_a_number_6_that_isnt_a_button_is_never_clicked(self):
+        with self.assertRaises(self.CKError):
+            self.kit.press(4, "Yes")
+        self.assertEqual(self.clicked, [])
+
+
 if __name__ == "__main__":
     unittest.main()

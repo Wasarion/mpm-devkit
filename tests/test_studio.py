@@ -273,6 +273,22 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(code, 0, text)
 
 
+class Layouts(unittest.TestCase):
+    """The last `mpm layout compare` of each layout, the same lines `mpm ready` and the corner window show."""
+
+    def test_none_yet(self):
+        s, _ = make_studio()
+        self.assertEqual(s.live()["layouts"], [])
+
+    def test_the_last_compare(self):
+        s, _ = make_studio()
+        write(os.path.join(s.cfg.builds, "layout", "ruin.json"),
+              b'{"layout": "ruin", "when": "2026-12-21 22:00", "in_place": 3, "missing": 1, "moved": 0, "extra": 0}')
+        [shown] = s.live()["layouts"]
+        self.assertEqual(shown["level"], "warn")
+        self.assertIn("Layout ruin: 3 in place, 1 missing", shown["text"])
+
+
 def a_report(args, cfg):
     """Stands in for mpm quest-doctor: prints a report like its own."""
     print(f"MPM_Q_Quest of {os.path.basename(args.mod)}" + (f", asked for {args.quest}" if args.quest else ""))
@@ -334,7 +350,8 @@ class Page(unittest.TestCase):
         with open(studio.PAGE, encoding="utf-8") as f:
             page = f.read()
         for part in ('id="lock"', 'id="tools-box"', 'id="doctor"', 'id="doctor-out"', 'id="snapshots"',
-                     "/api/quest-doctor?mod=", "d.lock", "d.doctor_mods", "d.snapshots"):
+                     "/api/quest-doctor?mod=", "d.lock", "d.doctor_mods", "d.snapshots",
+                     'id="layouts"', "d.layouts"):
             self.assertIn(part, page)
 
     def test_the_tests_panel_shows_what_the_quest_doctor_found_at_a_failed_test(self):

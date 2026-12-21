@@ -21,7 +21,7 @@ only reads: it never changes a file and never starts a program. It shows
       the command (mpm/quest_doctor.py), and it's the one thing the page runs;
     - the snapshots `mpm snapshot take` kept (their names and when). Taking one stays a command.
 The page (studio_page.html) asks for these as JSON every few seconds:
-    /api/live   programs, the lock, running runs, journal, Papyrus, snapshots (cheap: every 2 s)
+    /api/live   programs, the lock, running runs, journal, Papyrus, snapshots, layouts (cheap: every 2 s)
     /api/mods   the mods and their checks (slower: every 30 s)
     /api/dialogue   each mod's dialogue text: topics, lines, voice files, tests (every 10 s)
     /api/setup  what mpm doctor finds on this PC, and which commands can run (every 5 minutes)
@@ -40,7 +40,7 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, build, dialogue_state, doctor, journal, lock, papyrus_log, plugin, programs, release, testrun, xedit
+from . import VERSION, build, dialogue_state, doctor, journal, lock, papyrus_log, plugin, programs, ready, release, testrun, xedit
 from .commands import quest_doctor as doctor_command
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio_page.html")
@@ -228,6 +228,7 @@ class Studio:
                 "tests": testrun.latest(build.builds_dir(self.cfg)),
                 "lock": self._cached("lock", PC_SECONDS, lambda: lock_state(self.ledger, now)),
                 "snapshots": snapshots_taken(build.builds_dir(self.cfg)),
+                "layouts": [{"level": c.level, "text": c.text} for c in ready.layouts(build.builds_dir(self.cfg))],
                 "doctor_mods": self.doctor_mods()}
 
     def doctor_mods(self) -> list:

@@ -1,6 +1,7 @@
 """mpm layout place: the Creation Kit places the layout's pieces, and moves back what has moved.
 
 The CK is a stand-in here that only writes down what it was asked; the real one is driven by mpm/ck.py."""
+import json
 import os
 import sys
 import tempfile
@@ -100,7 +101,7 @@ class Run(unittest.TestCase):
         self.assertNotIn(("place", "DweHallBg1way01", "MPM_T_p41", (0, 768 * 41, 0), (0, 0, 0)), kit.calls)
 
 
-class Command(unittest.TestCase):
+class CommandBase(unittest.TestCase):
     LAYOUT = "entry DweHallBg1way01 at 0, 0, 0\nhall2 DweHallBg1way01 next to entry, north\n"
 
     def setUp(self):
@@ -121,6 +122,8 @@ class Command(unittest.TestCase):
         code, said = run_mpm(["layout", "place", self.file, *argv], self.cfg, mock.patch.object(ck, "attach", attach))
         return code, said, attach
 
+
+class Command(CommandBase):
     def test_without_apply_it_only_prints(self):
         code, said, attach = self.run_place(self.LAYOUT)
         self.assertEqual(code, 0, said)
@@ -159,6 +162,46 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("MPM_T_hall2", said)
         self.assertIn("1 done", said)
+
+
+class CompareCommand(CommandBase):
+    def test_compare_before_anything_is_placed(self):
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write(HEAD + self.LAYOUT)
+        code, said = run_mpm(["layout", "compare", self.file], self.cfg)
+        self.assertEqual(code, 1, said)
+        self.assertIn("0 in place, 2 missing, 0 moved, 0 not in the layout", said)
+        self.assertTrue(os.path.isfile(os.path.join(self.top, "builds", "layout", "ruin.json")))
+
+
+class Compare(unittest.TestCase):
+    def setUp(self):
+        self.builds = tempfile.mkdtemp(prefix="mpm-layout-compare-")
+        self.spots = [Spot("a", "DweHallBg1way01", 0, 0, 0, 0), Spot("b", "DweHallBg1way01", 0, 768, 0, 0),
+                      Spot("c", "DweHallBg1way01", 0, 1536, 0, 0), Spot("d", "DweHallBg1way01", 0, 2304, 0, 0)]
+        self.standing = [standing("MPM_T_a", 0, 0), standing("MPM_T_b", 0, 768), standing("MPM_T_c", 50, 1536),
+                         standing("MPM_T_old", 0, 9000)]
+
+    def test_compare_counts(self):
+        code, lines, counts = layout_place.compare("ruin", self.spots, "MPM_T_", self.standing, self.builds)
+        self.assertEqual(code, 1)
+        self.assertIn("2 in place, 1 missing, 1 moved, 1 not in the layout", lines[-1])
+        self.assertIn("  missing: MPM_T_d", lines)
+        self.assertIn("  moved: MPM_T_c", lines)
+        self.assertIn("  not in the layout: MPM_T_old", lines)
+
+    def test_compare_all_in_place(self):
+        code, lines, _ = layout_place.compare("ruin", self.spots[:2], "MPM_T_", self.standing[:2], self.builds)
+        self.assertEqual(code, 0)
+        self.assertIn("2 in place", lines[-1])
+
+    def test_compare_writes_its_counts(self):
+        layout_place.compare("ruin", self.spots, "MPM_T_", self.standing, self.builds)
+        with open(os.path.join(self.builds, "layout", "ruin.json"), encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual({k: saved[k] for k in ("layout", "in_place", "missing", "moved", "extra")},
+                         {"layout": "ruin", "in_place": 2, "missing": 1, "moved": 1, "extra": 1})
+        self.assertIn("when", saved)
 
 
 if __name__ == "__main__":

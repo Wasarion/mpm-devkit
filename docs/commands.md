@@ -422,9 +422,10 @@ py mpm.py layout check <layout file>           # what is wrong with a layout, an
 py mpm.py layout picture <layout file>         # the layout seen from above, as an SVG picture
 py mpm.py layout place <layout file>           # what the CK would place and move back
 py mpm.py layout place <layout file> --apply   # the CK does it (open it first: ck --start)
+py mpm.py layout compare <layout file>         # after ck-done: which pieces stand where the layout says
 ```
 
-For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. `compare` comes in the next PR.
+For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`.
 
 `joins` lists how vanilla puts other kit pieces next to this one: on which side (north = +y in the piece's own frame, however it is turned in its cell), how far, turned how, and how often. It learns this once from the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`) and keeps it in `builds\layout\`; the first time takes about two minutes. `--kit` names the letters a kit's pieces start with (default `Dwe`, the Dwarven kit). Only reads.
 
@@ -437,6 +438,8 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 - Without `--apply` it only says what it would do.
 - `--apply` refuses unless the layout passes `check`, and unless the CK is open under the lock (`py mpm.py ck --start "<plugin>"`). It moves the mouse: nobody should use the PC meanwhile.
 - The CK saves every 25 changes and at the end. When a step fails it stops there and saves nothing more; look at the CK, save if it is right, run `ck-done`, and `place` again goes on where it stopped.
+
+`compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved).
 
 ## `xedit`
 

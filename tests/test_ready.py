@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sys
@@ -137,6 +138,34 @@ class Checks(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git isn't installed")
+class Layouts(unittest.TestCase):
+    """The last `mpm layout compare` of each layout, so ready, the studio and the corner window show it."""
+
+    def save(self, builds, name, **counts):
+        write(os.path.join(builds, "layout", f"{name}.json"),
+              json.dumps({"layout": name, "when": "2026-12-21 22:00", **counts}).encode())
+
+    def test_ready_shows_the_last_compare(self):
+        builds = tempfile.mkdtemp()
+        self.save(builds, "kagr-bthar", in_place=40, missing=1, moved=0, extra=0)
+        self.save(builds, "hall", in_place=12, missing=0, moved=0, extra=0)
+        found = {c.text.split(":")[0]: c for c in ready.layouts(builds)}
+        self.assertEqual(found["Layout kagr-bthar"].level, "warn")
+        self.assertEqual(found["Layout kagr-bthar"].group, "Layouts")
+        self.assertIn("40 in place, 1 missing", found["Layout kagr-bthar"].text)
+        self.assertEqual(found["Layout hall"].level, "ok")
+
+    def test_no_compare_saved_no_check(self):
+        self.assertEqual(ready.layouts(tempfile.mkdtemp()), [])
+        self.assertEqual(ready.layouts(""), [])
+
+    def test_a_broken_file_is_skipped(self):
+        builds = tempfile.mkdtemp()
+        write(os.path.join(builds, "layout", "bad.json"), b"{not json")
+        write(os.path.join(builds, "layout", "joins-Dwe.json"), b'{"stamp": "", "joins": []}')
+        self.assertEqual(ready.layouts(builds), [])
+
+
 class Command(unittest.TestCase):
     def run_cli(self, s):
         return run_mpm(["ready"], s.cfg,

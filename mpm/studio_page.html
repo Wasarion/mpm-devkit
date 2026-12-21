@@ -137,6 +137,7 @@
     <div id="doctor"></div>
     <pre id="doctor-out" hidden></pre>
     <div class="tool" id="snapshots"></div>
+    <div class="tool" id="layouts"></div>
   </section>
   <section class="card" id="setup-box">
     <h2>Setup <span class="muted" id="setup-note" style="font-weight:400">· what <code>mpm doctor</code> finds on this PC</span></h2>
@@ -230,6 +231,7 @@ function drawLive(d) {
 
   drawTests(d.tests || []);
   drawTools(d.doctor_mods || [], d.snapshots || []);
+  drawLayouts(d.layouts || []);
 
   const p = d.papyrus, box2 = document.getElementById("papyrus"), note = document.getElementById("papyrus-note");
   box2.replaceChildren();
@@ -330,6 +332,19 @@ function drawTools(mods, snapshots) {
     : el("span", "empty", "none taken yet."));
   box.append(el("div", "muted", "Take one: py mpm.py snapshot take <name> --quest <quest>:<stages> · "
                                 + "what changed between two: py mpm.py snapshot diff <before> <after>"));
+}
+
+// The last `mpm layout compare` of each layout: which pieces stand where the layout says.
+let shownLayouts = "";
+function drawLayouts(layouts) {
+  const now = JSON.stringify(layouts);
+  if (now === shownLayouts) return;
+  shownLayouts = now;
+  const box = document.getElementById("layouts");
+  box.replaceChildren(el("strong", null, "Layouts"),
+                      el("span", "muted", " · the last py mpm.py layout compare of each: "));
+  if (layouts.length === 0) box.append(el("span", "empty", "none compared yet."));
+  for (const l of layouts) box.append(el("div", l.level === "ok" ? "" : "warn", l.text));
 }
 
 async function askDoctor(mod) {

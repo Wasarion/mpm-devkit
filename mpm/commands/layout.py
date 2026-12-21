@@ -1,5 +1,5 @@
 """mpm layout joins <piece> [--all] [--kit Dwe] | check <layout> | picture <layout> [--out FILE] [--force]
-                 | place <layout> [--apply]
+                 | place <layout> [--apply] | compare <layout>
 
 Builds a ruin (or any interior) from a written layout file (mpm/layout.py says how one is written), with the
 pieces joined the way the game's own ruins join them (mpm/joins.py).
@@ -9,6 +9,7 @@ pieces joined the way the game's own ruins join them (mpm/joins.py).
     py mpm.py layout check <layout file>      every line read, every piece known and joined, the record count
     py mpm.py layout picture <layout file>    the layout seen from above (SVG), one drawing per level
     py mpm.py layout place <layout file>      what the CK would place and move (--apply: it does it)
+    py mpm.py layout compare <layout file>    after ck-done: which pieces stand where the layout says
 
 The joins are learnt once from the game's text (<builds>/vanilla-reference/spriggit, made with
 `mpm spriggit to-text`) and kept in <builds>/layout/, made again when that text changes.
@@ -26,7 +27,7 @@ from .. import build, ck, joins, layout, layout_picture, layout_place, lock, mo2
 from . import find
 
 NAME = "layout"
-HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it"
+HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it, compare"
 
 
 def add_arguments(p):
@@ -50,6 +51,10 @@ def add_arguments(p):
     pl.add_argument("--apply", action="store_true", help="do it (without: only says what it would do)")
     pl.add_argument("--owner", help="whose CK lock it is (default: whoever has it)")
     pl.add_argument("--kit", default="Dwe", help="the kit whose joins `next to` uses (default: Dwe)")
+    cm = sub.add_parser("compare", help="which pieces stand where the layout says (after ck-done)",
+                        description="which pieces stand where the layout says, read from the plugin's text (after ck-done)")
+    cm.add_argument("layout", help="the layout file")
+    cm.add_argument("--kit", default="Dwe", help="the kit whose joins `next to` uses (default: Dwe)")
 
 
 def vanilla_joins(cfg, kit: str, say=print) -> joins.Joins:
@@ -228,6 +233,14 @@ def _place(args, cfg) -> int:
     return 0
 
 
+def _compare(args, cfg) -> int:
+    lay, spots = _checked(args, cfg)
+    name = os.path.splitext(os.path.basename(args.layout))[0]
+    code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg))
+    print("\n".join(lines))
+    return code
+
+
 def _times(n: int) -> str:
     return f"{n} time" + ("" if n == 1 else "s")
 
@@ -240,6 +253,8 @@ def run(args, cfg) -> int:
             return _picture(args, cfg)
         if args.action == "place":
             return _place(args, cfg)
+        if args.action == "compare":
+            return _compare(args, cfg)
         found = vanilla_joins(cfg, args.kit).around(args.piece)
     except mo2sync.Refused as e:
         print(f"Refused: {e}")

@@ -120,6 +120,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | check a texture: size, format, video memory, other mods' copies | `py mpm.py dds <textures or folder>` |
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | build in the Creation Kit by script instead of by mouse (MO2 open on Mod Dev) | `py mpm.py ck --start "<our plugin>"`, then `py mpm.py ck <script>` (`--words` lists what it can say), then `py mpm.py ck --stop` |
+| build a ruin from a written layout, placed by the Creation Kit | `py mpm.py layout check <layout file>`, `picture`, then `place` (add `--apply`, with the CK open), then `ck-done` and `compare` ([layout](docs/commands.md#layout)) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |

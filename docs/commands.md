@@ -420,15 +420,23 @@ py mpm.py layout joins DweRmLgCorIn01          # how the game's own ruins put pi
 py mpm.py layout joins DweRmLgCorIn01 --all    # also the joins vanilla uses only once
 py mpm.py layout check <layout file>           # what is wrong with a layout, and the record count
 py mpm.py layout picture <layout file>         # the layout seen from above, as an SVG picture
+py mpm.py layout place <layout file>           # what the CK would place and move back
+py mpm.py layout place <layout file> --apply   # the CK does it (open it first: ck --start)
 ```
 
-For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. More actions (`place`, `compare`) come in the next PRs.
+For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`. `compare` comes in the next PR.
 
 `joins` lists how vanilla puts other kit pieces next to this one: on which side (north = +y in the piece's own frame, however it is turned in its cell), how far, turned how, and how often. It learns this once from the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`) and keeps it in `builds\layout\`; the first time takes about two minutes. `--kit` names the letters a kit's pieces start with (default `Dwe`, the Dwarven kit). Only reads.
 
 `check` reads every line and says which ones it can't read; then whether every piece is a record of the game or our mods, whether vanilla has a join for every `next to` (with its turn, if the line gives one), whether two pieces of one kind stand in the same place, and whether the pieces fit in the layout's `budget` and in the new records its plugin still has room for (a light plugin, as `next-id` counts them). Exit code 0 when all is fine, 1 with problems.
 
 `picture` draws the layout from above (north up): each piece the outline of its record's Object Bounds, turned as it stands, with its name; one drawing per level (heights rounded to 128 units), side by side. It writes `builds\layout\<layout>.svg`, or `--out FILE` (a file already there only with `--force`). Open it in a web browser. A line `check` complains about is left out.
+
+`place` brings the cell in line with the layout, through the open Creation Kit: **the layout file is the master**. Each piece gets the editor ID `prefix` + its name (`MPM_KB_hall2`), and that is how the pieces in the cell are matched to the layout. A piece that isn't in the cell is placed (dragged in from the Object Window, then its position and turn typed into its Reference window); one that stands elsewhere or is turned otherwise (more than 2 units or half a degree) is moved back, so a nudge by hand in the CK is undone unless it is written into the layout; one in its place is left alone. A piece with the prefix that the layout no longer has is only named: delete it by hand in the CK. Where the pieces stand is read from the plugin's Spriggit text, so run `ck-done` after every CK session.
+
+- Without `--apply` it only says what it would do.
+- `--apply` refuses unless the layout passes `check`, and unless the CK is open under the lock (`py mpm.py ck --start "<plugin>"`). It moves the mouse: nobody should use the PC meanwhile.
+- The CK saves every 25 changes and at the end. When a step fails it stops there and saves nothing more; look at the CK, save if it is right, run `ck-done`, and `place` again goes on where it stopped.
 
 ## `xedit`
 

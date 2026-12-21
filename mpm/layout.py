@@ -123,10 +123,11 @@ def _round(n: float):
 SAME_PLACE = 8      # units: two pieces of one base closer than this on every axis, turned alike, are one too many
 
 
-def check(lay: Layout, spots: list, bases: dict, room) -> list:
+def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0) -> list:
     """[(line, problem)] of a layout whose spots are worked out (line 0: the layout as a whole).
     bases: base editor ID -> form ID ("" or missing: the game has no such record); room: how many new records
-    still fit in the plugin (None when it has no such limit)."""
+    still fit in the plugin (None when it has no such limit); placed: how many of the layout's pieces already
+    stand in the cell, so need no new record."""
     lines = {}
     for p in lay.pieces:
         lines.setdefault(p.name, p.line)      # resolve keeps the first piece of a name given twice
@@ -141,6 +142,8 @@ def check(lay: Layout, spots: list, bases: dict, room) -> list:
     count = len(lay.pieces)
     if lay.budget is not None and count > lay.budget:
         problems.append((0, f"{count} pieces, the budget is {lay.budget}"))
-    if room is not None and count > room:
-        problems.append((0, f"{count} pieces, only {room} new records fit in {lay.plugin}"))
+    new = count - placed
+    if room is not None and new > room:
+        what = f"{count} pieces" if not placed else f"{new} pieces not placed yet"
+        problems.append((0, f"{what}, only {room} new records fit in {lay.plugin}"))
     return sorted(problems)

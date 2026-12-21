@@ -234,6 +234,12 @@ class Check(unittest.TestCase):
         self.assertIn("a", problems[0][1])
         self.assertIn("line 4", problems[0][1])
 
+    def test_check_names_the_first_line_of_a_name_given_twice(self):
+        lay = layout.read(HEAD + "a DweNo at 0, 0, 0\na DweHallBg1way01 at 0, 768, 0\n")
+        spots, _ = layout.resolve(lay, joins.Joins({}))
+        problems = layout.check(lay, spots, self.BASES, None)
+        self.assertEqual([line for line, _ in problems], [4])
+
     def test_check_over_budget(self):
         problems = self.check("budget 2\na DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 0, 768, 0\n"
                               "c DweHallBg1way01 at 0, 1536, 0\n")
@@ -266,6 +272,12 @@ class Picture(unittest.TestCase):
         # turned 90, the hall's long side (768) lies east-west: its corners are at x = +-384, y = +-352
         self.assertIn("-384,", svg)
         self.assertIn(",352", svg.replace(" ", ""))
+
+    def test_levels_round_halves_the_same_way(self):
+        svg = layout_picture.svg([layout.Spot("a", "X", 0, 0, 64, 0), layout.Spot("b", "X", 0, 0, 192, 0),
+                                  layout.Spot("c", "X", 0, 0, 320, 0)], {})
+        self.assertEqual(sorted(t for t in ("height 128", "height 256", "height 384") if f"<title>{t}</title>" in svg),
+                         ["height 128", "height 256", "height 384"])
 
     def test_a_piece_without_bounds_is_a_small_square(self):
         svg = layout_picture.svg([layout.Spot("odd", "DweOdd", 0, 0, 0, 0)], {})
@@ -302,6 +314,21 @@ class CheckAndPictureCommands(unittest.TestCase):
         code, said = self.run_layout("entry DweHallBg1way01 somewhere\n", "check")
         self.assertEqual(code, 1, said)
         self.assertIn("line 4", said)
+
+    def test_a_broken_plugin_is_refused_not_a_crash(self):
+        write(os.path.join(self.repo, "test", "mod", "Moth Priest - Test.esp"), b"not a plugin")
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "check")
+        self.assertEqual(code, 2, said)
+        self.assertIn("Moth Priest - Test.esp", said)
+
+    def test_the_default_picture_isnt_overwritten_either(self):
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture")
+        self.assertEqual(code, 0, said)
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture")
+        self.assertEqual(code, 2, said)
+        self.assertIn("--force", said)
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture", "--force")
+        self.assertEqual(code, 0, said)
 
     def test_picture_written_and_not_overwritten(self):
         out = os.path.join(self.top, "ruin.svg")

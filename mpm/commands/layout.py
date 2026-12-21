@@ -13,8 +13,8 @@ pieces joined the way the game's own ruins join them (mpm/joins.py).
 The joins are learnt once from the game's text (<builds>/vanilla-reference/spriggit, made with
 `mpm spriggit to-text`) and kept in <builds>/layout/, made again when that text changes.
 `check` counts the pieces against the layout's budget and against the new records that still fit in its plugin
-(a light plugin: see `next-id`). `picture` writes <builds>/layout/<layout>.svg, or --out FILE (a file already
-there only with --force). `place --apply` needs the CK open on the layout's plugin, under the lock
+(a light plugin: see `next-id`). `picture` writes <builds>/layout/<layout>.svg, or --out FILE; a file already
+there is only replaced with --force. `place --apply` needs the CK open on the layout's plugin, under the lock
 (`py mpm.py ck --start <plugin>`): the CK places what is missing and moves back what has moved, saving every
 25 changes; after it, `ck-done` as after every CK session. Nothing here writes to a plugin itself.
 Exit codes: 0 fine, 1 nothing found or problems, 2 refused.
@@ -95,8 +95,11 @@ def room_of(cfg, name: str):
     path = _plugin_path(cfg, name)
     if not path:
         return None, f"{name} isn't in the mods repo: its free records weren't counted"
-    with open(path, "rb") as f:
-        info = plugin.read(f.read())
+    try:
+        with open(path, "rb") as f:
+            info = plugin.read(f.read())
+    except ValueError as e:
+        raise mo2sync.Refused(f"{path} can't be read as a plugin: {e}")
     if not info.light:
         return None, f"{name} isn't a light plugin: no limit but the budget"
     used, most, fit, free = plugin.light_room(info)
@@ -159,7 +162,7 @@ def _picture(args, cfg) -> int:
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
     name = os.path.splitext(os.path.basename(args.layout))[0]
     out = os.path.abspath(args.out) if args.out else os.path.join(build.builds_dir(cfg), "layout", f"{name}.svg")
-    if args.out and os.path.exists(out) and not args.force:
+    if os.path.exists(out) and not args.force:
         raise mo2sync.Refused(f"{out} is already there: --force replaces it.")
     _, bounds = _known(cfg, spots, with_bounds=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)

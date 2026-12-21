@@ -3,6 +3,8 @@
 Each piece is drawn as its record's Object Bounds (the box the game gives it), turned as it stands. North is up.
 A level is the pieces whose height rounds to the same 128 units; the drawings stand side by side, highest first.
 """
+import math
+
 from . import joins
 
 LEVEL = 128
@@ -23,7 +25,7 @@ def svg(spots: list, bounds: dict) -> str:
     """The picture. bounds: base editor ID -> ((x1, y1, z1), (x2, y2, z2))."""
     levels = {}
     for s in spots:
-        levels.setdefault(round(s.z / LEVEL) * LEVEL, []).append(s)
+        levels.setdefault(math.floor(s.z / LEVEL + 0.5) * LEVEL, []).append(s)     # halves always up
     groups, left, top, bottom = [], 0, 0, 0
     for height in sorted(levels, reverse=True):
         drawn = [(s, _corners(s, bounds)) for s in levels[height]]

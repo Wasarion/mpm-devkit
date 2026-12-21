@@ -127,7 +127,9 @@ def check(lay: Layout, spots: list, bases: dict, room) -> list:
     """[(line, problem)] of a layout whose spots are worked out (line 0: the layout as a whole).
     bases: base editor ID -> form ID ("" or missing: the game has no such record); room: how many new records
     still fit in the plugin (None when it has no such limit)."""
-    lines = {p.name: p.line for p in lay.pieces}
+    lines = {}
+    for p in lay.pieces:
+        lines.setdefault(p.name, p.line)      # resolve keeps the first piece of a name given twice
     problems = [(lines[s.name], f"{s.name}: there is no record called {s.base} in the game or our mods")
                 for s in spots if not bases.get(s.base)]
     for i, s in enumerate(spots):

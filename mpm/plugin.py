@@ -204,13 +204,16 @@ def light_max(info: PluginInfo) -> int:
 
 
 def light_room(info: PluginInfo) -> tuple:
-    """(records used, the most it may have, new records that fit above the newest, free IDs in all) for a light
-    plugin. The CK gives a new record the ID after the newest, so only the IDs above it are handed out; the
-    gaps lower down are used only after Compact Active File Form IDs, which brings "free in all" back."""
+    """(records used, the most it may have, new records that fit, free after compacting) for a light plugin.
+    The CK hands out the header's next object ID, which `mpm next-id` sets to the newest record + 1 (0x800 when
+    there is none yet), so "fit" counts from there to the end of the range. Gaps lower down, and records
+    outside the range, are only sorted out by Compact Active File Form IDs: it numbers every record of the
+    plugin into the range, so after it the most minus all the records are free."""
     first, last = light_range(info)
-    inside = [i for i in info.own_ids if first <= i <= last]
-    newest = max(info.own_ids, default=first - 1)
-    return len(info.own_ids), last - first + 1, max(0, last - newest), last - first + 1 - len(inside)
+    used, most = len(info.own_ids), last - first + 1
+    after_compact = max(0, most - used)
+    fit = max(0, last - wanted_next_id(info) + 1)
+    return used, most, min(fit, after_compact), after_compact
 
 
 FIX = "To set it to the newest record + 1: py mpm.py next-id <plugin> --apply"

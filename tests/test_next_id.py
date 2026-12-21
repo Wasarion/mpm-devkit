@@ -46,14 +46,20 @@ class SetTheBytes(unittest.TestCase):
 
     def test_how_much_room_a_light_plugin_has_left(self):
         # Part H builds a whole ruin: each placed piece is a record, and a light plugin holds 4096 at most
+        room = plugin_reader.light_room
         info = plugin_reader.read(plugin(light=True, own_ids=(0x000, 0x001, 0x304), next_id=0x305, version=1.71))
-        self.assertEqual(plugin_reader.light_room(info), (3, 4096, 0xFFF - 0x304, 4093))
+        self.assertEqual(room(info), (3, 4096, 0xFFF - 0x304, 4093))
         old = plugin_reader.read(plugin(light=True, own_ids=(0x800, 0x900), next_id=0x901))
-        self.assertEqual(plugin_reader.light_room(old), (2, 2048, 0xFFF - 0x900, 2046))
+        self.assertEqual(room(old), (2, 2048, 0xFFF - 0x900, 2046))
+        # a new plugin starts at 0x800, as next-id sets it; the IDs below come only by compacting
         empty = plugin_reader.read(plugin(light=True, own_ids=(), next_id=0x800, version=1.71))
-        self.assertEqual(plugin_reader.light_room(empty), (0, 4096, 4096, 4096))
-        full = plugin_reader.read(plugin(light=True, own_ids=(0xFFF, 0x350B), next_id=0x350C, version=1.71))
-        self.assertEqual(plugin_reader.light_room(full), (2, 4096, 0, 4095))   # never below 0; 0x350B isn't in the range
+        self.assertEqual(room(empty), (0, 4096, 2048, 4096))
+        # a record outside the range is numbered into it by compacting, so it takes a place there too
+        outside = plugin_reader.read(plugin(light=True, own_ids=(0xFFF, 0x350B), next_id=0x350C, version=1.71))
+        self.assertEqual(room(outside), (2, 4096, 0, 4094))
+        # never more fit than there is room for (an old header with records below 0x800)
+        below = plugin_reader.read(plugin(light=True, own_ids=(0x000, 0x001), next_id=0x002))
+        self.assertEqual(room(below), (2, 2048, 2046, 2046))
 
     def test_release_check_says_how_to_fix_it(self):
         info = plugin_reader.read(plugin(light=True, own_ids=(0x800, 0xD71), next_id=0x350B))
@@ -86,17 +92,24 @@ class Command(unittest.TestCase):
         write(self.esp, plugin(light=True, own_ids=(0x000, 0x304), next_id=0x305, version=1.71))
         code, text = self.run_cli(self.esp)
         self.assertEqual(code, 0, text)
-        self.assertIn("Light plugin: 2 of 4096 records used. 3323 new records fit above 0x000304; "
+        self.assertIn("Light plugin: 2 of 4096 records used. 3323 new records fit; "
                       "4094 after Compact Active File Form IDs.", text)
 
     def test_room_when_there_are_no_gaps(self):
         write(self.esp, plugin(light=True, own_ids=(0x000, 0x001), next_id=0x002, version=1.71))
         code, text = self.run_cli(self.esp)
-        self.assertIn("Light plugin: 2 of 4096 records used. 4094 new records fit above 0x000001.", text)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Light plugin: 2 of 4096 records used. 4094 new records fit.", text)
 
-    def test_a_full_plugin_says_nothing_about_room(self):
-        write(self.esp, plugin(own_ids=(0x800, 0xD71), next_id=0xD72))      # not light: no limit to show
+    def test_room_says_the_next_id_must_be_set_first(self):
+        code, text = self.run_cli(self.esp)          # next ID 0x350B: the CK would make the next record outside
+        self.assertEqual(code, 0, text)
+        self.assertIn("new records fit once the next object ID is set right", text)
+
+    def test_a_plugin_that_isnt_light_says_nothing_about_room(self):
+        write(self.esp, plugin(own_ids=(0x800, 0xD71), next_id=0xD72))      # no ESL flag: no limit to show
         code, text = self.run_cli(self.esp)
+        self.assertEqual(code, 0, text)
         self.assertNotIn("Light plugin", text)
 
     def test_apply_sets_it_and_keeps_a_backup(self):

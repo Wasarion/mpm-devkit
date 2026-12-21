@@ -217,10 +217,10 @@ class Joins(unittest.TestCase):
 class Check(unittest.TestCase):
     BASES = {"DweHallBg1way01": HALL, "DweHallBg2way01": BEND}
 
-    def check(self, text, room=None, bases=None):
+    def check(self, text, room=None, bases=None, placed=0):
         lay = layout.read(HEAD + text)
         spots = [layout.Spot(p.name, p.base, *p.at, p.turn or 0) for p in lay.pieces]
-        return layout.check(lay, spots, self.BASES if bases is None else bases, room)
+        return layout.check(lay, spots, self.BASES if bases is None else bases, room, placed)
 
     def test_check_finds_an_unknown_piece(self):
         problems = self.check("entry DweHallBg1way01 at 0, 0, 0\nodd DweNoSuchPiece at 0, 768, 0\n")
@@ -248,6 +248,12 @@ class Check(unittest.TestCase):
     def test_check_more_than_fit(self):
         problems = self.check("a DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 0, 768, 0\n", room=1)
         self.assertEqual(problems, [(0, "2 pieces, only 1 new records fit in Moth Priest - Test.esp")])
+
+    def test_pieces_already_placed_need_no_new_records(self):
+        text = "a DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 0, 768, 0\nc DweHallBg1way01 at 0, 1536, 0\n"
+        self.assertEqual(self.check(text, room=1, placed=2), [])
+        self.assertEqual(self.check(text, room=0, placed=2),
+                         [(0, "1 pieces not placed yet, only 0 new records fit in Moth Priest - Test.esp")])
 
     def test_check_fine(self):
         self.assertEqual(self.check("a DweHallBg1way01 at 0, 0, 0\n", room=500), [])

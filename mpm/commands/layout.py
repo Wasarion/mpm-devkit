@@ -151,7 +151,7 @@ def _check(args, cfg) -> int:
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
     bases, _ = _known(cfg, spots)
     room, said = room_of(cfg, lay.plugin)
-    problems = sorted(problems + layout.check(lay, spots, bases, room))
+    problems = sorted(problems + layout.check(lay, spots, bases, room, _placed_count(cfg, lay)))
     print(said)
     for line, text in problems:
         print(f"  line {line}: {text}" if line else f"  {text}")
@@ -183,11 +183,17 @@ def _checked(args, cfg):
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
     bases, _ = _known(cfg, spots)
     room, _ = room_of(cfg, lay.plugin)
-    problems = sorted(problems + layout.check(lay, spots, bases, room))
+    problems = sorted(problems + layout.check(lay, spots, bases, room, _placed_count(cfg, lay)))
     if problems:
         raise mo2sync.Refused("the layout has problems (py mpm.py layout check):\n"
                               + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems))
     return lay, spots
+
+
+def _placed_count(cfg, lay) -> int:
+    """How many of the layout's pieces already stand in the cell: they need no new record."""
+    edids = {(lay.prefix + p.name).lower() for p in lay.pieces}
+    return sum(1 for p in _standing(cfg, lay) if p.edid.lower() in edids)
 
 
 def _standing(cfg, lay) -> list:

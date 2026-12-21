@@ -18,6 +18,7 @@ import os
 from collections import Counter, defaultdict, namedtuple
 
 NEAR = 1100
+VERSION = 1          # of how joins are learnt: another number means the kept joins are learnt again
 SIDES = ("north", "east", "south", "west")
 Join = namedtuple("Join", "other dx dy dz turn count")
 

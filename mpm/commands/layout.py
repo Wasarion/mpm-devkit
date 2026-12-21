@@ -24,7 +24,7 @@ def add_arguments(p):
                        description="how vanilla puts other pieces next to this one")
     j.add_argument("piece", help="a kit piece's editor ID, e.g. DweHallBg1way01")
     j.add_argument("--all", action="store_true", help="also the joins vanilla uses only once")
-    j.add_argument("--kit", default="Dwe", help="the letters the kit's pieces start with (default: Dwe, the Dwarven kit)")
+    j.add_argument("--kit", default="Dwe", help="the letters the editor IDs of the kit's pieces start with (default: Dwe, the Dwarven kit and its clutter)")
 
 
 def vanilla_joins(cfg, kit: str, say=print) -> joins.Joins:
@@ -33,7 +33,7 @@ def vanilla_joins(cfg, kit: str, say=print) -> joins.Joins:
     sources = records.sources_in(folder)
     if not sources:
         raise mo2sync.Refused(f"the game's text isn't in {folder}: make it with py mpm.py spriggit to-text")
-    stamp = " ".join(f"{s.plugin}={s.stamp}" for s in sources)
+    stamp = f"v{joins.VERSION} " + " ".join(f"{s.plugin}={s.stamp}" for s in sources)
     path = os.path.join(build.builds_dir(cfg), "layout", f"joins-{kit}.json")
     if os.path.isfile(path):
         kept = joins.load(path)

@@ -83,6 +83,16 @@ class TheFile(unittest.TestCase):
                 layout.read(text)
             self.assertIn(leave_out, e.exception.text)
 
+    def test_tabs_and_capitals_are_fine(self):
+        lay = layout.read(HEAD.replace("cell ", "cell\t") + "a\tDweHallBg1way01\tat 0, 0, 0\nb DweHallBg1way01 next to a, North\n")
+        self.assertEqual((lay.cell, lay.pieces[1].side), ("TestCell", "north"))
+
+    def test_a_head_line_twice_is_wrong(self):
+        with self.assertRaises(layout.Wrong) as e:
+            layout.read(HEAD + "cell OtherCell\n")
+        self.assertEqual(e.exception.line, 4)
+        self.assertIn("line 2", e.exception.text)
+
     def test_no_budget_is_none(self):
         self.assertIsNone(layout.read(HEAD).budget)
 
@@ -161,6 +171,13 @@ class Joins(unittest.TestCase):
         self.assertEqual([line for line, _ in problems], [4])
         self.assertIn("entry", problems[0][1])
 
+    def test_next_to_a_piece_that_has_its_own_problem(self):
+        _, problems = self.resolve("entry DweHallBg1way01 at 0, 0, 0\n"
+                                   "bend DweHallBg2way01 next to entry, west\n"
+                                   "after DweHallBg1way01 next to bend, north\n")
+        self.assertEqual([line for line, _ in problems], [5, 6])
+        self.assertIn("bend has a problem of its own (line 5)", problems[1][1])
+
     def test_a_name_twice(self):
         _, problems = self.resolve("entry DweHallBg1way01 at 0, 0, 0\n"
                                    "entry DweHallBg1way01 at 0, 768, 0\n")
@@ -176,6 +193,18 @@ class Joins(unittest.TestCase):
         code, said = run_mpm(["layout", "joins", "DweHallBg1way01", "--all"], cfg)
         self.assertIn("north: DweHallBg2way01 at 0, 768, 0, turned 90 (1 time)", said)
         self.assertTrue(os.path.isfile(os.path.join(self.top, "builds", "layout", "joins-Dwe.json")))
+
+    def test_joins_kept_by_older_code_are_learnt_again(self):
+        cfg = config.Config(builds=os.path.join(self.top, "builds"))
+        run_mpm(["layout", "joins", "DweHallBg1way01"], cfg)
+        kept = os.path.join(self.top, "builds", "layout", "joins-Dwe.json")
+        old = joins.load(kept)
+        old.stamp = old.stamp.replace(f"v{joins.VERSION} ", "v0 ")
+        old._by = {}
+        joins.save(old, kept)
+        code, said = run_mpm(["layout", "joins", "DweHallBg1way01"], cfg)
+        self.assertEqual(code, 0, said)
+        self.assertIn("learning", said)
 
     def test_joins_of_a_piece_vanilla_has_not(self):
         cfg = config.Config(builds=os.path.join(self.top, "builds"))

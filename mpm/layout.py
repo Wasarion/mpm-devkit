@@ -109,3 +109,27 @@ def resolve(lay: Layout, joins: joins_mod.Joins) -> tuple:
 def _round(n: float):
     """Whole units when it is near one (the turns' sines aren't exact), else two decimals."""
     return int(round(n)) if abs(n - round(n)) < 0.01 else round(n, 2)
+
+
+SAME_PLACE = 8      # units: two pieces of one base closer than this on every axis, turned alike, are one too many
+
+
+def check(lay: Layout, spots: list, bases: dict, room) -> list:
+    """[(line, problem)] of a layout whose spots are worked out (line 0: the layout as a whole).
+    bases: base editor ID -> form ID ("" or missing: the game has no such record); room: how many new records
+    still fit in the plugin (None when it has no such limit)."""
+    lines = {p.name: p.line for p in lay.pieces}
+    problems = [(lines[s.name], f"{s.name}: there is no record called {s.base} in the game or our mods")
+                for s in spots if not bases.get(s.base)]
+    for i, s in enumerate(spots):
+        for t in spots[:i]:
+            if (s.base == t.base and _same_turn(s.turn, t.turn)
+                    and all(abs(a - b) < SAME_PLACE for a, b in zip((s.x, s.y, s.z), (t.x, t.y, t.z)))):
+                problems.append((lines[s.name], f"{s.name} stands where {t.name} (line {lines[t.name]}) stands"))
+                break
+    count = len(lay.pieces)
+    if lay.budget is not None and count > lay.budget:
+        problems.append((0, f"{count} pieces, the budget is {lay.budget}"))
+    if room is not None and count > room:
+        problems.append((0, f"{count} pieces, only {room} new records fit in {lay.plugin}"))
+    return sorted(problems)

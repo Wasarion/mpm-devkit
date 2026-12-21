@@ -8,7 +8,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, joins, layout, records  # noqa: E402
-from helpers import run_mpm, write  # noqa: E402
+from helpers import plugin, run_mpm, write  # noqa: E402
+from mpm import layout_picture  # noqa: E402
 
 EXAMPLE = """# Kagr-Bthar, the first halls
 plugin Moth Priest - Main Quest.esp
@@ -182,6 +183,111 @@ class Joins(unittest.TestCase):
         code, said = run_mpm(["layout", "joins", "NoSuchPiece"], cfg)
         self.assertEqual(code, 1, said)
         self.assertIn("NoSuchPiece", said)
+
+
+class Check(unittest.TestCase):
+    BASES = {"DweHallBg1way01": HALL, "DweHallBg2way01": BEND}
+
+    def check(self, text, room=None, bases=None):
+        lay = layout.read(HEAD + text)
+        spots = [layout.Spot(p.name, p.base, *p.at, p.turn or 0) for p in lay.pieces]
+        return layout.check(lay, spots, self.BASES if bases is None else bases, room)
+
+    def test_check_finds_an_unknown_piece(self):
+        problems = self.check("entry DweHallBg1way01 at 0, 0, 0\nodd DweNoSuchPiece at 0, 768, 0\n")
+        self.assertEqual([line for line, _ in problems], [5])
+        self.assertIn("DweNoSuchPiece", problems[0][1])
+
+    def test_check_two_pieces_in_one_place(self):
+        problems = self.check("a DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 4, -3, 0\n"
+                              "c DweHallBg1way01 at 0, 0, 0 turn 90\n")
+        self.assertEqual([line for line, _ in problems], [5])
+        self.assertIn("a", problems[0][1])
+        self.assertIn("line 4", problems[0][1])
+
+    def test_check_over_budget(self):
+        problems = self.check("budget 2\na DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 0, 768, 0\n"
+                              "c DweHallBg1way01 at 0, 1536, 0\n")
+        self.assertEqual(problems, [(0, "3 pieces, the budget is 2")])
+
+    def test_check_more_than_fit(self):
+        problems = self.check("a DweHallBg1way01 at 0, 0, 0\nb DweHallBg1way01 at 0, 768, 0\n", room=1)
+        self.assertEqual(problems, [(0, "2 pieces, only 1 new records fit in Moth Priest - Test.esp")])
+
+    def test_check_fine(self):
+        self.assertEqual(self.check("a DweHallBg1way01 at 0, 0, 0\n", room=500), [])
+
+
+class Picture(unittest.TestCase):
+    BOUNDS = {"DweHallBg1way01": ((-352, -384, 0), (352, 384, 480))}
+
+    def test_picture_one_drawing_per_level(self):
+        svg = layout_picture.svg([layout.Spot("entry", "DweHallBg1way01", 0, 0, 0, 0),
+                                  layout.Spot("deep", "DweHallBg1way01", 0, 768, -512, 90)], self.BOUNDS)
+        self.assertTrue(svg.startswith("<svg"))
+        self.assertEqual(svg.count("<g"), 2)
+        self.assertIn("<title>height 0</title>", svg)
+        self.assertIn("<title>height -512</title>", svg)
+        self.assertEqual(svg.count("<polygon"), 2)
+        self.assertIn(">entry</text>", svg)
+        self.assertIn(">deep</text>", svg)
+
+    def test_a_turned_piece_is_drawn_turned(self):
+        svg = layout_picture.svg([layout.Spot("t", "DweHallBg1way01", 0, 0, 0, 90)], self.BOUNDS)
+        # turned 90, the hall's long side (768) lies east-west: its corners are at x = +-384, y = +-352
+        self.assertIn("-384,", svg)
+        self.assertIn(",352", svg.replace(" ", ""))
+
+    def test_a_piece_without_bounds_is_a_small_square(self):
+        svg = layout_picture.svg([layout.Spot("odd", "DweOdd", 0, 0, 0, 0)], {})
+        self.assertEqual(svg.count("<polygon"), 1)
+
+
+class CheckAndPictureCommands(unittest.TestCase):
+    def setUp(self):
+        self.top = tempfile.mkdtemp(prefix="mpm-layout-cmd-")
+        make_vanilla(self.top)
+        self.repo = os.path.join(self.top, "mods")
+        write(os.path.join(self.repo, "test", "mod", "Moth Priest - Test.esp"),
+              plugin(light=True, own_ids=(0x000, 0x001), next_id=0x002, version=1.71))
+        self.cfg = config.Config(builds=os.path.join(self.top, "builds"), mods_repo=self.repo)
+        self.file = os.path.join(self.top, "ruin.txt")
+
+    def run_layout(self, text, *argv):
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write(HEAD + text)
+        return run_mpm(["layout", *argv, self.file], self.cfg)
+
+    def test_check_fine_says_so(self):
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\nhall2 DweHallBg1way01 next to entry, north\n", "check")
+        self.assertEqual(code, 0, said)
+        self.assertIn("2 pieces, all fine", said)
+        self.assertIn("4094 new records fit", said)
+
+    def test_check_with_problems(self):
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\nodd DweOdd next to entry, west\n", "check")
+        self.assertEqual(code, 1, said)
+        self.assertIn("line 5", said)
+
+    def test_check_a_line_it_cant_read(self):
+        code, said = self.run_layout("entry DweHallBg1way01 somewhere\n", "check")
+        self.assertEqual(code, 1, said)
+        self.assertIn("line 4", said)
+
+    def test_picture_written_and_not_overwritten(self):
+        out = os.path.join(self.top, "ruin.svg")
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture", "--out", out)
+        self.assertEqual(code, 0, said)
+        with open(out, encoding="utf-8") as f:
+            self.assertIn("<polygon", f.read())
+        with open(out, "w", encoding="utf-8") as f:
+            f.write("mine")
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture", "--out", out)
+        self.assertEqual(code, 2, said)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "mine")
+        code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "picture", "--out", out, "--force")
+        self.assertEqual(code, 0, said)
 
 
 if __name__ == "__main__":

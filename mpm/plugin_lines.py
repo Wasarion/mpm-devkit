@@ -12,12 +12,13 @@ Who says a line (the first that applies):
 3. the scene that says its topic: the action's actor is a quest alias, filled by a forced reference or a
    unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Ulpius, C6). An alias
    that a script fills while the game runs (the dock song's Leader, G1) can be any of the quest's other
-   actors: then every alias of the quest that is filled with an NPC is a speaker.
+   actors: then every alias of the quest that is filled with an NPC (or a talking activator) is a speaker.
 A line that several people say gets a voice file for each of their voice types (once for all who share
 one). A line with none of these (anyone in a faction, the town's line) has no single speaker: it's skipped,
 and says so. The speaker's voice type is their NPC's Voice. Someone with no body (Hermaeus Mora, F5) speaks
 through a talking activator of our plugin, which has a Voice too: a GetIsID on it, or a scene alias forced
-to its placed reference, makes it the speaker. Records of our plugin come from its text;
+to its placed reference, makes it the speaker (only our plugin's talking activators: the masters are read
+for NPCs and voice types only). Records of our plugin come from its text;
 a vanilla NPC or voice type is read from its master in the game's Data folder (only the NPC_ and VTYP
 groups, by seeking past the others).
 

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sys
@@ -52,14 +53,31 @@ class Record(unittest.TestCase):
     def test_a_file_held_for_long_is_left_for_the_next_write(self):
         # results.json is only for showing the run: if it stays locked, the run goes on without it.
         r = a_record(self.builds)
+        calls = []
 
         def always_busy(src, dst):
+            calls.append(src)
             raise PermissionError(5, "Access is denied", dst)
 
-        with mock.patch.object(testrun.os, "replace", always_busy), mock.patch.object(testrun.time, "sleep"):
+        with mock.patch.object(testrun.os, "replace", always_busy), \
+                mock.patch.object(testrun.time, "sleep") as slept, \
+                mock.patch.object(testrun.sys, "stderr", io.StringIO()) as err:
             r.start_test("moths at night", 2)       # no error
+        self.assertEqual(len(calls), len(testrun.RETRY_WAITS) + 1)     # one try, then one after each wait
+        self.assertEqual([c.args[0] for c in slept.call_args_list], list(testrun.RETRY_WAITS))
+        self.assertIn("results.json is held by another program", err.getvalue())
         r.step("looked at the moths")                # the next write works again and has everything
         self.assertEqual(saved(r)["tests"][0]["state"], "running")
+
+    def test_the_last_write_tries_longer(self):
+        # finish() and stop() have no next write to catch up, so they wait longer before giving up.
+        for end in (lambda r: r.finish(1, 0, []), lambda r: r.stop()):
+            r = a_record(self.builds)
+            with mock.patch.object(testrun.os, "replace", side_effect=PermissionError(5, "Access is denied")), \
+                    mock.patch.object(testrun.time, "sleep") as slept, \
+                    mock.patch.object(testrun.sys, "stderr", io.StringIO()):
+                end(r)
+            self.assertEqual([c.args[0] for c in slept.call_args_list], list(testrun.LAST_WAITS))
 
     def test_each_step_as_it_goes(self):
         r = a_record(self.builds)

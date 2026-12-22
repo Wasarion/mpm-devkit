@@ -556,6 +556,40 @@ class Tests(InGame):
         self.assertIn({"action": "accept", "index": 0}, menus)        # Yes
         self.assertNotIn({"action": "accept", "index": 1}, menus)
 
+    def test_a_box_that_is_just_opening_or_closing_is_no_question(self):
+        """22 Dec, in the game: the look after the kit's Yes met the box as it closed, without a text any more, and
+        the test failed with "stopped at the game's question: 'a question'"."""
+        self.with_save_answers()
+        said = ["", "Creations are currently loaded. Note: Achievements are disabled. Do you wish to continue "
+                    "loading this save?", ""]
+
+        def menu(body):
+            if body.get("action") == "accept":
+                return 200, {"accepted": True}
+            if body.get("action") == "describe":
+                text = said.pop(0)
+                return 200, {"messageBoxOpen": True, **({"buttons": ["Yes", "No"], "bodyText": text} if text else {})}
+            return 200, {"messageBoxOpen": bool(said), "openMenus": ["MessageBoxMenu"] if said else ["HUD Menu"]}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        said.insert(0, "")      # the look before the load
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertEqual([b for n, b in self.fake.calls if n == "menu" and b.get("action") == "accept"],
+                         [{"action": "accept", "index": 0}])
+
+    def test_a_box_that_never_gets_a_text_is_a_failure(self):
+        self.with_save_answers()
+
+        def menu(body):
+            return 200, {"messageBoxOpen": True, **({} if body.get("action") == "describe" else {"openMenus": ["MessageBoxMenu"]})}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        with mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.5):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("a message box is open", text)
+
     def test_a_question_that_only_looks_like_it_is_still_no(self):
         # the missing-content question stays No, even if it mentions achievements
         self.with_save_answers()

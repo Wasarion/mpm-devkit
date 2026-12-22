@@ -1652,9 +1652,9 @@ def _close_menus_before_load(db: DevBench, name: str) -> tuple:
 
 
 def _open_box(db: DevBench) -> tuple:
-    """(what the open message box says, its buttons)."""
+    """(what the open message box says, its buttons). "": it has no text now, as it opens or closes."""
     box = db.tool("menu", {"action": "describe"})
-    return " ".join((box.get("bodyText") or "a question").split()), box.get("buttons") or []
+    return " ".join((box.get("bodyText") or "").split()), box.get("buttons") or []
 
 
 class _Load:
@@ -1738,6 +1738,7 @@ def load_save(db: DevBench, name: str) -> str:
     except Failed as e:
         if e.code != 504:       # 504: the game may still take it, and asking twice could load it twice
             raise
+    unread = False
     while True:
         time.sleep(min(LOAD_POLL, SAVE_LOAD_SECONDS / 4))
         waited = time.monotonic() - asked
@@ -1746,6 +1747,7 @@ def load_save(db: DevBench, name: str) -> str:
             menus = answer.get("openMenus") or []
             load.look(menus)
             text, buttons = _open_box(db) if answer.get("messageBoxOpen") else ("", [])
+            unread = bool(answer.get("messageBoxOpen")) and not text        # just opening or closing: look again
             if text and text != left_open:
                 if is_achievements_question(text) and "Yes" in buttons:
                     db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
@@ -1755,7 +1757,7 @@ def load_save(db: DevBench, name: str) -> str:
                 raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
                              f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
             sure = load.done or (not load.can_tell and waited >= min(2.0, SAVE_LOAD_SECONDS / 4))
-            if sure and LOADING_MENU not in menus and "Main Menu" not in menus \
+            if sure and not unread and LOADING_MENU not in menus and "Main Menu" not in menus \
                     and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):
                 break
         except Failed as e:
@@ -1765,7 +1767,8 @@ def load_save(db: DevBench, name: str) -> str:
         if never or waited > SAVE_LOAD_SECONDS:
             _give_up_if_frozen(db)
             where = ("at its main menu" if "Main Menu" in menus else "still loading" if load.began or not load.can_tell
-                     else "where it was before") + (f"; a message box is open: '{left_open}'" if left_open else "")
+                     else "where it was before") + (f"; a message box is open: '{left_open}'" if left_open else
+                                                      "; a message box is open that has no text" if unread else "")
             raise Failed((f"the load of the test save {name} never began in {waited:.0f} s" if never else
                           f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s") +
                          f" (the game is {where}). Is it a save of the {mo2sync.PROFILE} profile?")

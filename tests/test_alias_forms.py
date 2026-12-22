@@ -407,8 +407,8 @@ class Running(unittest.TestCase):
         self.game.calls.clear()
         db = GatedGame(self.game)
         db.paused = True
-        with self.assertRaises(gate.Busy):
-            self.run_steps({"activate": "{sword}", "go": False}, db=db)
+        self.assertFalse(self.run_steps({"activate": "{sword}", "go": False}, db=db))
+        self.assertIn("busy", db.busy)
         self.assertIn(f"sqv {QUEST}", self.game.commands())
         self.assertFalse([o for o in self.game.sent("papyrus") if o["function"] == "Activate"])
 

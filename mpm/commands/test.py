@@ -1,4 +1,5 @@
-"""mpm test <mod> [--test NAME] [--list] [--no-doctor] [--start-game]  |  mpm test --restore [--force]
+"""mpm test <mod> [--test NAME] [--match TEXT] [--list] [--no-doctor] [--start-game] [--owner NAME]
+mpm test --restore [--force]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
 says which passed. Also counts the errors from our mods that the Papyrus log gained meanwhile.
@@ -9,11 +10,15 @@ switches it off). It only reads, and never changes a result or the exit code. Th
 are backed up first and put back afterwards (mpm/testfiles.py); --restore tries again for a run
 that couldn't put them back. For a run that was stopped it first shows what it would replace, and
 --force does it. Exit codes: 0 all passed, 1 some failed, or a test file wasn't put back (that
-outranks 2 and 3), 2 refused (also: the game isn't running), 3 the game stayed busy (loading,
-paused, a menu open, a kill move: see mpm/gate.py), so wait and run it again.
+outranks 2 and 3), 2 refused (also: the game isn't running, or another session has the PC's lock), 3 the
+game was busy (loading, paused, a menu open, a kill move: see mpm/gate.py) before a single step was done, so
+wait and run it again. A game that is busy later fails the test it stops, and the next test that loads a save
+of its own goes on.
 --start-game: when the game isn't running, the kit starts it first (through the open MO2, with the
-lock) and quits it when the run ends, however it ends; the exit code stays the run's own. When the
-game is running already, the tests run in it and it is left running. See mpm/game.py.
+lock) and quits it when the run ends, however it ends (a frozen one too); the exit code stays the run's own.
+When that game crashes or freezes in the middle, it is started again, twice at most in a run, and the tests
+after that one go on. When the game is running already, the tests run in it and it is left running. See
+mpm/game.py. Tests that weren't run are named at the end, with the command that runs them.
 """
 import os
 import time
@@ -27,17 +32,39 @@ HELP = "run a mod's tests (in its mod.json) in the running game, through DevBenc
 def add_arguments(p):
     p.add_argument("mod", nargs="?", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. duskwing-moth)")
     p.add_argument("--test", action="append", metavar="NAME", help="only this test (can be given more than once)")
+    p.add_argument("--match", action="append", metavar="TEXT",
+                   help="only the tests with this in their name, in any case, like \"(H4)\" (can be given more than once)")
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
     p.add_argument("--no-doctor", action="store_true",
                    help="don't ask the quest doctor when a test fails (it only reads, and takes a few seconds)")
     p.add_argument("--start-game", action="store_true",
                    help="if the game isn't running: start it first (as py mpm.py game start) and quit it "
                         "afterwards; each test must then load a save of its own")
-    p.add_argument("--owner", help="with --start-game: your name for the PC's lock (as for py mpm.py game start)")
+    p.add_argument("--owner", help="your name for the PC's lock (as for py mpm.py game start)")
     p.add_argument("--restore", action="store_true",
                    help="put back the test files of a run that couldn't (a failed restore, a stopped run)")
     p.add_argument("--force", action="store_true",
                    help="with --restore: also put back a stopped run's file that has changed since (a copy is kept)")
+
+
+def pick(tests: list, names: list, texts: list, mod: str) -> list:
+    """The tests to run: the ones named (--test) and the ones with one of the texts in their name (--match);
+    all of them when neither was given. Refused when a name or a text finds none."""
+    if not names and not texts:
+        return tests
+    for wanted in names:
+        if wanted not in [t["name"] for t in tests]:
+            raise ingame.Refused(f"there's no test '{wanted}'; its tests: " + ", ".join(t["name"] for t in tests))
+    for text in texts:
+        if not any(text.lower() in t["name"].lower() for t in tests):
+            raise ingame.Refused(f"no test of {mod} has '{text}' in its name (py mpm.py test {mod} --list shows them all)")
+    return [t for t in tests if t["name"] in names or any(text.lower() in t["name"].lower() for text in texts)]
+
+
+def command_for(mod: str, tests: list, owner: str) -> str:
+    """The command that runs these tests, with the game started for it."""
+    asked = ["py mpm.py test", mod, "--start-game"] + ([f'--owner "{owner}"'] if owner else [])
+    return " ".join(asked + ['--test "{}"'.format(t["name"].replace('"', '\\"')) for t in tests])
 
 
 def run(args, cfg) -> int:
@@ -51,14 +78,12 @@ def run(args, cfg) -> int:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
         tests = ingame.load_tests(folder)
-        names = [t["name"] for t in tests]
-        for wanted in args.test or []:
-            if wanted not in names:
-                raise ingame.Refused(f"there's no test '{wanted}'; its tests: " + ", ".join(names))
-        chosen = [t for t in tests if not args.test or t["name"] in args.test]
+        chosen = pick(tests, args.test or [], args.match or [], mod)
+        if args.match:
+            print(f"{len(chosen)} of the mod's {len(tests)} tests picked.")
         if args.list:
-            print(f"{mod}: {len(tests)} test(s)")
-            for t in tests:
+            print(f"{mod}: {len(chosen)} test(s)")
+            for t in chosen:
                 print(f"  {t['name']}  ({len(t['steps'])} step(s))")
             return 0
         m = mo2sync.instance_mo2(cfg)
@@ -74,15 +99,24 @@ def run(args, cfg) -> int:
         print(f"{mod}: {len(chosen)} test(s), in the game through DevBench ({cfg.devbench})")
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
         doctor = None if args.no_doctor else doctor_on_failure.Doctor(folder, mod)     # asked at each failed test
-        passed, finished = 0, False
+        passed, finished, errors, not_run = 0, False, [], []
+        scripts = papyrus_log.script_names(repo)
         try:
             # the test files are put back first, even when a test fails or the run is stopped
             with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test {mod}") as guard, ingame.keep_running(db):
-                for t in chosen:
+                for n, t in enumerate(chosen):
+                    if n and db.gone and not not_run and own_game.started:
+                        errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
+                        since = ingame.log_size(log)
+                        if own_game.restart():
+                            since = min(since, 0)       # it began a new log
+                            ingame.started_again(db)
+                    if db.gone:
+                        not_run.append(t)
                     print(f"Test '{t['name']}'")
                     passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record,
                                               doctor)
-            errors = ingame.new_log_errors(log, since, papyrus_log.script_names(repo), cfg.own_plugins)
+            errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
             record.finish(passed, len(chosen) - passed, errors)
             finished = True
         finally:
@@ -100,7 +134,15 @@ def run(args, cfg) -> int:
         print("The game wasn't saved: what the tests changed is only in this game session.")
         if os.path.isdir(out):
             print(f"Screenshots and results: {out}")
+        still_there = not own_game.started
         own_game.stop()
+        if not_run:
+            print(f"{len(not_run)} test(s) weren't run, as the game stopped before them. To run them"
+                  + (" (py mpm.py game stop --kill first, if the game still stands there)" if still_there else "")
+                  + f":\n  {command_for(mod, not_run, args.owner)}")
+        if db.busy and not db.did:      # not one step got through, in any test: nothing was tested
+            print(f"Busy: {db.busy}")
+            return testfiles.exit_code(3, guard)
         # last, so the journal and the corner window show it
         left = len(guard.report.clashes) + len(guard.report.failed)
         print(f"{passed} passed, {failed} failed" + (f", and {len(errors)} Papyrus error(s)" if errors else "")

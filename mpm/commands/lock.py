@@ -69,6 +69,8 @@ def run(args, cfg) -> int:
             holder, why = ledger.release_stale(by=args.by)
             if why:
                 print(f"Refused: {why}" + (f": {lock.describe(holder, time.time())}" if holder else ""))
+                if holder and ledger.if_forgotten(holder):
+                    print(f"  {ledger.if_forgotten(holder)}")
                 return 2
             print(f"Released {holder['owner']}'s stale lock ({lock.RUNS_WORDS.get(holder.get('runs'))}).")
             return 0
@@ -93,6 +95,8 @@ def _status(ledger) -> int:
             print(f"  {NO_PROCESS}")
         print("  stale: anyone may release it (py mpm.py lock release-stale)" if not state["stale"]
               else f"  not stale: {state['stale']}")
+        if state["stale"] and ledger.if_forgotten(state["holder"]):
+            print(f"  {ledger.if_forgotten(state['holder'])}")
     for n, ticket in enumerate(state["queue"], 1):
         print(f"  waiting {n}: {ticket['owner']}, for the {lock.RUNS_WORDS.get(ticket.get('runs'))}, "
               f"since {time.strftime('%H:%M', time.localtime(ticket['since']))}")

@@ -31,6 +31,9 @@ The rules:
   has gone, it has been quiet (no take by its owner) for QUIET_MINUTES, and no program of the kind it
   guards (SkyrimSE.exe for the game...) is running. Anything that can't be told counts as "still busy".
   take releases a stale lock on its own, by the same rules.
+- One program can be the process of many sessions (the Claude app), so it may run on when the session that
+  took the lock has ended: that can't be told. A lock that is quiet, with no program of its kind open, but
+  whose process still runs, is not released; the message only says how, for who knows that session has ended.
 - hold(): the kit's own launches (mpm xedit) take the lock with their own process, and release it
   when the program they guard has finished, also when the run fails.
 - The log is only for looking back: a log that can't be written never stops a take or a release.
@@ -50,6 +53,7 @@ https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit). This is our own 
 """
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -69,6 +73,7 @@ LEDGER = "lock.json"
 MUTEX = LEDGER + ".writing"
 CLEARING = MUTEX + ".clearing"  # held while a dead writer's MUTEX is removed (see _clear_dead_writer)
 LOG = "lock-log.jsonl"
+DEFAULT_NAME = re.compile(r"mpm \w+( \((session )?\d+\))?$")       # default_owner's here, and mpm/game.py's
 # Programs that only start another one, or that end when their command has: never the session itself.
 # Names without ".exe", small letters; every python... (python3.12, pythonw) counts too.
 LAUNCHERS = ("py", "pyw", "bash", "sh", "dash", "zsh", "fish", "cmd", "powershell", "pwsh", "conhost",
@@ -92,6 +97,11 @@ def default_folder(env=None) -> str:
 def folder(cfg=None) -> str:
     """The lock's folder: the "lock_dir" setting, else MPM_LOCK_DIR, else default_folder()."""
     return (getattr(cfg, "lock_dir", "") or os.environ.get("MPM_LOCK_DIR") or default_folder())
+
+
+def is_default_name(owner: str) -> bool:
+    """Is this a name the kit made up because no --owner was given ("mpm game", "mpm ck (session 1234)")?"""
+    return bool(DEFAULT_NAME.match(owner or ""))
 
 
 def default_owner(what: str) -> str:
@@ -370,6 +380,26 @@ class Ledger:
             return f"a program it guards is open ({names})"
         return ""
 
+    def if_forgotten(self, holder: dict) -> str:
+        """What to do when this lock's session has ended without releasing it, or "" while the lock was used
+        lately or a program it guards is open."""
+        quiet = self.now() - float(holder.get("active") or 0)
+        if quiet < self.quiet or self.running(holder.get("runs", "")):
+            return ""
+        return (f"Nobody has used it for {quiet / 60:.0f} min, and no {RUNS_WORDS.get(holder.get('runs'), 'program')} "
+                f"is open. If you know that session has ended: py mpm.py lock release --owner \"{holder['owner']}\"")
+
+    def touch(self, owner: str) -> bool:
+        """Marks owner's lock as in use just now, whatever process took it. False: owner doesn't hold it."""
+        with self._writing():
+            data = self._read()
+            holder = data["holder"]
+            if not holder or holder.get("owner") != owner:
+                return False
+            holder["active"] = self.now()
+            self._write(data)
+            return True
+
     def _waiting(self, data: dict) -> list:
         """The queue without the waiters whose process has gone."""
         return [t for t in data["queue"] if self.alive(t.get("pid"), t.get("pid_started"))]
@@ -443,8 +473,9 @@ class Ledger:
                     ": the same name as yours, but taken by another process that still runs. Another "
                     "session? Use a name of your own. This session, from another window? Release it "
                     f"first (py mpm.py lock release --owner \"{owner}\")")
+                forgotten = self.if_forgotten(other) if "taken" in other else ""
                 raise Busy(describe(other, self.now()) + same_name + (
-                    f" (waited {wait:.0f} s)" if wait > 0 else ""))
+                    f" (waited {wait:.0f} s)" if wait > 0 else "") + (f". {forgotten}" if forgotten else ""))
             time.sleep(poll)
 
     def _leave_queue(self, owner: str) -> None:

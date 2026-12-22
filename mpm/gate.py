@@ -17,8 +17,10 @@ holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
   (OVERLAYS: the HUD, the cursor, the fader, the main menu's mist);
 - the player is in a kill move: Papyrus Actor.IsInKillMove on the player (0x14) is true;
 - DevBench answers a look with an error (504: the game's main thread didn't take the task).
-When the wait runs out it stops the run with Busy, which names what blocked it: mpm test and
-mpm test-save then end with exit code 3 (the game is busy: wait, and run it again). When DevBench
+When the wait runs out it raises Busy, which names what blocked it, and what to do about it (a message
+box with its words and buttons). In mpm test that fails the test, and the next one that loads a save of its
+own goes on; the run ends with exit code 3 (wait, and run it again) only when nothing was done at all, and
+so does mpm test-save. When every look found the frames standing still, Busy says the game is frozen. When DevBench
 doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't running: start it,
 retrying alone won't help). Its message tells "nobody at DevBench's address" from "no answer in time"
 (a frozen game). That is for a game that never answered in this run. One that answered and then

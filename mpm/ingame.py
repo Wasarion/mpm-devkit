@@ -33,8 +33,12 @@ A mod's tests are in its mod.json, next to its build steps:
 A failed step ends its test; the next test still runs. When a test ends, passed or failed, the menus
 it left open are closed (close_menus: a book, a container, a conversation; never the main menu, a
 loading screen or a message box), so the next test doesn't start behind one. If the game stops
-answering during a test (a crash), that test fails, the tests after it aren't tried, and the run ends
-with its summary as usual (DevBench.tool, Gone).
+answering during a test (a crash), or its frames stand still (frozen: DevBench still answers), that test
+fails, and the tests after it aren't tried (DevBench.tool, Gone) unless mpm test may start the game again
+(started_again). A game that stays busy (the safety gate's Busy) only fails its test: the next one that
+loads a save of its own goes on. A call that only reads is asked again on DevBench's 504 (_look).
+A test save counts as loaded only when the game has loaded it (_Load), and after it the game's own
+autosaves are off (NO_AUTOSAVES).
 
 Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
 - {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
@@ -128,7 +132,7 @@ either too short or too long):
   and what was said meanwhile: that is how B5's stall (Luna sitting, 8 Dec) was found.
 - {"listen": true} starts writing down every subtitle shown, from then to the end of the test (also
   while other steps run: Luna and Solvig say their lines while the player walks up, B6, 8 Dec). They
-  are kept as heard.txt with the test's results.
+  are kept as heard.txt with the test's results. A second "listen" starts anew for the "heard" after it.
 - {"heard": "Mother wrote down", "wait": 30} passes once that was said since "listen" (case and spaces
   don't count); it waits up to "wait" seconds (default 15) for it. "said": false: it mustn't be said
   within "wait" (default: what was heard so far).
@@ -146,7 +150,8 @@ The player dying, and the clock going back (18 Dec, Watch): after each step the 
 (GameDaysPassed) and whether the player is dead. When the player died, or the clock went back (the game
 quietly loaded an older autosave after a death, as in E3's night test), the test stops and fails with
 "the player died; the game loaded an older autosave (at day 6.88; ...)", never with what a step read from
-the older game. A save the test loads on purpose (its test save, or a "game" "load" step) is not that.
+the older game. A save the test loads on purpose (its test save, or a "game" "load" step) is not that, nor
+a step that sets the clock itself ("set gamehour to 17.5": sets_clock).
 
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except

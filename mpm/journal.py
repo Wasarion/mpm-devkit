@@ -14,7 +14,8 @@ without the chat. `mpm journal` reads it; `mpm studio` shows it.
 
 While a run is going, its output is written to runs/<id>.txt as it's printed, and a mark
 runs/<id>.running says it's going (gone when it ends). So `mpm studio` can show a long run
-(xEdit, voice) live.
+(xEdit, voice) live. The mark holds the process id of the run: a run that was killed leaves its
+mark behind, and isn't shown as running once that process has gone.
 
 The journal is on where the kit is set up on a PC (it has mpm.local.json): in a "journal"
 folder next to mpm.py, or where "journal" in mpm.local.json says (MPM_JOURNAL wins; "" turns
@@ -27,11 +28,14 @@ import sys
 import time
 from contextlib import redirect_stdout
 
+from . import lock
+
 INDEX = "journal.jsonl"
 RUNS = "runs"
 RUNNING = ".running"
 SUMMARY_LENGTH = 300
-STALE_HOURS = 12        # a mark this old is from a run that was killed, not one still going
+STALE_HOURS = 12        # a mark without a process id (from an older kit) counts as killed after this
+MARK_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)     # seconds between tries, when a reader holds the mark
 
 
 class Tee(io.TextIOBase):
@@ -95,7 +99,8 @@ def what_ran(entry: dict) -> str:
     """e.g. "release duskwing-moth --check": the command, its text values (a folder by its name)
     and its switches that were on. The full values stay in the entry's "args"."""
     words = [entry.get("command", "?")]
-    for key, value in entry.get("args", {}).items():
+    args = entry.get("args")
+    for key, value in args.items() if isinstance(args, dict) else ():
         if value is True:
             words.append("--" + key.replace("_", "-"))
         elif isinstance(value, str):
@@ -116,9 +121,10 @@ def _start(folder, command, args, started):
         "command": command,
         "args": {k: _plain(v) for k, v in vars(args).items() if k != "command"},
     }
+    pid = os.getpid()
     try:
         with open(os.path.join(folder, RUNS, run_id + RUNNING), "w", encoding="utf-8") as f:
-            json.dump(dict(entry, started_at=started), f)
+            json.dump(dict(entry, started_at=started, pid=pid, pid_started=lock.process_started(pid)), f)
     except OSError:
         out.close()
         raise
@@ -132,7 +138,18 @@ def _finish(folder, entry, started, exit_value, summary):
     order = ("id", "started", "seconds", "command", "args", "exit", "summary", "output")
     with open(os.path.join(folder, INDEX), "a", encoding="utf-8") as f:
         f.write(json.dumps({k: entry[k] for k in order}, ensure_ascii=False) + "\n")
-    os.remove(os.path.join(folder, RUNS, entry["id"] + RUNNING))
+    _take_away(os.path.join(folder, RUNS, entry["id"] + RUNNING))
+
+
+def _take_away(mark):
+    """Removes a 'running' mark. Windows refuses while the Moth window or the studio reads it: then
+    it's tried again after each wait."""
+    for wait in MARK_WAITS:
+        try:
+            return os.remove(mark)
+        except PermissionError:
+            time.sleep(wait)
+    os.remove(mark)
 
 
 def _warn(folder, error):
@@ -171,24 +188,28 @@ def recorded(folder: str, command: str, args, run):
 
 
 def read(folder: str, limit=None) -> list:
-    """The journal's entries, newest first. Lines that aren't valid JSON are skipped."""
+    """The journal's entries, newest first. Damaged lines (a power cut leaves them) are skipped."""
     path = os.path.join(folder, INDEX)
     if not os.path.isfile(path):
         return []
     found = []
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
-                found.append(json.loads(line))
-            except json.JSONDecodeError:
+                entry = json.loads(line)
+            except ValueError:
                 continue
+            if isinstance(entry, dict):
+                found.append(entry)
     found.reverse()
     return found[:limit] if limit else found
 
 
-def running(folder: str, now=None) -> list:
-    """The runs going right now (their 'running' marks), newest first. Marks older than
-    STALE_HOURS are left out: those runs were killed and never took their mark away."""
+def running(folder: str, now=None, alive=None) -> list:
+    """The runs going right now (their 'running' marks), newest first. Left out: marks whose process
+    has gone (alive(pid, started) says so), and marks without a process id older than STALE_HOURS.
+    Those runs were killed and never took their mark away."""
+    alive = alive or lock.process_alive
     now = time.time() if now is None else now
     runs = os.path.join(folder, RUNS)
     found = []
@@ -199,8 +220,14 @@ def running(folder: str, now=None) -> list:
             try:
                 with open(os.path.join(runs, name), encoding="utf-8") as f:
                     mark = json.load(f)
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError):
                 continue
-            if now - mark.get("started_at", 0) < STALE_HOURS * 3600:
+            if not isinstance(mark, dict) or not mark.get("id") or not isinstance(mark.get("started_at"), (int, float)):
+                continue
+            if isinstance(mark.get("pid"), int):
+                going = alive(mark["pid"], mark.get("pid_started"))
+            else:
+                going = now - mark["started_at"] < STALE_HOURS * 3600
+            if going:
                 found.append(mark)
-    return sorted(found, key=lambda m: m.get("started_at", 0), reverse=True)
+    return sorted(found, key=lambda m: m["started_at"], reverse=True)

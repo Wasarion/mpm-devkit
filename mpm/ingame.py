@@ -178,6 +178,7 @@ DEFAULT_URL = config.DEFAULT_DEVBENCH
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
 SAVE_LOAD_SECONDS = 120.0   # how long a test save may take to load
 LOAD_BEGIN_SECONDS = 60.0   # how long the game may take to begin loading it, after it was asked
+BOX_SECONDS = 10.0          # how long a message box may be open without a text: it has none as it opens or closes
 LOAD_POLL = 0.5             # seconds between two looks at a save that loads
 FROZEN_LOOK = 20.0          # seconds the frame counter must stand still for a game to count as frozen (a long
                             # loading screen may hold it for some seconds)
@@ -1652,9 +1653,9 @@ def _close_menus_before_load(db: DevBench, name: str) -> tuple:
 
 
 def _open_box(db: DevBench) -> tuple:
-    """(what the open message box says, its buttons)."""
+    """(what the open message box says, its buttons). "": it has no text now, as it opens or closes."""
     box = db.tool("menu", {"action": "describe"})
-    return " ".join((box.get("bodyText") or "a question").split()), box.get("buttons") or []
+    return " ".join((box.get("bodyText") or "").split()), box.get("buttons") or []
 
 
 class _Load:
@@ -1738,6 +1739,8 @@ def load_save(db: DevBench, name: str) -> str:
     except Failed as e:
         if e.code != 504:       # 504: the game may still take it, and asking twice could load it twice
             raise
+    box = ""                    # what the last look said about a message box that is still in the way
+    readable = asked            # when there was last no box, or one with a text
     while True:
         time.sleep(min(LOAD_POLL, SAVE_LOAD_SECONDS / 4))
         waited = time.monotonic() - asked
@@ -1746,16 +1749,23 @@ def load_save(db: DevBench, name: str) -> str:
             menus = answer.get("openMenus") or []
             load.look(menus)
             text, buttons = _open_box(db) if answer.get("messageBoxOpen") else ("", [])
-            if text and text != left_open:
-                if is_achievements_question(text) and "Yes" in buttons:
-                    db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
-                    continue
+            box = ""
+            if answer.get("messageBoxOpen") and not text and time.monotonic() - readable < BOX_SECONDS:
+                box = "a message box is open that has no text"      # just opening or closing: look again
+            elif is_achievements_question(text) and "Yes" in buttons:
+                db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
+                box = f"a message box is open: '{text}'"            # until a look finds it gone
+            elif answer.get("messageBoxOpen") and (not text or text != left_open):
                 if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
                     db.tool("menu", {"action": "accept", "index": buttons.index("No")})
+                if not text:
+                    raise Failed(f"loading the test save {name} stopped at a message box without a text, "
+                                 f"open for {BOX_SECONDS:g} s: the kit answered No, if it could. Look at the game.")
                 raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
                              f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
+            readable = readable if box and not text else time.monotonic()
             sure = load.done or (not load.can_tell and waited >= min(2.0, SAVE_LOAD_SECONDS / 4))
-            if sure and LOADING_MENU not in menus and "Main Menu" not in menus \
+            if sure and not box and LOADING_MENU not in menus and "Main Menu" not in menus \
                     and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):
                 break
         except Failed as e:
@@ -1765,7 +1775,8 @@ def load_save(db: DevBench, name: str) -> str:
         if never or waited > SAVE_LOAD_SECONDS:
             _give_up_if_frozen(db)
             where = ("at its main menu" if "Main Menu" in menus else "still loading" if load.began or not load.can_tell
-                     else "where it was before") + (f"; a message box is open: '{left_open}'" if left_open else "")
+                     else "where it was before") + (f"; a message box is open: '{left_open}'" if left_open else
+                                                      f"; {box}" if box else "")
             raise Failed((f"the load of the test save {name} never began in {waited:.0f} s" if never else
                           f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s") +
                          f" (the game is {where}). Is it a save of the {mo2sync.PROFILE} profile?")

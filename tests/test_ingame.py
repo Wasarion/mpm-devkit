@@ -556,6 +556,55 @@ class Tests(InGame):
         self.assertIn({"action": "accept", "index": 0}, menus)        # Yes
         self.assertNotIn({"action": "accept", "index": 1}, menus)
 
+    ACHIEVEMENTS = ("Creations are currently loaded. Note: Achievements are disabled. Do you wish to continue "
+                    "loading this save?")
+
+    def a_box_while_loading(self, says, seconds=2.0):
+        """Runs the mod's one test; from the load on a message box is open for as long as says() gives something:
+        its text, or "" for a box without one. Returns the exit code, what was printed, and the buttons pressed."""
+        self.with_save_answers()
+        loading = lambda: any(n == "game" and b.get("action") == "load" for n, b in self.fake.calls)
+
+        def menu(body):
+            if body.get("action") == "accept":
+                return 200, {"accepted": True}
+            text = says(body) if loading() else None
+            if body.get("action") == "describe":
+                return 200, {"messageBoxOpen": True, "buttons": ["Yes", "No"], **({"bodyText": text} if text else {})}
+            return 200, {"messageBoxOpen": text is not None, "openMenus": ["HUD Menu"] + ["MessageBoxMenu"] * (text is not None)}
+        self.fake.answers["menu"] = menu
+        self.recipe([BOOK], test_save="Save9_test")
+        with mock.patch.object(ingame, "SAVE_LOAD_SECONDS", seconds), mock.patch.object(ingame, "LOAD_POLL", 0.02):
+            code, text = self.run_cli("moth")
+        return code, text, [b["index"] for n, b in self.fake.calls if n == "menu" and b.get("action") == "accept"]
+
+    def test_a_box_that_is_just_opening_or_closing_is_no_question(self):
+        """22 Dec, in the game: the look after the kit's Yes met the box as it closed, without a text any more, and
+        the test failed with "stopped at the game's question: 'a question'"."""
+        looks = ["", self.ACHIEVEMENTS, ""]
+
+        def says(body):
+            if body.get("action") == "describe":
+                return looks.pop(0)
+            return looks[0] if looks else None
+        code, text, pressed = self.a_box_while_loading(says)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(pressed, [0])
+
+    def test_a_box_that_never_gets_a_text_is_answered_no(self):
+        """Left open, it would stop every load after this one too."""
+        with mock.patch.object(ingame, "BOX_SECONDS", 0.1):
+            code, text, pressed = self.a_box_while_loading(lambda body: "")
+        self.assertEqual(code, 1, text)
+        self.assertIn("a message box without a text", text)
+        self.assertEqual(pressed, [1])
+
+    def test_a_question_that_stays_open_after_the_yes_ends_at_the_time_limit(self):
+        code, text, pressed = self.a_box_while_loading(lambda body: self.ACHIEVEMENTS, seconds=0.5)
+        self.assertEqual(code, 1, text)
+        self.assertIn("a message box is open: 'Creations are currently loaded", text)
+        self.assertEqual(set(pressed), {0})
+
     def test_a_question_that_only_looks_like_it_is_still_no(self):
         # the missing-content question stays No, even if it mentions achievements
         self.with_save_answers()

@@ -91,6 +91,8 @@ def short_waits_for_a_pretend_game() -> None:
       of it, at most 2 s, is also the pause before each look at whether the save has loaded;
     - ingame.LEFT_OPEN_WAIT, how long a menu a test left open gets to close, each of the three
       times it is asked (2 s in the kit): a pretend menu closes at once, or never;
+    - ingame.LOOK_AGAIN, how long a call that only reads is asked again while the game is busy (15 s in the
+      kit): only a pretend game that stays busy waits it out;
     - the waits of `mpm game start` and `stop` (mpm/game.py): the pauses between two looks at the
       starting or quitting game (2 s and 0.5 s in the kit), and how long the game's process gets to
       show up and to end (60 s each). A pretend game is there, or gone, at once; only the tests of
@@ -101,7 +103,7 @@ def short_waits_for_a_pretend_game() -> None:
     gets its own value."""
     from mpm import game, gate, ingame
     for patcher in (mock.patch.object(gate, "GAP", 0.01), mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.4),
-                    mock.patch.object(ingame, "LEFT_OPEN_WAIT", 0.1),
+                    mock.patch.object(ingame, "LEFT_OPEN_WAIT", 0.1), mock.patch.object(ingame, "LOOK_AGAIN", 0.5),
                     mock.patch.multiple(game, START_POLL=0.01, STOP_POLL=0.01, PROCESS_SECONDS=0.2,
                                         STOP_SECONDS=0.2, START_SECONDS=5.0, LOOK_SECONDS=2.0)):
         patcher.start()

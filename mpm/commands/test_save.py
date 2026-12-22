@@ -1,4 +1,4 @@
-"""mpm test-save <mod> [<name>] [--list] [--apply]
+"""mpm test-save <mod> [<name>] [--list] [--apply] [--owner NAME]
 
 Makes the test saves a mod's mod.json lists ("test_saves"), so its tests can start near their place
 instead of walking there from one save (plan t44, C1). This is the one time the kit saves the game,
@@ -11,13 +11,13 @@ and only like this:
 - the files the mod's tests change ("test_files" in mod.json) are backed up first and put back
   afterwards, as after its tests (mpm/testfiles.py).
 Exit codes: 0 done (or shown), 1 a step or the save failed, or a test file wasn't put back (that
-outranks 2 and 3), 2 refused (also: the game isn't running), 3 the game stayed busy (see mpm/gate.py),
+outranks 2 and 3), 2 refused (also: the game isn't running, or another session has the PC's lock), 3 the game stayed busy (see mpm/gate.py),
 so nothing was saved: wait and run it again.
 """
 import os
 import time
 
-from .. import build, gate, ingame, mo2live, mo2sync, ready, testfiles
+from .. import build, game, gate, ingame, mo2live, mo2sync, ready, testfiles
 
 NAME = "test-save"
 HELP = "make the test saves a mod's mod.json lists: once each, in new slots only (--apply does it)"
@@ -27,6 +27,7 @@ def add_arguments(p):
     p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     p.add_argument("name", nargs="?", help="the test save to make (MPM_...), one of the mod's \"test_saves\"")
     p.add_argument("--list", action="store_true", help="list the mod's test saves and whether each is made (the game needn't run)")
+    p.add_argument("--owner", help="your name for the PC's lock (as for py mpm.py game start)")
     p.add_argument("--apply", action="store_true", help="make it: load, run the steps, save (without it: only show)")
 
 
@@ -63,6 +64,7 @@ def run(args, cfg) -> int:
         if not args.apply:
             print("Nothing done. Add --apply to make it (the game must run, in Mod Dev).")
             return 0
+        game.use_lock(cfg, args.owner or "")
         files = testfiles.files_for(folder, testfiles.places(cfg, m))
         db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))

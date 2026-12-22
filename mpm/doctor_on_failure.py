@@ -136,7 +136,7 @@ class _Reads:
     def __init__(self, db, seconds: float):
         self.seconds = seconds
         self.until = time.monotonic() + seconds
-        self.db = ingame.DevBench(db.url, timeout=CALL_SECONDS, gate=db.gate)
+        self.db = ingame.DevBench(db.url, timeout=CALL_SECONDS, gate=db.gate, again=0)
         self.db.answered = True     # the game answered this run's test: no answer now means it has stopped
 
     def _ask(self, ask):

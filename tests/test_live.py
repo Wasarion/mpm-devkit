@@ -88,6 +88,7 @@ class World(Base):
                        "MPM_Door": ("Morthal", (100.0, 0.0, 0.0)), "MPM_FarDoor": ("Docks", (9000.0, 5000.0, 0.0))}
         self.opens = {"MPM_Door": ("Cave", (0.0, 110.0, 0.0))}     # what the E key does at each door
         self.activates, self.busy, self.loading, self.moves = {}, 0, 0, True
+        self.locks, self.key, self.keys_held = {}, None, 0          # each door's lock level; its key
         self.fake.answers.update(papyrus=self.papyrus, console=self.console, menu=self.menu, input=self.input,
                                  inspect=lambda body: self.now() or (200, {
                                      "playerLoaded": True, "cell": {"editorId": self.places["0x14"][0]}}))
@@ -131,8 +132,13 @@ class World(Base):
 
     def papyrus(self, body):
         on, name = (body.get("self") or {}).get("form"), body["function"]
-        if name in ("IsInKillMove", "IsLocked"):
+        if name == "IsInKillMove":
             return 200, {"returned": False}
+        if name == "IsLocked":
+            return 200, {"returned": bool(self.locks.get(on))}
+        if name in ("GetLockLevel", "GetKey", "GetItemCount"):
+            return 200, {"returned": {"GetLockLevel": self.locks.get(on), "GetKey": self.key,
+                                      "GetItemCount": self.keys_held}[name]}
         if name == "Activate":
             self.through(self.activates)
         busy = self.now()
@@ -196,6 +202,32 @@ class World(Base):
         self.assertEqual(code, 1, said)
         self.assertIn("Stopped in line 1: Failed", said)
         self.assertIn("the player is still in Morthal", said)
+
+    def test_a_door_with_a_lock_to_pick_is_not_tried(self):
+        # E would open the Lockpicking Menu, and everything after it waits behind that
+        self.locks = {"MPM_Door": 50}
+        code, said = self.live('door("MPM_Door")')
+        self.assertEqual(code, 1, said)
+        self.assertIn("locked (level 50)", said)
+        self.assertFalse([b for n, b in self.fake.calls if n == "input"])
+
+    def test_with_its_key_a_locked_door_is_tried(self):
+        self.locks, self.key, self.keys_held = {"MPM_Door": 50}, {"formId": "0x7F1", "editorId": "MPM_Key"}, 1
+        code, said = self.live('show(door("MPM_Door"))')
+        self.assertEqual(code, 0, said)
+
+    def test_a_door_that_needs_a_key_may_be_opened_by_its_script(self):
+        # the door of Kagr-Bthar: level 255, and its script opens it for whoever carries the lexicon
+        self.locks = {"MPM_Door": 255}
+        code, said = self.live('show(door("MPM_Door"))')
+        self.assertEqual(code, 0, said)
+
+    def test_a_door_without_0x(self):
+        self.places["0x1B1F3"] = ("Morthal", (100.0, 0.0, 0.0))
+        self.opens = {"0x1B1F3": ("Cave", (0.0, 110.0, 0.0))}
+        code, said = self.live('show(door("1B1F3"))')
+        self.assertEqual(code, 0, said)
+        self.assertIn("Cave", said)
 
     # --- listen ---
     def test_a_second_listen_starts_a_new_list(self):

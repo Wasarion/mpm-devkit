@@ -99,6 +99,13 @@ def folder(cfg=None) -> str:
     return (getattr(cfg, "lock_dir", "") or os.environ.get("MPM_LOCK_DIR") or default_folder())
 
 
+def same_name(owner: str) -> str:
+    """What to say to someone refused by a lock that has their own name."""
+    return (": the same name as yours, but taken by another process that still runs. Another "
+            "session? Use a name of your own. This session, from another window? Release it "
+            f"first (py mpm.py lock release --owner \"{owner}\")")
+
+
 def is_default_name(owner: str) -> bool:
     """Is this a name the kit made up because no --owner was given ("mpm game", "mpm ck (session 1234)")?"""
     return bool(DEFAULT_NAME.match(owner or ""))
@@ -469,12 +476,9 @@ class Ledger:
             if time.monotonic() >= end:
                 if wait > 0:
                     self._leave_queue(owner)
-                same_name = "" if other.get("owner") != owner or "taken" not in other else (
-                    ": the same name as yours, but taken by another process that still runs. Another "
-                    "session? Use a name of your own. This session, from another window? Release it "
-                    f"first (py mpm.py lock release --owner \"{owner}\")")
+                name = same_name(owner) if other.get("owner") == owner and "taken" in other else ""
                 forgotten = self.if_forgotten(other) if "taken" in other else ""
-                raise Busy(describe(other, self.now()) + same_name + (
+                raise Busy(describe(other, self.now()) + name + (
                     f" (waited {wait:.0f} s)" if wait > 0 else "") + (f". {forgotten}" if forgotten else ""))
             time.sleep(poll)
 

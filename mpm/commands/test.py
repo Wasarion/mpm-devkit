@@ -11,8 +11,8 @@ are backed up first and put back afterwards (mpm/testfiles.py); --restore tries 
 that couldn't put them back. For a run that was stopped it first shows what it would replace, and
 --force does it. Exit codes: 0 all passed, 1 some failed, or a test file wasn't put back (that
 outranks 2 and 3), 2 refused (also: the game isn't running, or another session has the PC's lock), 3 the
-game was busy (loading, paused, a menu open, a kill move: see mpm/gate.py) before a single step was done, so
-wait and run it again. A game that is busy later fails the test it stops, and the next test that loads a save
+game was busy (loading, paused, a menu open, a kill move: see mpm/gate.py): that alone stopped every test,
+before a single step was done, so wait and run it again. A game that is busy later fails the test it stops, and the next test that loads a save
 of its own goes on.
 --start-game: when the game isn't running, the kit starts it first (through the open MO2, with the
 lock) and quits it when the run ends, however it ends (a frozen one too); the exit code stays the run's own.
@@ -61,10 +61,14 @@ def pick(tests: list, names: list, texts: list, mod: str) -> list:
     return [t for t in tests if t["name"] in names or any(text.lower() in t["name"].lower() for text in texts)]
 
 
-def command_for(mod: str, tests: list, owner: str) -> str:
-    """The command that runs these tests, with the game started for it."""
-    asked = ["py mpm.py test", mod, "--start-game"] + ([f'--owner "{owner}"'] if owner else [])
-    return " ".join(asked + ['--test "{}"'.format(t["name"].replace('"', '\\"')) for t in tests])
+def commands_for(mod: str, tests: list, owner: str) -> list:
+    """The commands that run these tests: one for those that load a save of their own, with the game started for
+    it, and one for the others, which --start-game refuses: they need the game open with a save loaded."""
+    asked = ["py mpm.py test", f'"{mod}"' if " " in mod else mod]
+    who = [f'--owner "{owner}"'] if owner else []
+    names = [['--test "{}"'.format(t["name"].replace('"', '\\"')) for t in tests if bool(t.get("save")) == own]
+             for own in (True, False)]
+    return [" ".join(asked + flag + who + some) for some, flag in zip(names, (["--start-game"], [])) if some]
 
 
 def run(args, cfg) -> int:
@@ -100,22 +104,26 @@ def run(args, cfg) -> int:
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
         doctor = None if args.no_doctor else doctor_on_failure.Doctor(folder, mod)     # asked at each failed test
         passed, finished, errors, not_run = 0, False, [], []
+        only_busy, given_up = True, False       # every test so far was stopped by a busy game; no restart any more
         scripts = papyrus_log.script_names(repo)
         try:
             # the test files are put back first, even when a test fails or the run is stopped
             with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test {mod}") as guard, ingame.keep_running(db):
-                for n, t in enumerate(chosen):
-                    if n and db.gone and not not_run and own_game.started:
+                for t in chosen:
+                    if db.gone and own_game.started and not given_up:
                         errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
                         since = ingame.log_size(log)
                         if own_game.restart():
                             since = min(since, 0)       # it began a new log
                             ingame.started_again(db)
-                    if db.gone:
+                        else:
+                            given_up = True
+                    if ingame.why_not_run(db, t):
                         not_run.append(t)
                     print(f"Test '{t['name']}'")
-                    passed += ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record,
-                                              doctor)
+                    ok = ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record, doctor)
+                    passed += ok
+                    only_busy = only_busy and not ok and bool(db.busy)
             errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
             record.finish(passed, len(chosen) - passed, errors)
             finished = True
@@ -137,10 +145,13 @@ def run(args, cfg) -> int:
         still_there = not own_game.started
         own_game.stop()
         if not_run:
-            print(f"{len(not_run)} test(s) weren't run, as the game stopped before them. To run them"
-                  + (" (py mpm.py game stop --kill first, if the game still stands there)" if still_there else "")
-                  + f":\n  {command_for(mod, not_run, args.owner)}")
-        if db.busy and not db.did:      # not one step got through, in any test: nothing was tested
+            print(f"{len(not_run)} test(s) weren't run, as the game " + ("stopped" if db.gone else "was left busy")
+                  + " before them. To run them"
+                  + (" (py mpm.py game stop --kill first, if the game still stands there)" if still_there and db.gone else "")
+                  + ":")
+            for command in commands_for(args.mod, not_run, args.owner):
+                print("  " + command)
+        if only_busy and not db.did:    # nothing passed or failed for a reason of its own, and no step got through
             print(f"Busy: {db.busy}")
             return testfiles.exit_code(3, guard)
         # last, so the journal and the corner window show it

@@ -25,6 +25,12 @@ DOOR_REACH = 250        # units: from here the player can open a door
 DOOR_STAND = 150        # units: how far in front of a door the player is put
 DOOR_SECONDS = 8.0      # seconds after a try for the door to open and the loading to begin
 DOOR_MOVED = 100        # units: farther than this from where they stood, the player has been moved
+KEY_ONLY = 255          # the lock level of a door that can't be picked
+
+
+def _form(ref: str) -> str:
+    """A reference as Papyrus takes it: a form ID written the console's way (1B140) gets its 0x."""
+    return f"0x{ref}" if re.fullmatch("(?=.*[0-9])[0-9A-Fa-f]{5,8}", ref) else ref
 
 
 class Live:
@@ -74,7 +80,7 @@ class Live:
         """A Papyrus function's answer: pap("Actor", "IsDead", on="0x1B140"). A form is given as {"form": "0x14"}."""
         options = {"action": "call", "script": script, "function": function, "args": list(args), "timeoutMs": 30000}
         if on:
-            options["self"] = {"form": on}
+            options["self"] = {"form": _form(on)}
         return self.tool("papyrus", **options).get("returned")
 
     def wait(self, seconds: float):
@@ -132,9 +138,8 @@ class Live:
     def _far(self, ref: str):
         """How far the player is from a reference (ingame.ELSEWHERE or more: in another place), or None when the
         game can't say."""
-        form = f"0x{ref}" if re.fullmatch("[0-9A-Fa-f]{5,8}", ref) else ref     # the console's way: without 0x
         try:
-            far = self.pap("ObjectReference", "GetDistance", {"form": form}, on=PLAYER)
+            far = self.pap("ObjectReference", "GetDistance", {"form": _form(ref)}, on=PLAYER)
         except ingame.Failed as e:
             if e.code is None or e.code == 504:
                 raise
@@ -144,7 +149,12 @@ class Live:
     def door(self, ref: str, wait: float = 60) -> tuple:
         """Through a load door, as the player: goes to it when it's far away, faces it, presses E (then from
         150 units in front of it and behind it, then a plain Activate) and waits out the loading screen.
-        Returns the new (cell, position); fails when the player is still where they were."""
+        Returns the new (cell, position); fails when the player is still where they were, and at once at a door
+        with a lock to pick that they have no key for: E would open the Lockpicking Menu there. One that only a
+        key opens (level 255) is tried: a script may open it (Kagr-Bthar's does, for who carries the lexicon)."""
+        level = self.locked(ref)
+        if level and level < KEY_ONLY and not self._has_key(ref):
+            raise ingame.Failed(f"{ref} is locked (level {level}), and the player has no key for it")
         far = self._far(ref)
         if far is not None and far > DOOR_REACH:
             self.go(ref, wait)
@@ -180,6 +190,10 @@ class Live:
                     end, loaded = min(end, time.monotonic() + DOOR_SECONDS), False
         raise ingame.Failed(f"{ref} didn't take the player anywhere: the player is still in {cell} "
                             f"({', '.join(f'{v:.0f}' for v in place)}). Lock level: {self.locked(ref)}")
+
+    def _has_key(self, ref: str) -> bool:
+        key = self.pap("ObjectReference", "GetKey", on=ref)
+        return isinstance(key, dict) and bool(key.get("formId")) and bool(self.has(key["formId"]))
 
     def hour(self, at: float):
         """The clock by the console, at once. People don't walk to their new place: go away and back, or use a

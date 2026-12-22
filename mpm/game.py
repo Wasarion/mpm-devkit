@@ -88,15 +88,16 @@ def kill(pid: int) -> bool:
 
 # ---------------------------------------------------------------- who and where
 
-def default_owner() -> str:
+def default_owner(session=None) -> str:
     """The lock's owner name when --owner isn't given: MPM_LOCK_OWNER (a session's own name), else
     "mpm game (session N)". N is the process id of the session's own program (lock.session_process),
     the same for every command of one session: so `game stop` finds the lock `game start` took,
-    and two sessions never share a name."""
+    and two sessions never share a name. session: that process id, when the caller has it already. It can't be
+    found any more once the shell a run was started from has ended, so a run settles its name once (ForTests)."""
     named = os.environ.get("MPM_LOCK_OWNER")
     if named:
         return named
-    session = lock.session_process()
+    session = session or lock.session_process()
     return f"mpm game (session {session})" if session else "mpm game"
 
 
@@ -105,7 +106,7 @@ def look(url: str) -> tuple:
     health: what /api/health says ({"frame": 9301, "lastLifecycle": "dataLoaded", ...}), or None
             when DevBench doesn't answer (the game isn't running, or is only just starting);
     menus:  the names of the open menus, or None when DevBench gives no list (too busy to answer)."""
-    db = ingame.DevBench(url, timeout=LOOK_SECONDS)
+    db = ingame.DevBench(url, timeout=LOOK_SECONDS, again=0)
     try:
         health = db.health()
     except mo2sync.Refused:
@@ -140,7 +141,7 @@ def status_lines(cfg) -> list:
             where = "The game is running, at the main menu (no save is loaded)."
         else:
             try:
-                state = ingame.DevBench(cfg.devbench, timeout=LOOK_SECONDS).tool("inspect", {"kind": "state"})
+                state = ingame.DevBench(cfg.devbench, timeout=LOOK_SECONDS, again=0).tool("inspect", {"kind": "state"})
                 loaded = state.get("playerLoaded")
             except (mo2sync.Refused, ingame.Failed):
                 loaded = None
@@ -169,7 +170,7 @@ def use_lock(cfg, owner: str = "") -> None:
         if not holder or not state["stale"]:
             return
         name, session = holder.get("owner"), lock.session_process()
-        ours = name == (owner or default_owner())
+        ours = name == (owner or default_owner(session))
         theirs = holder.get("pid")
         if (ours or lock.is_default_name(name)) and (
                 not theirs or theirs == session or not ledger.alive(theirs, holder.get("pid_started"))
@@ -179,8 +180,10 @@ def use_lock(cfg, owner: str = "") -> None:
         forgotten = ledger.if_forgotten(holder)
     except lock.LedgerError as e:
         raise Refused(str(e)) from None
-    raise Refused(f"the game is another session's now: {lock.describe(holder, time.time())}. Wait until it is done "
-                  f"with it. If that is you: --owner \"{name}\"." + (f" {forgotten}" if forgotten else ""))
+    who = lock.describe(holder, time.time())
+    raise Refused((f"{who}{lock.same_name(name)}." if ours else
+                   f"the game is another session's now: {who}. Wait until it is done with it. If that is you: "
+                   f"--owner \"{name}\".") + (f" {forgotten}" if forgotten else ""))
 
 
 # ---------------------------------------------------------------- start
@@ -282,17 +285,19 @@ def _wait_for_main_menu(cfg, link, started: dict) -> float:
         time.sleep(START_POLL)
 
 
-def start(cfg, owner: str = "", say=print) -> None:
+def start(cfg, owner: str = "", say=print, session=None) -> None:
     """Start the game through the open MO2 and wait for its main menu, holding the lock for owner
     (default: default_owner()). Refused: nothing was started. Failed: MO2 was asked, and it went
-    wrong; the lock is released again unless a game is running."""
-    owner = owner or default_owner()
+    wrong; the lock is released again unless a game is running.
+    session: the process the lock follows (default: lock.session_process())."""
+    session = session or lock.session_process()
+    owner = owner or default_owner(session)
     link, title = check_start(cfg)
     ledger = lock.Ledger(lock.folder(cfg))
     try:
         before = ledger.status()["holder"]
         had_it = bool(before) and before.get("owner") == owner      # taken by hand before: left to its owner
-        held = ledger.take(owner, "game", pid=lock.session_process())
+        held = ledger.take(owner, "game", pid=session)
     except (lock.Busy, lock.LedgerError) as e:
         raise Refused(str(e)) from None
     say(f"The lock is yours: {lock.describe(held, time.time())}.")
@@ -363,6 +368,11 @@ def stop(cfg, owner: str = "", force: bool = False, say=print) -> None:
             raise Refused(f"this game is another session's: {lock.describe(holder, time.time())}. Only its "
                           f"owner quits it (py mpm.py game stop --owner \"{holder['owner']}\", if that is you).")
         _quit(cfg.devbench, force, say)
+    _give_back(ledger, holder, owner, say)
+
+
+def _give_back(ledger, holder, owner: str, say) -> None:
+    """Releases the lock if owner holds it for the game; else says whose it is."""
     if holder and holder.get("owner") == owner and holder.get("runs") != "game":
         say(f"Your lock isn't for the game, so it is left as it is: {lock.describe(holder, time.time())}.")
     elif holder and holder.get("owner") == owner:
@@ -413,7 +423,12 @@ class ForTests:
 
     def __init__(self, cfg, wanted: bool, owner: str = ""):
         self.cfg, self.wanted, self.owner = cfg, wanted, owner
+        self.session = None         # the process the lock follows
+        if wanted:                  # both settled now, for the whole run: see default_owner
+            self.session = lock.session_process()
+            self.owner = owner or default_owner(self.session)
         self.started = False        # did this run start the game (so it is this run's to quit)?
+        self.pids = None            # the process ids of the game this run started (None: can't be told)
         self.restarts = 0
 
     def start(self, needs_loaded: bool) -> None:
@@ -430,11 +445,25 @@ class ForTests:
             raise Refused("--start-game starts the game at its main menu and loads no save, so each test must "
                           "load a save of its own (\"save\" on the test, or \"test_save\" in mod.json).")
         try:
-            start(self.cfg, self.owner)
+            self._start()
             self.started = True
         except Failed:
             self.started = is_open("game")      # started, but stuck: quit it when the run ends
             raise
+
+    def _start(self) -> None:
+        try:
+            start(self.cfg, self.owner, session=self.session)
+        finally:
+            self.pids = (set(game_pids()) or None) if is_open("game") else set()
+
+    def _another(self) -> bool:
+        """Does a game run now that this run didn't start (opened by hand after the run's own had gone)?"""
+        now = set(game_pids()) if self.pids is not None and is_open("game") else set()
+        if not now or now & self.pids:
+            return False
+        print("A game is running that this run didn't start: it is left alone.")
+        return True
 
     def restart(self) -> bool:
         """The game crashed or froze in the middle of the run: start it again, with the lock held all along.
@@ -444,12 +473,14 @@ class ForTests:
         if self.restarts >= self.RESTARTS:
             print(f"The game was started again {self.RESTARTS} times in this run already: not again.")
             return False
+        if self._another():
+            return False
         self.restarts += 1
         print(f"The game crashed or froze: starting it again ({self.restarts} of at most {self.RESTARTS} times in a run).")
         try:
             if is_open("game"):
                 _quit(self.cfg.devbench, True, print)
-            start(self.cfg, self.owner)
+            self._start()
         except (Refused, Failed) as e:
             print(f"The game couldn't be started again: {e}")
             return False
@@ -463,6 +494,10 @@ class ForTests:
             return
         self.started = False
         try:
-            stop(self.cfg, self.owner, force=True)
-        except (Refused, Failed) as e:
+            if self._another():         # only the lock is this run's
+                ledger = lock.Ledger(lock.folder(self.cfg))
+                _give_back(ledger, ledger.status()["holder"], self.owner, print)
+            else:
+                stop(self.cfg, self.owner, force=True)
+        except (Refused, Failed, lock.LedgerError) as e:
             print(f"The game wasn't quit: {e}")

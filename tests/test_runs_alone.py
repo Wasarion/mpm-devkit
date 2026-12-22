@@ -10,6 +10,7 @@ game must cost one test, not the run, and must be said for what it is.
 - a second "listen" hears only what is said after it."""
 import contextlib
 import io
+import json
 import os
 import socketserver
 import sys
@@ -19,9 +20,10 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import gate, ingame  # noqa: E402
-from helpers import serve, short_waits_for_a_pretend_game  # noqa: E402
+from mpm import config, gate, ingame, mo2sync  # noqa: E402
+from helpers import run_mpm, serve, short_waits_for_a_pretend_game  # noqa: E402
 from test_gate import FakeGame  # noqa: E402
+from test_ingame import mo2_instance  # noqa: E402
 
 QUEST = "MPM_MQ_Quest"
 ACTS = {"tool": "console", "args": {"command": "setstage MPM_MQ_Quest 10"}}
@@ -125,7 +127,7 @@ class ABusyGame(Base):
         self.assertIn("Do you want to read it?", text)
         self.assertIn("0 = Read it, 1 = Leave it", text)
         self.assertIn("accept", text)
-        self.assertEqual(self.game.sent("console") if hasattr(self.game, "sent") else [], [])
+        self.assertEqual(self.game.sent("console"), [])
 
     def test_the_next_test_goes_on_when_it_loads_its_own_save(self):
         self.game.open_box()
@@ -167,6 +169,90 @@ class ABusyGame(Base):
             ingame.make_save(self.db, "MPM_Y", recipe, self.out, self.out, self.out)
 
 
+class AFrozenGame(Base):
+    """Its frames stand still, and DevBench still answers. Whatever step finds it, the run knows from then on."""
+    LISTEN = {"listen": True}
+
+    def freeze_at(self, command):
+        self.game.on_console = {command: self.game.stop_clock}
+
+    def frozen(self, *steps, **more):
+        ok, text = self.run_test(*steps, **more)
+        self.assertFalse(ok, text)
+        self.assertIn("frozen", self.db.gone, text)
+        self.assertIn("not run", self.run_test(ACTS, save="MPM_X")[1])
+
+    def test_seen_from_a_where_step(self):
+        self.freeze_at("setstage")
+        self.game.busy = {"GetSitState": 10 ** 6}
+        self.frozen(ACTS, {"where": "0x1B140", "sitting": True, "wait": 0})
+
+    def test_seen_from_a_snapshot_step(self):
+        self.freeze_at("setstage")
+        self.game.busy = {"console": 0, "GetFormID": 10 ** 6, "inventory": 10 ** 6}
+        self.frozen(ACTS, {"snapshot": "now", "quests": {QUEST: [10]}})
+
+    def test_seen_from_an_alias(self):
+        self.freeze_at("sqv")
+        self.frozen({"activate": "{sword}"}, forms={"sword": {"alias": "Sword", "quest": QUEST}})
+
+    def test_seen_from_an_expectation_that_failed(self):
+        self.freeze_at("setstage")
+        self.frozen(ACTS, dict(LOOKS, expect={"playerLoaded": False}))
+
+    def test_nothing_heard_in_a_frozen_game_is_no_pass(self):
+        self.freeze_at("setstage")
+        self.frozen(self.LISTEN, ACTS, {"heard": "She's gone", "said": False})
+
+    def test_nothing_heard_in_a_game_that_goes_on_is_one(self):
+        ok, text = self.run_test(self.LISTEN, ACTS, {"heard": "She's gone", "said": False})
+        self.assertTrue(ok, text)
+
+    def test_a_failure_in_a_game_that_goes_on_is_only_that(self):
+        self.assertFalse(self.run_test(dict(LOOKS, expect={"playerLoaded": False}))[0])
+        self.assertEqual(self.db.gone, "")
+
+
+class ExitCodes(Base):
+    """mpm test: exit 3 ("nothing was tested, run it again") may never hide a test that passed or failed."""
+    SETS = {"tool": "console", "args": {"command": "boxed"}}
+    FAILS = dict(LOOKS, expect={"playerLoaded": False})
+
+    def run_command(self, *tests):
+        repo = tempfile.mkdtemp()
+        os.makedirs(os.path.join(repo, "moth", "mod"))
+        with open(os.path.join(repo, "moth", "mod.json"), "w", encoding="utf-8") as f:
+            json.dump({"tests": [{"name": f"test {n}", "steps": steps} for n, steps in enumerate(tests, 1)]}, f)
+        cfg = config.Config(mods_repo=repo, devbench=self.game.url, builds=tempfile.mkdtemp(),
+                            screenshots=tempfile.mkdtemp())
+        with mock.patch.multiple(gate, WAIT=0.2, POLL=0.02):
+            return run_mpm(["test", "moth", "--no-doctor"], cfg,
+                           mock.patch.object(mo2sync, "instance_mo2", return_value=mo2_instance()))
+
+    def test_only_busy_is_3(self):
+        self.game.open_box()
+        code, text = self.run_command([ACTS], [LOOKS])
+        self.assertEqual(code, 3, text)
+
+    def test_a_failure_before_it_is_1(self):
+        self.game.open_box()
+        code, text = self.run_command([self.FAILS], [ACTS])
+        self.assertEqual(code, 1, text)
+        self.assertIn("0 passed, 2 failed", text)
+
+    def test_a_pass_before_it_is_1(self):
+        self.game.open_box()
+        code, text = self.run_command([LOOKS], [ACTS])
+        self.assertEqual(code, 1, text)
+        self.assertIn("1 passed, 1 failed", text)
+
+    def test_the_tests_a_busy_game_kept_from_running_are_named(self):
+        self.game.open_box()
+        code, text = self.run_command([self.FAILS], [ACTS], [LOOKS])
+        self.assertIn("1 test(s) weren't run", text)
+        self.assertIn('py mpm.py test moth --test "test 3"', text)
+
+
 class Loading(Base):
     def load(self):
         return ingame.load_save(self.db, "MPM_X")
@@ -191,6 +277,17 @@ class Loading(Base):
         with self.assertRaises(ingame.Failed) as failed:
             self.load()
         self.assertIn("didn't load within", str(failed.exception))
+
+    def test_health_that_says_nothing_for_a_moment_is_no_sign(self):
+        self.game.loads = "never"
+        said = iter(["postLoadGame", None])
+        with mock.patch.object(ingame._Load, "_lifecycle", lambda load: next(said, "postLoadGame")), \
+                self.assertRaises(ingame.Failed) as failed:
+            self.load()
+        self.assertIn("never began", str(failed.exception))
+        with mock.patch.object(ingame._Load, "_lifecycle", lambda load, said=iter([None]): next(said, "postLoadGame")), \
+                self.assertRaises(ingame.Failed):
+            self.load()
 
     def test_the_loading_screen_is_a_sign_too(self):
         self.game.loads = "slowly"
@@ -280,6 +377,25 @@ class AskedAgain(Base):
         ok, text = self.run_test(dict(LOOKS, expect={"playerLoaded": True}))
         self.assertTrue(ok, text)
 
+    def test_the_forms_right_after_a_load(self):
+        self.game.papyrus = {"GetFormFromFile": {"formId": "0x5000804"}}
+        self.game.busy = {"GetFormFromFile": 2}
+        ok, text = self.run_test(LOOKS, forms={"spawner": ["Moth.esp", "0x804"]})
+        self.assertTrue(ok, text)
+
+    def test_the_topics_of_a_conversation_and_the_clock(self):
+        self.game.papyrus = {"GetInt": 0}
+        for step, what in (({"topic": "Any moths?", "offered": False}, "GetInt"), ({"time": "10:00"}, "scene")):
+            with self.subTest(step):
+                self.game.open_menus = ["HUD Menu", "Dialogue Menu"] if "topic" in step else ["HUD Menu"]
+                self.game.busy = {what: 2}
+                self.assertNotIn("504", self.run_test(step)[1])
+
+    def test_not_a_step_with_a_time_limit_of_its_own(self):
+        self.game.busy = {"wait": 1}
+        self.assertFalse(self.run_test({"tool": "wait", "args": {"until": "menu", "name": "X", "timeoutMs": 60000}})[0])
+        self.assertEqual(len(self.game.sent("wait")), 1)
+
     def test_a_step_that_acts_is_never_sent_twice(self):
         self.game.busy = {"console": 1}
         self.assertFalse(self.run_test(ACTS)[0])
@@ -311,6 +427,18 @@ class TheClock(Base):
                     self.game.answer = back
                 ok, text = self.run_test(step, LOOKS)
                 self.assertTrue(ok, text)
+
+    def test_a_script_that_sets_the_clocks_global_isnt_a_death(self):
+        answer = self.game.answer
+
+        def back(name, body):
+            if body.get("function") == "SetValue":
+                self.game.days = 7.1
+            return answer(name, body)
+        self.game.answer = back
+        ok, text = self.run_test({"tool": "papyrus", "args": {"action": "call", "script": "GlobalVariable",
+                                  "function": "SetValue", "self": {"form": "0x38"}, "args": [10.0]}}, LOOKS)
+        self.assertTrue(ok, text)
 
     def test_the_watch_goes_on_after_it(self):
         self.game.on_console = {"set gamehour": lambda: setattr(self.game, "days", 7.1),

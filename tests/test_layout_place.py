@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import ck, config, layout, layout_place, lock, records  # noqa: E402
+from mpm import ck, config, layout, layout_place, layout_text, lock, watchdog  # noqa: E402
 from helpers import plugin, run_mpm, write  # noqa: E402
 from test_layout import HEAD, make_vanilla  # noqa: E402
 
@@ -17,7 +17,7 @@ Spot, Step = layout.Spot, layout_place.Step
 
 
 def standing(edid, x, y, z=0, turn=0.0, base="03B6AB:Skyrim.esm"):
-    return records.Placed("Moth Priest - Test.esp", "000900:Moth Priest - Test.esp", edid, base, "TestCell", x, y, z, turn)
+    return layout_text.Standing(edid, "000900:Moth Priest - Test.esp", base, x, y, z, turn)
 
 
 class StandIn:
@@ -25,6 +25,14 @@ class StandIn:
 
     def __init__(self, fail_at=None, active="Moth Priest - Test.esp", save_fails=False):
         self.calls, self.fail_at, self.done, self.active, self.save_fails = [], fail_at, 0, active, save_fails
+
+    last_word = ""
+
+    def words(self):
+        """As mpm.ck.Ck: each word says that it runs (the time limit hears that)."""
+        def told(word):
+            return lambda *args, **more: (self._beat(), word(*args, **more))[1]
+        return {n: told(getattr(self, n)) for n in ("cell", "place", "move", "save")}
 
     def title(self):
         return f"Creation Kit - [{self.active}]"
@@ -175,6 +183,15 @@ class Command(CommandBase):
                                           ("save",)])
         self.assertIn("ck-done", said)
 
+    def test_apply_has_a_time_limit_that_hears_each_word(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        beats = []
+        with mock.patch.object(watchdog.Watch, "beat", lambda watch: beats.append(1)), \
+                mock.patch.object(watchdog, "time_limit", wraps=watchdog.time_limit) as limit:
+            self.assertEqual(self.run_place(self.LAYOUT, "--apply")[0], 0)
+        self.assertGreater(limit.call_args.kwargs["quiet"], 0)
+        self.assertEqual(len(beats), 4)
+
     def test_refused_when_the_ck_has_another_plugin_open(self):
         lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
         self.kit.active = "Moth Priest - Main Quest.esp"
@@ -243,6 +260,12 @@ class Compare(unittest.TestCase):
         self.assertIn("  missing: MPM_T_d", lines)
         self.assertIn("  moved: MPM_T_c", lines)
         self.assertIn("  not in the layout: MPM_T_old", lines)
+
+    def test_another_thing_under_the_name_is_not_in_place(self):
+        code, lines, counts = layout_place.compare("ruin", self.spots[:1], "MPM_T_", self.standing[:1], self.builds,
+                                                   forms={"DweHallBg1way01": "04C564:Skyrim.esm"})
+        self.assertEqual((code, counts["moved"]), (1, 1))
+        self.assertIn("  another thing: MPM_T_a", lines)
 
     def test_compare_all_in_place(self):
         code, lines, _ = layout_place.compare("ruin", self.spots[:2], "MPM_T_", self.standing[:2], self.builds)

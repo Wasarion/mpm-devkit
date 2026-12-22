@@ -8,6 +8,7 @@ Nothing real is started or stopped. Three pretend things stand in for the PC:
 - PretendPc: which programs count as running (game.is_open), and which process a --kill stops.
 The lock is a scratch folder of its own for every test.
 """
+import io
 import json
 import os
 import sys
@@ -37,7 +38,7 @@ class PretendPc:
     looks at the menu list the game needs before its Main Menu shows. loaded: is a save loaded?"""
 
     def __init__(self):
-        self.running, self.killed = set(), []
+        self.running, self.killed, self.pid = set(), [], 777
         self.qqq_works, self.starts_in, self.loaded = True, 0, False
         self.reaches_menu = True
 
@@ -45,7 +46,7 @@ class PretendPc:
         return kind in self.running
 
     def game_pids(self):
-        return [777] if "game" in self.running else []
+        return [self.pid] if "game" in self.running else []
 
     def kill(self, pid):
         self.killed.append(pid)
@@ -400,6 +401,18 @@ class Stop(Base):
         self.assertEqual(self.pc.killed, [777])
         self.assertIsNone(self.holder())
 
+    def test_a_lock_for_another_program_is_left_as_it_is(self):
+        # the session's lock is for the Creation Kit now, which is open: "game stop" isn't its end
+        self.ledger.release("tester")
+        self.ledger.take("tester", "ck", pid=lock.session_process())
+        for running in ({"ck"}, {"ck", "game"}):
+            with self.subTest(running):
+                self.pc.running = set(running)
+                code, text = self.run_cli("game", "stop", "--owner", "tester")
+                self.assertEqual(code, 0, text)
+                self.assertEqual(self.holder()["runs"], "ck")
+                self.assertIn("for the Creation Kit", text)
+
     def test_the_games_own_process_is_skyrimse_exe(self):
         self.assertEqual(game.GAME_EXE, "SkyrimSE.exe")
         self.assertEqual(game.QUIT, "qqq")
@@ -557,6 +570,229 @@ class TestStartGame(Base):
         self.assertEqual(self.pc.running, {"game"})
         self.assertEqual(text.count("already running"), 1)
         self.assertIsNone(self.holder())                    # as today: mpm test itself takes no lock
+
+    # --- a game that crashes or freezes in the middle of the run ----------------------------------------
+    def trouble(self, *commands, how="crash", then=lambda: None, args=(), **more):
+        """The game crashes (or freezes) at each of these console commands. Returns the run's exit code and text.
+        then: what else happens at that moment."""
+        asked, state = ingame.DevBench._ask, {"frozen": False, "frame": 100}
+
+        def ask(db, method, path, body=None):
+            if "game" not in self.pc.running:
+                raise ConnectionRefusedError("nobody there")
+            if path == "/api/health":
+                state["frame"] += 0 if state["frozen"] else 1
+                return 200, {"frame": state["frame"], "lastLifecycle": "dataLoaded"}
+            if state["frozen"] and path != "/api/tool/menu":
+                return 504, {"error": "the game's main thread didn't take the task"}
+            if body and body.get("command") in left:
+                left.remove(body["command"])
+                self.pc.loaded = False
+                if how == "crash":
+                    self.pc.running.discard("game")
+                    then()
+                    raise ConnectionResetError("gone")
+                state["frozen"] = True
+                then()
+                return 504, {"error": "the game's main thread didn't take the task"}
+            return asked(db, method, path, body)
+        left, kill = list(commands), self.pc.kill
+
+        def killed(pid):
+            state["frozen"] = False
+            return kill(pid)
+        self.pc.kill = killed
+        from mpm import gate
+        with mock.patch.object(ingame.DevBench, "_ask", ask), mock.patch.multiple(gate, WAIT=0.2, POLL=0.02), \
+                mock.patch.object(ingame, "FROZEN_LOOK", 0.01), mock.patch.object(ingame, "LOOK_AGAIN", 0.1):
+            return self.run_tests(*args, *([] if "game" in self.pc.running else ["--start-game"]), **more)
+
+    def tests_at(self, *commands):
+        self.recipe([{"name": f"test {c}", "steps": [{"tool": "console", "args": {"command": c}}]} for c in commands])
+
+    def test_a_crash_starts_the_game_again_and_the_run_goes_on(self):
+        self.tests_at("a", "crash1", "b", "c")
+        code, text = self.trouble("crash1")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(len(self.asked_to_run()), 2)
+        self.assertIn("3 passed, 1 failed", text)
+        self.assertIn("starting it again (1 of at most 2", text)
+        self.assertNotIn("weren't run", text)
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+        self.assertEqual([h and h["owner"] for h in self.held_when_asked], ["tester", "tester"])
+
+    def test_a_frozen_game_is_stopped_and_started_again(self):
+        self.tests_at("freeze1", "b")
+        code, text = self.trouble("freeze1", how="freeze")
+        self.assertEqual(self.pc.killed, [777], text)
+        self.assertEqual(len(self.asked_to_run()), 2)
+        self.assertIn("1 passed, 1 failed", text)
+
+    def test_twice_at_most_and_then_the_way_to_run_the_rest_is_given(self):
+        self.tests_at("crash1", "crash2", "crash3", "d", "e")
+        code, text = self.trouble("crash1", "crash2", "crash3")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(len(self.asked_to_run()), 3)
+        self.assertIn("0 passed, 5 failed", text.strip().splitlines()[-1])
+        self.assertIn("2 test(s) weren't run", text)
+        self.assertIn('py mpm.py test main-quest --start-game --owner "tester" --test "test d" --test "test e"', text)
+        self.assertIsNone(self.holder())
+
+    def test_a_game_started_by_hand_is_never_started_again(self):
+        self.pc.running, self.pc.loaded = {"game"}, True
+        self.tests_at("crash1", "b")
+        code, text = self.trouble("crash1")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(self.asked_to_run(), [])
+        self.assertIn("1 test(s) weren't run", text)
+        self.assertIn('--test "test b"', text)
+
+    def test_a_frozen_game_started_by_hand_is_left_and_the_way_out_said(self):
+        self.pc.running, self.pc.loaded = {"game"}, True
+        self.tests_at("freeze1", "b")
+        code, text = self.trouble("freeze1", how="freeze")
+        self.assertEqual(self.pc.killed, [])
+        self.assertIn("py mpm.py game stop --kill", text)
+        self.assertIn("1 test(s) weren't run", text)
+
+    def test_a_game_that_wont_start_again_ends_the_run_and_frees_the_lock(self):
+        self.tests_at("crash1", "b")
+        runs = []
+
+        def on_run(title, args):
+            runs.append(title)
+            if len(runs) == 1:
+                self.pc.running.add("game")
+        self.plugin(on_run=on_run)
+        code, text = self.trouble("crash1")
+        self.assertEqual(code, 1, text)
+        self.assertIn("couldn't be started again", text)
+        self.assertIn("1 test(s) weren't run", text)
+        self.assertIsNone(self.holder())
+
+    def test_a_game_frozen_when_the_run_ends_is_still_quit(self):
+        self.tests_at("freeze1")
+        code, text = self.trouble("freeze1", how="freeze")
+        self.assertEqual(self.pc.killed, [777], text)
+        self.assertEqual(self.pc.running, set())
+        self.assertIsNone(self.holder())
+
+    def session_that_ends(self):
+        """The shell that started this run ends in the middle: the session's own program can't be found any more."""
+        state = {"pid": os.getppid()}
+        patcher = mock.patch.object(lock, "session_process", side_effect=lambda *a: state["pid"])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return lambda: state.update(pid=None)
+
+    def test_one_owner_name_for_the_whole_run(self):
+        for how in ("crash", "freeze"):
+            with self.subTest(how), mock.patch.dict(os.environ):
+                os.environ.pop("MPM_LOCK_OWNER", None)
+                self.tests_at("trouble1", "b")
+                code, text = self.trouble("trouble1", how=how, then=self.session_that_ends(), owner=())
+                self.assertIn("1 passed, 1 failed", text)
+                self.assertNotIn("couldn't be started again", text)
+                self.assertNotIn("wasn't quit", text)
+                self.assertEqual(self.pc.running, set())
+                self.assertIsNone(self.holder())
+
+    def test_a_game_opened_by_hand_after_the_runs_own_crashed_is_left_alone(self):
+        def by_hand():
+            self.pc.pid = 888
+            self.pc.running.add("game")
+        for tests in (("crash1", "b"), ("crash1",)):        # with a test left to go on for, and without
+            with self.subTest(tests):
+                self.pc.running, self.pc.pid, self.pc.loaded = set(), 777, False
+                self.tests_at(*tests)
+                code, text = self.trouble("crash1", then=by_hand)
+                self.assertEqual(code, 1, text)
+                self.assertEqual((self.pc.running, self.pc.killed), ({"game"}, []), text)
+                self.assertNotIn("qqq", self.console_commands())
+                self.assertIn("didn't start", text)
+                self.assertIsNone(self.holder())
+
+    def test_a_crash_just_before_the_first_test_starts_the_game_again_too(self):
+        self.tests_at("a", "b")
+        stay, crashes = ingame._stay_active, [1]
+
+        def first_time(db):
+            if crashes:
+                crashes.pop()
+                self.pc.running.discard("game")
+                self.pc.loaded = False
+                db.gone = "the game stopped answering"
+                return None
+            return stay(db)
+        with mock.patch.object(ingame, "_stay_active", first_time):
+            code, text = self.trouble()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.asked_to_run()), 2)
+
+    def test_the_command_for_the_rest_can_be_run_as_it_is(self):
+        # a test without a save of its own can't go with --start-game; and the mod is named as it was given
+        self.pc.running, self.pc.loaded = {"game"}, True
+        self.recipe([dict(BOOK, name="one", steps=[{"tool": "console", "args": {"command": "crash1"}}]),
+                     dict(BOOK, name="two", save=SAVE), dict(BOOK, name="three")], save="")
+        code, text = self.trouble("crash1")
+        self.assertIn("2 test(s) weren't run", text)
+        self.assertIn('py mpm.py test main-quest --start-game --owner "tester" --test "two"\n', text)
+        self.assertIn('py mpm.py test main-quest --owner "tester" --test "three"\n', text)
+
+    def test_the_command_names_the_mod_as_it_was_given(self):
+        from mpm.commands import test as command
+        self.assertEqual(command.commands_for("D:/my mods/main-quest", [{"name": "a", "save": "S"}], ""),
+                         ['py mpm.py test "D:/my mods/main-quest" --start-game --test "a"'])
+
+    # --- the lock, for a game that runs already ------------------------------------------------------------
+    def test_our_own_name_held_by_another_session_says_so(self):
+        self.ledger.take("tester", "game", pid=os.getppid())
+        with mock.patch.object(lock, "session_process", return_value=os.getpid()):
+            code, text = self.run_tests()
+        self.assertEqual(code, 2, text)
+        self.assertIn("the same name as yours", text)
+        self.assertNotIn("If that is you: --owner", text)
+
+    def busy_since(self, minutes=5):
+        """The holder, last active this long ago."""
+        with open(self.ledger.path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["holder"]["active"] -= minutes * 60
+        write(self.ledger.path, json.dumps(data))
+        return data["holder"]["active"]
+
+    def test_another_sessions_game_isnt_used(self):
+        self.ledger.take("H3", "game", pid=os.getppid())
+        for argv in (["test", "main-quest"], ["live", "-"], ["test-save", "main-quest", "MPM_X", "--apply"]):
+            with self.subTest(argv):
+                write(os.path.join(self.mod, "mod.json"), json.dumps(
+                    {"test_save": SAVE, "tests": [BOOK], "test_saves": {"MPM_X": {"from": SAVE, "note": "n", "steps": []}}}))
+                with mock.patch.object(sys, "stdin", io.StringIO("con('tgm')")):
+                    code, text = self.run_cli(*argv, "--owner", "tester", patches=[
+                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.instance)])
+                self.assertEqual(code, 2, text)
+                self.assertIn("H3 has it for the game", text)
+                self.assertIn('--owner "H3"', text)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_our_own_lock_is_marked_active(self):
+        for owner, pid in (("tester", None), ("mpm ck", None), ("mpm game (session 1)", 1)):
+            with self.subTest(owner), mock.patch.object(lock, "session_process", return_value=None), \
+                    mock.patch.object(lock, "process_started", side_effect=lambda pid: None):
+                self.ledger.take(owner, "game", pid=pid)
+                before = self.busy_since()
+                code, text = self.run_tests()
+                self.assertEqual(code, 0, text)
+                self.assertGreater(self.holder()["active"], before)
+                self.assertEqual(self.holder()["owner"], owner)
+                self.ledger.release(owner)
+
+    def test_a_default_name_of_a_session_that_still_runs_is_another_sessions(self):
+        self.ledger.take("mpm game (session 1)", "game", pid=os.getppid())
+        code, text = self.run_tests(owner=())
+        self.assertEqual(code, 2, text)
+        self.assertIn("mpm game (session 1)", text)
 
     def test_the_owner_defaults_as_for_game_start(self):
         with mock.patch.dict(os.environ, {"MPM_LOCK_OWNER": "dusk-wing session"}):

@@ -9,15 +9,28 @@ round trip for a Claude session. Here they are plain functions, so a whole look 
     shot("docks")
 
 Every call that acts on the game passes the safety gate (mpm/gate.py), as in a test. Nothing can save: the
-save commands and DevBench's own save are refused, and a script that tries one stops.
+save commands and DevBench's own save are refused, and a script that tries one stops. A call that only asks is
+asked again when the game is busy just now (DevBench's 504), as in a test (ingame._call).
 """
 import math
 import os
+import re
 import time
 
 from . import ingame
 
 PLAYER = "0x14"
+GO_NEAR = 1000          # units: this near a reference counts as having arrived there
+DOOR_REACH = 250        # units: from here the player can open a door
+DOOR_STAND = 150        # units: how far in front of a door the player is put
+DOOR_SECONDS = 8.0      # seconds after a try for the door to open and the loading to begin
+DOOR_MOVED = 100        # units: farther than this from where they stood, the player has been moved
+KEY_ONLY = 255          # the lock level of a door that can't be picked
+
+
+def _form(ref: str) -> str:
+    """A reference as Papyrus takes it: a form ID written the console's way (1B140) gets its 0x."""
+    return f"0x{ref}" if re.fullmatch("(?=.*[0-9])[0-9A-Fa-f]{5,8}", ref) else ref
 
 
 class Live:
@@ -54,7 +67,10 @@ class Live:
                 raise ingame.Refused(f"the console command '{options['command']}' isn't allowed: mpm live never saves")
         if name == "papyrus" and str(options.get("function")).lower() in ("requestsave", "requestautosave"):
             raise ingame.Refused(f"{options['function']} isn't allowed: mpm live never saves")
-        return self._db.tool(name, options)
+        answer, note = ingame._call(self._db, name, options)
+        if note:
+            self.show(note)
+        return answer
 
     def con(self, command: str) -> list:
         """A console command; the lines it printed."""
@@ -64,7 +80,7 @@ class Live:
         """A Papyrus function's answer: pap("Actor", "IsDead", on="0x1B140"). A form is given as {"form": "0x14"}."""
         options = {"action": "call", "script": script, "function": function, "args": list(args), "timeoutMs": 30000}
         if on:
-            options["self"] = {"form": on}
+            options["self"] = {"form": _form(on)}
         return self.tool("papyrus", **options).get("returned")
 
     def wait(self, seconds: float):
@@ -87,16 +103,97 @@ class Live:
         time.sleep(2)
 
     def go(self, ref: str, wait: float = 60):
-        """The player to a reference, through the loading screen when there is one."""
-        self.con(f"player.moveto {ref}")
+        """The player to a reference, through the loading screen when there is one. Fails when they don't get there."""
+        try:
+            self.con(f"player.moveto {ref}")
+        except ingame.Failed as e:
+            if e.code != 504:           # 504: a slow loading screen. They may well be on their way: never sent twice
+                raise
         time.sleep(2)
+        far = None
 
         def there():
-            menus = self.tool("menu", action="list").get("openMenus") or []
-            return "Loading Menu" not in menus and self.pap("ObjectReference", "Is3DLoaded", on=PLAYER) is True
+            nonlocal far
+            if self._loading():
+                return False
+            far = self._far(ref)
+            return far is None or far <= GO_NEAR
         if not self.until(there, wait):
-            raise ingame.Failed(f"the player didn't arrive at {ref} within {wait:g} s")
+            raise ingame.Failed(f"the player didn't arrive at {ref} within {wait:g} s" + (
+                "" if far is None else " (they are in another place)" if far >= ingame.ELSEWHERE
+                else f" (they are {far:.0f} units from it)"))
         time.sleep(3)
+
+    def _loading(self) -> bool:
+        """Is there a loading screen, or is the game too busy to say (504), or the player not placed yet?"""
+        try:
+            return ("Loading Menu" in (self._db.tool("menu", {"action": "list"}).get("openMenus") or [])
+                    or self._db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "Is3DLoaded",
+                                                 "self": {"form": PLAYER}}).get("returned") is not True)
+        except ingame.Failed as e:
+            if e.code != 504:
+                raise
+            return True
+
+    def _far(self, ref: str):
+        """How far the player is from a reference (ingame.ELSEWHERE or more: in another place), or None when the
+        game can't say."""
+        try:
+            far = self.pap("ObjectReference", "GetDistance", {"form": _form(ref)}, on=PLAYER)
+        except ingame.Failed as e:
+            if e.code is None or e.code == 504:
+                raise
+            return None
+        return far if isinstance(far, (int, float)) and not isinstance(far, bool) else None
+
+    def door(self, ref: str, wait: float = 60) -> tuple:
+        """Through a load door, as the player: goes to it when it's far away, faces it, presses E (then from
+        150 units in front of it and behind it, then a plain Activate) and waits out the loading screen.
+        Returns the new (cell, position); fails when the player is still where they were, and at once at a door
+        with a lock to pick that they have no key for: E would open the Lockpicking Menu there. One that only a
+        key opens (level 255) is tried: a script may open it (Kagr-Bthar's does, for who carries the lexicon)."""
+        level = self.locked(ref)
+        if level and level < KEY_ONLY and not self._has_key(ref):
+            raise ingame.Failed(f"{ref} is locked (level {level}), and the player has no key for it")
+        far = self._far(ref)
+        if far is not None and far > DOOR_REACH:
+            self.go(ref, wait)
+        turned = math.radians(self.pap("ObjectReference", "GetAngleZ", on=ref) or 0.0)
+        for step in (0, DOOR_STAND, -DOOR_STAND, None):
+            if step:
+                x, y, z = self.at(ref)
+                for axis, value in (("x", x + step * math.sin(turned)), ("y", y + step * math.cos(turned)), ("z", z + 10)):
+                    self.con(f"player.setpos {axis} {value:.0f}")
+                time.sleep(2)
+            cell, place = self.cell(), self.at(PLAYER)
+            try:
+                if step is None:        # a load door has only ever taken the key (19 Dec), so this comes last
+                    self.pap("ObjectReference", "Activate", {"form": PLAYER}, False, on=ref)
+                else:
+                    self.con("player.setangle x 0")
+                    self.use(ref)
+            except ingame.Failed as e:
+                if e.code != 504:       # 504: the loading screen came before the answer
+                    raise
+            end, loaded = time.monotonic() + DOOR_SECONDS, False
+            while time.monotonic() < end:
+                time.sleep(0.5)
+                if self._loading():
+                    if not loaded:
+                        end, loaded = time.monotonic() + wait, True
+                    continue
+                now = self.cell(), self.at(PLAYER)
+                if now[0] != cell or math.dist(now[1][:2], place[:2]) > DOOR_MOVED:     # not the height: a fall isn't a door
+                    time.sleep(2)
+                    return self.cell(), self.at(PLAYER)
+                if loaded:          # the loading screen has gone: they should stand somewhere else by now
+                    end, loaded = min(end, time.monotonic() + DOOR_SECONDS), False
+        raise ingame.Failed(f"{ref} didn't take the player anywhere: the player is still in {cell} "
+                            f"({', '.join(f'{v:.0f}' for v in place)}). Lock level: {self.locked(ref)}")
+
+    def _has_key(self, ref: str) -> bool:
+        key = self.pap("ObjectReference", "GetKey", on=ref)
+        return isinstance(key, dict) and bool(key.get("formId")) and bool(self.has(key["formId"]))
 
     def hour(self, at: float):
         """The clock by the console, at once. People don't walk to their new place: go away and back, or use a
@@ -120,7 +217,8 @@ class Live:
         time.sleep(1)
 
     def use(self, ref: str):
-        """Faces a reference in first person and presses E. A load door only takes the key, not a script's Activate."""
+        """Faces a reference in first person and presses E. A load door only takes the key, not a script's
+        Activate; door() goes through one and says where the player came out."""
         self.tool("camera", action="setPov", pov="first")
         self.face(ref)
         self.key("E")
@@ -171,8 +269,11 @@ class Live:
         return self.pap("ObjectReference", "GetItemCount", {"form": item}, on=who)
 
     def listen(self):
-        """From now on every subtitle is written down, for heard()."""
-        self._listener = self._listener or ingame.Listener(self._db.url)
+        """From now on every subtitle is written down, for heard(). Again: heard() begins anew."""
+        if self._listener:
+            self._listener.again()
+        else:
+            self._listener = ingame.Listener(self._db.url)
 
     def heard(self) -> list:
         return self._listener.heard() if self._listener else []

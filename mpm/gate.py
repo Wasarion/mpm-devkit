@@ -17,8 +17,10 @@ holds it waits and looks again (every POLL seconds, for up to WAIT seconds):
   (OVERLAYS: the HUD, the cursor, the fader, the main menu's mist);
 - the player is in a kill move: Papyrus Actor.IsInKillMove on the player (0x14) is true;
 - DevBench answers a look with an error (504: the game's main thread didn't take the task).
-When the wait runs out it stops the run with Busy, which names what blocked it: mpm test and
-mpm test-save then end with exit code 3 (the game is busy: wait, and run it again). When DevBench
+When the wait runs out it raises Busy, which names what blocked it, and what to do about it (a message
+box with its words and buttons). In mpm test that fails the test, and the next one that loads a save of its
+own goes on; the run ends with exit code 3 (wait, and run it again) only when nothing was done at all, and
+so does mpm test-save. When every look found the frames standing still, Busy says the game is frozen. When DevBench
 doesn't answer at all it's NotRunning, a Refused: exit code 2 (the game isn't running: start it,
 retrying alone won't help). Its message tells "nobody at DevBench's address" from "no answer in time"
 (a frozen game). That is for a game that never answered in this run. One that answered and then
@@ -59,13 +61,15 @@ DevBench skill. Only the ideas are used, written again in Python for the kit; no
 import time
 
 from . import mo2sync
-from .ingame import OWNER, timed_out    # OWNER: the owner pick() presses its keys as
+from .ingame import MESSAGE_BOX, OWNER, Busy, timed_out     # OWNER: the owner pick() presses its keys as
 
 WAIT = 60.0         # seconds a call waits for the game to be free
 POLL = 1.0          # seconds between looks
 GAP = 0.3           # seconds between the two looks at the frame counter
 
 LOADING_MENU = "Loading Menu"
+MAIN_MENU = "Main Menu"
+PAUSED = "paused: the game's frames don't advance"
 OVERLAYS = {"HUD Menu", "Cursor Menu", "Fader Menu", "Mist Menu"}   # on screen with the game going on
 PLAYER = "0x14"
 
@@ -109,10 +113,6 @@ KIT_KEYS = "the kit's own key presses in a menu it opened (pick's dialogue, wait
 # All pick presses: the arrows to the topic, and E to choose it. And wait_hours' in the Wait menu it saw
 # open: Right for another hour, Enter to wait. Not T, which opens that menu: it waits for a free game.
 PICK_KEYS = {"Up", "Down", "E", "Right", "Enter"}
-
-
-class Busy(Exception):
-    """The game stayed busy for the whole wait, so the call wasn't sent. Exit code 3."""
 
 
 class NotRunning(mo2sync.Refused):
@@ -180,24 +180,46 @@ class Gate:
         self.gap = GAP if gap is None else gap
         self.say = say
         self.skipped = set()        # checks this DevBench can't do, said once
+        self.menus = []             # the menus that blocked at the last look
 
     def before(self, db, name: str, options: dict) -> None:
         """Returns once the call may go; raises Busy or NotRunning."""
         if not acts(name, options) or allowed(name, options):
             return
         deadline = time.monotonic() + self.wait
-        said = ""
+        said, still = "", True      # still: at every look so far, the game's frames stood still
         while True:
             why = self.busy(db)
             if not why:
                 return
+            still = still and why.startswith(PAUSED)
             if why != said:
                 self.say(f"       waiting: the game is busy ({why})")
                 said = why
             if time.monotonic() >= deadline:
-                raise Busy(f"the game was busy for {self.wait:.0f} s ({why}), so {_short(name, options)} wasn't "
-                           f"sent. Wait until the game is free, then run it again.")
+                busy = Busy(f"the game was busy for {self.wait:.0f} s ({why}), so {_short(name, options)} wasn't "
+                            f"sent. {self._what_to_do(db, still)}")
+                busy.frozen = still
+                raise busy
             time.sleep(self.poll)
+
+    def _what_to_do(self, db, still: bool) -> str:
+        """What gets the game free again, for what blocked it at the last look."""
+        if still:
+            return ("Its frames stood still all that time: most likely the game is frozen. Quit it with "
+                    "py mpm.py game stop --kill (nothing is saved), then start it again.")
+        if MESSAGE_BOX in self.menus:
+            code, box = self._look(db, "POST", "/api/tool/menu", {"action": "describe"})
+            if code != 200 or not isinstance(box, dict) or not box.get("bodyText"):
+                return "A message box is open: answer it in the game."
+            text = " ".join(str(box["bodyText"]).split())
+            buttons = ", ".join(f"{n} = {b}" for n, b in enumerate(box.get("buttons") or []))
+            return (f"The message box asks: '{text}' (its buttons: {buttons}). Answer it with "
+                    "{\"tool\": \"menu\", \"args\": {\"action\": \"accept\", \"index\": N}} as a step, or "
+                    "tool(\"menu\", action=\"accept\", index=N) in mpm live; or load a save.")
+        if MAIN_MENU in self.menus:
+            return "No save is loaded: load a save first (\"save\" on the test, or load() in mpm live)."
+        return "Wait until the game is free, then run it again."
 
     def _look(self, db, method: str, path: str, body=None):
         try:
@@ -217,6 +239,7 @@ class Gate:
 
     def busy(self, db) -> str:
         """What keeps the game busy right now, in words; "" when it's free."""
+        self.menus = []
         code, first = self._look(db, "GET", "/api/health")
         if code != 200:
             return f"DevBench answered {code}: {_error(first)}"
@@ -231,7 +254,7 @@ class Gate:
             if frame < 0:       # never seen in the game (14 Dec 2026): the main menu is caught by "blockedBy" below
                 return "no save is loaded"
             if frame == before:
-                return f"paused: the game's frames don't advance (frame {frame})"
+                return f"{PAUSED} (frame {frame})"
         else:
             self._skip("whether the game is paused", "this DevBench's /api/health has no frame counter")
 
@@ -243,6 +266,7 @@ class Gate:
             return "loading: the Loading Menu is open"
         blocking = [b.get("name") for b in menus.get("blockedBy") or [] if isinstance(b, dict) and b.get("name")]
         blocking += [m for m in open_menus if m not in OVERLAYS and m not in blocking]
+        self.menus = blocking
         if blocking:
             return ("a menu is open: " if len(blocking) == 1 else "menus are open: ") + ", ".join(blocking)
 

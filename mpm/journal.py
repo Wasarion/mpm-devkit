@@ -186,6 +186,15 @@ def _warn(folder, error):
     print(f"(The journal couldn't be written, in {folder}: {error})", file=sys.stderr)
 
 
+_going_on = []      # what writes the line of the run going on now (none, or one)
+
+
+def close_now(exit_value, summary: str) -> None:
+    """Writes the line of the run going on now, because the program is about to end at once (mpm/watchdog.py)."""
+    if _going_on:
+        _going_on[-1](exit_value, summary)
+
+
 def recorded(folder: str, command: str, args, run):
     """Calls run() (the command), and writes it in the journal in `folder` ("" = no journal)."""
     if not folder:
@@ -197,7 +206,18 @@ def recorded(folder: str, command: str, args, run):
         _warn(folder, e)
         return run()
     tee = Tee(sys.stdout, out)
-    exit_value, summary = "crash", ""
+    exit_value, summary, closed = "crash", "", []
+
+    def close(exit_value, summary):
+        if closed:      # once: the watchdog may have come first
+            return
+        closed.append(True)
+        out.close()
+        try:
+            _finish(folder, entry, started, exit_value, summary[:SUMMARY_LENGTH])
+        except OSError as e:
+            _warn(folder, e)
+    _going_on.append(close)
     try:
         with redirect_stdout(tee):
             exit_value = run()
@@ -210,11 +230,8 @@ def recorded(folder: str, command: str, args, run):
         summary = f"{type(e).__name__}: {e}"[:SUMMARY_LENGTH]
         raise
     finally:
-        out.close()
-        try:
-            _finish(folder, entry, started, exit_value, summary)
-        except OSError as e:
-            _warn(folder, e)
+        _going_on.remove(close)
+        close(exit_value, summary)
 
 
 def _sound(entry) -> bool:

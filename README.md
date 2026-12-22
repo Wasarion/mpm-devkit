@@ -82,7 +82,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 - **From another folder**, give the full path: `py X:\Modding\Tools\mpm\mpm.py ready`.
 - `py` shows what a command prints. `pyw` runs it without a console window (that's how the Moth window starts).
 - **`<mod>`** in a command is the mod's folder name in moth-priest-mods, such as `duskwing-moth` (this works once `mods_repo` is set; without it, give the folder's full path).
-- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`. `mpm test` and `mpm test-save` also have `3`: the game stayed busy (a save loading, a menu open...), so wait and run it again, with a line `Busy: <why>`; when the game isn't running at all they say `Refused` (`2`).
+- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`. `mpm test`, `mpm test-save` and `mpm live` also have `3`: the game stayed busy (a save loading, a menu open...; `mpm test`: before a single step was done), so wait and run it again, with a line `Busy: <why>`; when the game isn't running at all they say `Refused` (`2`).
 
 ### 4. Where everything is
 
@@ -121,10 +121,11 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | put a mod into MO2 to try it | `py mpm.py deploy <mod>` (add `--apply` to copy) |
 | build in the Creation Kit by script instead of by mouse (MO2 open on Mod Dev) | `py mpm.py ck --start "<our plugin>"`, then `py mpm.py ck <script>` (`--words` lists what it can say), then `py mpm.py ck --stop` |
 | build a ruin from a written layout, placed by the Creation Kit | `py mpm.py layout check <layout file>`, `picture`, then `place` (add `--apply`, with the CK open), then `ck-done` and `compare` ([layout](docs/commands.md#layout)) |
+| furnish its rooms as the game does, and write hundreds of things in a minute | `py mpm.py layout furnish <layout file> --room <name>` lists vanilla rooms like it, `--from <N> --apply` adds one's things to the layout; then `layout write --apply`, with the CK closed |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
-| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
+| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you, and started again after a crash; `--match "(H4)"` for only the tests with that in their name). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
 | look at something in the running game | `py mpm.py live <script>`: a short script that loads a save, goes there, asks and takes pictures, all at once (`--words` lists what it can say) |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |

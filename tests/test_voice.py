@@ -209,6 +209,37 @@ class Command(unittest.TestCase):
         self.assertIn("left out MPM_MQ_UlpiusGo_000000F1_1: no words", buf.getvalue())
         self.assertIn("1 voice file", buf.getvalue())
 
+    def missing(self, src, mod, game, *more):
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config(game_dir=game)), redirect_stdout(buf):
+            code = cli.main(["voice", src, "--plugin", "A.esp", "--out", mod, "--missing", *more])
+        self.assertEqual(code, 0, buf.getvalue())
+        return buf.getvalue()
+
+    def test_missing_makes_only_what_isnt_there_and_needs_no_force(self):
+        game, mod = fake_game(), tempfile.mkdtemp()
+        src = recordings([("MaleNord", "A_1", "One."), ("MaleNord", "B_1", "Two.")])
+        folder = os.path.join(mod, "Sound", "Voice", "A.esp", "MaleNord")
+        write(os.path.join(folder, "A_1.fuz"), b"there already")
+        os.remove(os.path.join(src, "MaleNord", "A_1.wav"))         # not needed any more
+        said = self.missing(src, mod, game)
+        self.assertIn("1 voice file(s)", said)
+        self.assertIn("1 already there", said)
+        with open(os.path.join(folder, "A_1.fuz"), "rb") as f:
+            self.assertEqual(f.read(), b"there already")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "B_1.fuz")))
+        self.assertIn("0 voice file(s)", self.missing(src, mod, game))
+
+    def test_missing_makes_a_file_again_when_its_recording_is_newer(self):
+        """A stand-in spoken again because its words changed, or a real recording in its place."""
+        game, mod = fake_game(), tempfile.mkdtemp()
+        src = recordings([("MaleNord", "A_1", "One.")])
+        self.missing(src, mod, game)
+        fuz = os.path.join(mod, "Sound", "Voice", "A.esp", "MaleNord", "A_1.fuz")
+        os.utime(fuz, (1, 1))
+        self.assertIn("1 voice file(s)", self.missing(src, mod, game))
+        self.assertGreater(os.path.getmtime(fuz), 1)
+
     def test_cli_without_game(self):
         buf = io.StringIO()
         with mock.patch.object(config, "load", return_value=config.Config()), redirect_stdout(buf):

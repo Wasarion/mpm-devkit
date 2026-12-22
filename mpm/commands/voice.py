@@ -7,8 +7,9 @@ folder per voice type with the recorded .wav files:
 `file` is the name the Creation Kit gives the line (shown in the dialogue window).
 Out come the game's voice files, where the game looks for them:
     <mod folder>\\Sound\\Voice\\<Plugin.esp>\\FemaleNord\\MPFollower_Greet_00000801_1.fuz
+--missing makes only what isn't there yet, or is older than its recording, and leaves the rest alone.
 Runs on the PC with the game (it uses the Creation Kit's LipGen tools).
-Exit codes: 0 done, 1 a line failed, 2 refused (no game folder, files already there without --force).
+Exit codes: 0 done, 1 a line failed, 2 refused (no game folder, files already there without --force or --missing).
 """
 import os
 
@@ -27,6 +28,7 @@ def add_arguments(p):
                    help="the audio's bitrate: " + ", ".join(map(str, voice.BITRATES)) + " (default 48000)")
     p.add_argument("--with-wav-lip", action="store_true", help="also keep the .wav and .lip (the Creation Kit uses them)")
     p.add_argument("--force", action="store_true", help="replace voice files that are already there")
+    p.add_argument("--missing", action="store_true", help="make only the files that aren't there yet, or are older than their recording")
 
 
 def run(args, cfg) -> int:
@@ -38,16 +40,20 @@ def run(args, cfg) -> int:
         lines = voice.read_lines(os.path.join(args.recordings, "lines.csv"), wordless)
         for name in wordless:
             print(f"  left out {name}: no words, so no voice file")
-        made = voice.make(lines, args.recordings, os.path.abspath(args.out), args.plugin, cfg.game_dir,
-                          force=args.force, bitrate=args.bitrate, language=args.language,
+        out, there = os.path.abspath(args.out), 0
+        if args.missing and not args.force:
+            wanted = voice.still_to_make(lines, args.recordings, out, args.plugin)
+            lines, there = wanted, len(lines) - len(wanted)
+        made = voice.make(lines, args.recordings, out, args.plugin, cfg.game_dir, force=args.force or args.missing,
+                          bitrate=args.bitrate, language=args.language,
                           keep_wav_lip=args.with_wav_lip)
     except FileExistsError as e:
-        print(f"Refused: {e}")
+        print(f"Refused: {e}. To make only the missing ones: the same command with --missing.")
         return 2
     except (OSError, ValueError, RuntimeError) as e:
         print(e)
         return 1
     for path in made:
         print(f"  made {path}")
-    print(f"{len(made)} voice file(s).")
+    print(f"{len(made)} voice file(s)" + (f", {there} already there." if there else "."))
     return 0

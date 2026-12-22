@@ -89,6 +89,18 @@ def _run(cmd: list, cwd: str, what: str) -> None:
         raise RuntimeError(f"{what} failed: {detail[0]}")
 
 
+def still_to_make(lines: list, recordings: str, out_mod: str, plugin: str) -> list:
+    """The lines with no .fuz yet, or with one older than its recording (a stand-in spoken again, or a real
+    recording in its place)."""
+    left = []
+    for line in lines:
+        fuz = os.path.join(out_mod, "Sound", "Voice", plugin, line.voicetype, line.file + ".fuz")
+        wav = os.path.join(recordings, line.voicetype, line.file + ".wav")
+        if not os.path.isfile(fuz) or os.path.isfile(wav) and os.path.getmtime(wav) > os.path.getmtime(fuz):
+            left.append(line)
+    return left
+
+
 def make(lines: list, recordings: str, out_mod: str, plugin: str, game_dir: str,
          force: bool = False, bitrate: int = 48000, language: str = "USEnglish",
          keep_wav_lip: bool = False) -> list:

@@ -32,11 +32,13 @@ import re
 import shutil
 import tempfile
 import time
+import types
 from collections import namedtuple
 
 from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
-                records)
+                records, watchdog)
 from . import find
+from .ck import WORD_SECONDS
 
 NAME = "layout"
 HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it or write it, compare, furnish"
@@ -313,7 +315,11 @@ def _place(args, cfg) -> int:
     with open(stamp, "w", encoding="utf-8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
     try:
-        done = layout_place.run(kit, lay.cell, changes)
+        with watchdog.time_limit(1800 + 60 * len(changes), "layout place", quiet=WORD_SECONDS,
+                                 looks=[lambda: f"the last word: {kit.last_word}",
+                                        lambda: "open windows: " + ", ".join(kit.windows())]) as watch:
+            kit._beat = watch.beat
+            done = layout_place.run(types.SimpleNamespace(**kit.words()), lay.cell, changes)
     except layout_place.Stopped as e:
         print(f"Stopped: {e}")
         print(f"  {e.done} done; the CK saved after every {layout_place.EVERY}. Look at the CK, save if it is right, "

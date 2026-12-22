@@ -69,6 +69,7 @@ WM_CLOSE = 0x0010
 WM_GETTEXT, WM_GETTEXTLENGTH = 0x000D, 0x000E
 PW_RENDERFULLCONTENT = 0x2
 SYNCHRONIZE, PROCESS_TERMINATE = 0x00100000, 0x0001
+TASKLIST_SECONDS = 15       # tasklist answers in a tenth of a second; one this slow never will
 
 
 @dataclass
@@ -218,9 +219,15 @@ def kill(pid: int) -> bool:
 
 
 def pids_of(exe_name: str) -> list:
-    """The process IDs of every running program with this exe name (e.g. 'SSEEdit.exe')."""
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True,
-                         creationflags=subprocess.CREATE_NO_WINDOW).stdout   # no window flashing up
-    return [int(row[1]) for row in csv.reader(out.splitlines())
+    """The process IDs of every running program with this exe name (e.g. 'SSEEdit.exe').
+    OSError when Windows' tasklist fails or hangs: "can't tell" must never look like "not running"."""
+    try:
+        done = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True, errors="replace", timeout=TASKLIST_SECONDS,
+                              creationflags=subprocess.CREATE_NO_WINDOW)     # no window flashing up
+    except subprocess.TimeoutExpired:
+        raise OSError(f"can't tell if {exe_name} is running: tasklist didn't answer in {TASKLIST_SECONDS} s") from None
+    if done.returncode:
+        raise OSError(f"can't tell if {exe_name} is running: tasklist said {(done.stderr or '').strip() or done.returncode}")
+    return [int(row[1]) for row in csv.reader(done.stdout.splitlines())
             if len(row) > 1 and row[0].lower() == exe_name.lower()]

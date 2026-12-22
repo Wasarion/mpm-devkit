@@ -58,7 +58,10 @@ def start_through(launch, wait: float = 120):
     told = launch()
     end = time.time() + wait
     while time.time() < end:
-        new = [p for p in win32.pids_of(XEDIT_EXE) if p not in before]
+        try:
+            new = [p for p in win32.pids_of(XEDIT_EXE) if p not in before]
+        except OSError:         # Windows couldn't say just now; xEdit is on its way, so look again
+            new = []
         if new:
             return XEditProcess(told if told in new else new[0])
         time.sleep(0.5)

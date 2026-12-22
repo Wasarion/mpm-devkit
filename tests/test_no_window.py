@@ -1,5 +1,6 @@
 """The corner window runs without a console (pyw). Every program it starts for its checks (git,
-tasklist) must start without a window too, or a console window flashes up every few seconds."""
+tasklist) must start without a window too, or a console window flashes up every few seconds.
+And none may hang it, or say "not running" when it couldn't tell."""
 import os
 import subprocess
 import sys
@@ -26,6 +27,19 @@ class NoWindow(unittest.TestCase):
         with mock.patch.object(win32.subprocess, "run", return_value=done) as run:
             win32.pids_of("SkyrimSE.exe")
         self.assertEqual(run.call_args.kwargs.get("creationflags"), NO_WINDOW)
+
+    @unittest.skipUnless(os.name == "nt", "tasklist is Windows only")
+    def test_a_tasklist_that_fails_or_hangs_isnt_not_running(self):
+        from mpm import lock, win32
+        failed = subprocess.CompletedProcess([], 1, "", "ERROR: The RPC server is unavailable.")
+        with mock.patch.object(win32.subprocess, "run", return_value=failed) as run:
+            with self.assertRaisesRegex(OSError, "RPC server"):
+                win32.pids_of("SkyrimSE.exe")
+            self.assertEqual(run.call_args.kwargs.get("timeout"), win32.TASKLIST_SECONDS)
+            self.assertTrue(lock.programs_running("game"))      # can't tell: a lock on it isn't stale
+        with mock.patch.object(win32.subprocess, "run", side_effect=subprocess.TimeoutExpired("tasklist", 15)):
+            with self.assertRaisesRegex(OSError, "15 s"):
+                win32.pids_of("SkyrimSE.exe")
 
 
 if __name__ == "__main__":

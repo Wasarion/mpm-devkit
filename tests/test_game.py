@@ -385,6 +385,14 @@ class Stop(Base):
         self.assertEqual(self.pc.killed, [777])             # game_pids(): SkyrimSE.exe's, nothing else
         self.assertIsNone(self.holder())
 
+    def test_kill_when_windows_cant_say_which_process_it_is(self):
+        self.pc.qqq_works = False
+        with mock.patch.object(self.pc, "game_pids", side_effect=OSError("tasklist failed")):
+            code, text = self.run_cli("game", "stop", "--owner", "tester", "--kill")
+        self.assertEqual(code, 1, text)
+        self.assertIn("tasklist failed", text)
+        self.assertIn("The lock stays held", text)
+
     def test_kill_when_devbench_does_not_answer(self):
         self.nobody_answers()
         code, text = self.run_cli("game", "stop", "--owner", "tester", "--kill")

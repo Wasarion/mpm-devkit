@@ -422,10 +422,13 @@ py mpm.py layout check <layout file>           # what is wrong with a layout, an
 py mpm.py layout picture <layout file>         # the layout seen from above, as an SVG picture
 py mpm.py layout place <layout file>           # what the CK would place and move back
 py mpm.py layout place <layout file> --apply   # the CK does it (open it first: ck --start)
+py mpm.py layout write <layout file>           # the same, written into the plugin without the CK (--apply: do it)
 py mpm.py layout compare <layout file>         # after ck-done: which pieces stand where the layout says
+py mpm.py layout furnish <layout file> --room no             # the vanilla rooms built like our room no1, no2 ...
+py mpm.py layout furnish <layout file> --room no --from 3    # the lines that furnish it as the 3rd is (--apply: add them)
 ```
 
-For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`.
+For building a ruin (or any interior) from a written layout file, one piece per line, and having the Creation Kit place the pieces, or writing them into the plugin. How a layout is written is in `mpm/layout.py`; the design is `docs/superpowers/specs/2026-12-21-layout-design.md`.
 
 `joins` lists how vanilla puts other kit pieces next to this one: on which side (north = +y in the piece's own frame, however it is turned in its cell), how far, turned how, and how often. It learns this once from the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`) and keeps it in `builds\layout\`; the first time takes about two minutes. `--kit` names the letters a kit's pieces start with (default `Dwe`, the Dwarven kit). Only reads.
 
@@ -433,13 +436,29 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 `picture` draws the layout from above (north up): each piece the outline of its record's Object Bounds, turned as it stands, with its name; one drawing per level (heights rounded to 128 units), side by side. It writes `builds\layout\<layout>.svg`, or `--out FILE`; a file already there is only replaced with `--force`. Open it in a web browser. A piece whose `next to` can't be worked out, or whose name is given twice, is left out; an unknown piece is drawn as a small square.
 
-`place` brings the cell in line with the layout, through the open Creation Kit: **the layout file is the master**. Each piece gets the editor ID `prefix` + its name (`MPM_KB_hall2`), and that is how the pieces in the cell are matched to the layout. A piece that isn't in the cell is placed (dragged in from the Object Window, then its position and turn typed into its Reference window); one that stands elsewhere or is turned otherwise (more than 2 units or half a degree) is moved back, so a nudge by hand in the CK is undone unless it is written into the layout; one in its place is left alone. A piece with the prefix that the layout no longer has is only named: delete it by hand in the CK. Where the pieces stand is read from the plugin's Spriggit text, so run `ck-done` after every CK session.
+`place` brings the cell in line with the layout, through the open Creation Kit: **the layout file is the master**. Each piece gets the editor ID `prefix` + its name (`MPM_KB_hall2`), and that is how the pieces in the cell are matched to the layout. A piece that isn't in the cell is placed (dragged in from the Object Window, then its position and turn typed into its Reference window); one that stands elsewhere or is turned otherwise (more than 2 units or half a degree) is moved back, so a nudge by hand in the CK is undone unless it is written into the layout; one in its place is left alone. One that is made from another object than the layout says (a name used again) is only named: `write` changes it. A piece with the prefix that the layout no longer has is only named: delete it by hand in the CK. Where the pieces stand is read from the plugin's Spriggit text, so run `ck-done` after every CK session.
 
 - Without `--apply` it only says what it would do.
 - It refuses a layout that doesn't pass `check`, with or without `--apply`.
 - `--apply` refuses unless the CK is open under the lock with the layout's plugin as its active file (`py mpm.py ck --start "<plugin>"`), and until `ck-done` has written the plugin's text again since the last `place --apply` (else it couldn't know what the CK placed, and would place it twice). It moves the mouse: nobody should use the PC meanwhile.
-- Only the turn about Z is compared and set: kit pieces stand upright, so a tilt by hand about X or Y isn't seen.
+- Turn, tilt and scale are compared and set. A light's radius and fade are not (a note says so): `write` sets those.
 - The CK saves every 25 changes and at the end. When a step, opening the cell or a save fails, it stops there, says how many changes it made, and saves nothing more; look at the CK, save if it is right, run `ck-done`, and `place` again goes on where it stopped.
+
+`write` does the same as `place` without the Creation Kit: in about a minute for hundreds of things, where the CK takes about 14 seconds each. It is meant for a room's many small things (what `furnish` copies), and it is the only one that sets a light's radius and fade. The plugin is turned into text with Spriggit in a scratch folder, only the layout's pieces are changed in it, and it is turned back into a plugin. That plugin is then read back and checked: the same header and masters, every other record's text unchanged, the new records and no others, and each piece where the layout says. When anything else differs, it stops and nothing is replaced. When all is right, the old plugin is copied to the backups folder, and the plugin and its text in the repo and the plugin in MO2 are replaced. Nothing is committed.
+
+- Without `--apply` it only says what it would do.
+- `--apply` refuses while the game or the CK is open, and when the plugin in MO2 isn't the one in the repo (run `ck-done` or `deploy` first).
+- It works out what to do from the plugin itself, not from the repo's text, so an old text can't make it place things twice.
+- A name used again for another object (after furnishing a room anew) gets the new object, in the same record.
+- It refuses things from a plugin that isn't a master of ours (a Dawnguard thing needs Dawnguard.esm as master).
+- It never writes people or creatures: place those in the CK. The first thing in an empty cell must come from the CK too.
+- Afterwards open the cell in the CK, look at it, and make the navmesh there: a navmesh doesn't know about things written after it.
+- A light plugin runs out of record numbers quickly: `check` counts them. *Compact Active File Form IDs* in the CK frees the gaps.
+
+`furnish` copies the things of a vanilla room. The room is the layout's pieces with one name and a number (`--room no`: no1, no2 ...). Without `--from` it lists the vanilla rooms built like it, best first: how many pieces are the same kind and stand alike, how many places are filled by any piece of the same set, and how many things stand there. A room in `Tamriel` is one outside, like a ruin's tower. With `--from N` it shows the layout lines for the things of the Nth room, moved and turned to ours, with tilt, scale and each light's own radius and fade; `--apply` adds them to the layout file, named `no_01`, `no_02` ... Then `check` and `write` (or `place`).
+
+- Left out: the rooms' and halls' own walls, doors, containers, activators (traps, buttons), sounds, markers, enemies and bodies, and what only appears later in the game's own quests. The names left out are shown. `--take REGEX` takes some of them after all, `--skip REGEX` leaves out more.
+- The copied things are as Bethesda placed them, so something may stand in a doorway that their room didn't have. Look at the room, delete lines, and `write` again. A thing whose line is deleted isn't deleted from the cell: `write` names it, and you delete it in the CK.
 
 `compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.compare.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved). That line is the last compare's result, with its time, not a fresh look: after changing the cell, run `ck-done` and `compare` again.
 

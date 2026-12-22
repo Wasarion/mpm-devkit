@@ -37,9 +37,16 @@ def test_run(state="done", passed=2, failed=0, tests=None):
 OK = [ready.Check("Tools", "ok", "Game folder found"), ready.Check("Mods", "ok", "book: in sync")]
 
 
+NOW = time.mktime((2026, 12, 5, 22, 0, 0, 0, 0, -1))       # half an hour after the test run above
+
+
+def look(state, checks, now=NOW, **kw):
+    return corner.view(state, checks, now, **kw)
+
+
 class View(unittest.TestCase):
     def test_all_well(self):
-        v = corner.view(live(journal=[{"what": "release book --check", "exit": 0, "summary": "0 error(s)",
+        v = look(live(journal=[{"what": "release book --check", "exit": 0, "summary": "0 error(s)",
                                        "started": "2026-12-05 10:00:00"}]), OK)
         self.assertEqual(v["status"], "ok")
         self.assertIn("Ready", v["headline"])
@@ -51,7 +58,7 @@ class View(unittest.TestCase):
     def test_a_run_going_comes_first(self):
         run = {"what": "xedit check_errors Moth Priest - Duskwing Moth.esp", "seconds": 42,
                "tail": "Module Selection answered\nChecking record 30 of 83\n"}
-        v = corner.view(live(running=[run]), OK)
+        v = look(live(running=[run]), OK)
         self.assertEqual(v["status"], "busy")
         self.assertIn("xedit check_errors", v["headline"])
         self.assertIn("42 s", v["headline"])
@@ -60,7 +67,7 @@ class View(unittest.TestCase):
     def test_problems_first_worst_first(self):
         checks = OK + [ready.Check("Mods", "warn", "lamp-book: 1 edited in MO2 (pull it)"),
                        ready.Check("Tools", "bad", "Game folder not found")]
-        v = corner.view(live(), checks)
+        v = look(live(), checks)
         self.assertEqual(v["status"], "bad")
         self.assertEqual([p[0] for p in v["problems"]], ["bad", "warn"])
         self.assertIn("Not ready", v["headline"])
@@ -68,20 +75,20 @@ class View(unittest.TestCase):
     def test_our_papyrus_errors(self):
         papyrus = {"written": "2026-12-05 10:24:01", "errors": 2, "warnings": 1,
                    "entries": [{"kind": "error", "lines": ["[12/05/2026 - 10:24:01AM] error: Cannot call Cast() on a None object"]}]}
-        v = corner.view(live(papyrus=papyrus), OK)
+        v = look(live(papyrus=papyrus), OK)
         self.assertEqual(v["status"], "warn")
         self.assertIn("2 error(s)", v["papyrus"])
         self.assertIn("Cannot call Cast()", v["papyrus_last"])
 
     def test_programs_line(self):
-        v = corner.view(live(pc={"game": True, "mo2": True, "ck": False, "xedit": None, "papyrus_logging": "on"}), OK)
+        v = look(live(pc={"game": True, "mo2": True, "ck": False, "xedit": None, "papyrus_logging": "on"}), OK)
         self.assertIn("Game", v["programs_on"])
         self.assertIn("MO2", v["programs_on"])
         self.assertNotIn("CK", v["programs_on"])
         self.assertIn("Papyrus log on", v["programs_on"])
 
     def test_the_last_test_run(self):
-        v = corner.view(live(tests=[test_run()]), OK)
+        v = look(live(tests=[test_run()]), OK)
         self.assertEqual(v["tests"], "Tests: lamp-book 2/2 passed (21:30)")
         self.assertEqual(v["tests_status"], "ok")
         self.assertEqual(v["tests_failed"], "")
@@ -89,47 +96,214 @@ class View(unittest.TestCase):
     def test_a_failed_test_is_named(self):
         tests = [{"name": "opens", "state": "passed", "steps": []},
                  {"name": "moths at night", "state": "failed", "failure": "count = 0, wanted >= 1", "steps": []}]
-        v = corner.view(live(tests=[test_run(passed=1, failed=1, tests=tests)]), OK)
+        v = look(live(tests=[test_run(passed=1, failed=1, tests=tests)]), OK)
         self.assertEqual(v["tests"], "Tests: lamp-book 1/2 passed (21:30)")
         self.assertEqual(v["tests_status"], "bad")
         self.assertEqual(v["tests_failed"], "✗ moths at night: count = 0, wanted >= 1")
 
     def test_no_tests_run_yet(self):
-        v = corner.view(live(), OK)
+        v = look(live(), OK)
         self.assertEqual(v["tests"], "")
 
     def test_a_test_run_going_shows_its_step(self):
         tests = [{"name": "opens", "state": "running", "steps_planned": 3,
                   "steps": [{"text": "talk to {jonna}", "state": "running"}]}]
         run = {"what": "test lamp-book", "seconds": 12, "tail": "Test 'opens'\n"}
-        v = corner.view(live(running=[run], tests=[test_run(state="running", tests=tests)]), OK)
+        v = look(live(running=[run], tests=[test_run(state="running", tests=tests)]), OK)
         self.assertEqual(v["status"], "busy")
         self.assertEqual(v["progress"], "Test 1/1 'opens' · step 1/3: talk to {jonna}")
         self.assertEqual(v["tests"], "Tests: lamp-book running…")
 
     def test_not_checked_yet(self):
-        v = corner.view(live(), None)
+        v = look(live(), None)
         self.assertIn("checking", v["ready"].lower())
 
     def test_who_has_the_lock(self):
-        v = corner.view(live(lock={"state": "free", "text": "free"}), OK)
+        v = look(live(lock={"state": "free", "text": "free"}), OK)
         self.assertEqual((v["lock"], v["lock_status"]), ("Lock: free", "info"))
-        v = corner.view(live(lock=HELD), OK)
+        v = look(live(lock=HELD), OK)
         self.assertEqual((v["lock"], v["lock_status"]), ("Lock: dusk-wing session, for the game since 14:02", "busy"))
         self.assertEqual(v["status"], "ok")                 # someone having the lock isn't a problem
         stale = dict(HELD, state="stale", text=HELD["text"] + " (stale)")
-        self.assertEqual(corner.view(live(lock=stale), OK)["lock_status"], "warn")
+        self.assertEqual(look(live(lock=stale), OK)["lock_status"], "warn")
         unknown = {"state": "unknown", "text": "can't be read"}
-        self.assertEqual(corner.view(live(lock=unknown), OK)["lock_status"], "warn")
+        self.assertEqual(look(live(lock=unknown), OK)["lock_status"], "warn")
 
     def test_no_word_about_the_lock_shows_no_line(self):
-        self.assertEqual(corner.view(live(), OK)["lock"], "")
+        self.assertEqual(look(live(), OK)["lock"], "")
 
     def test_the_quest_doctor_and_the_snapshots(self):
-        self.assertEqual(corner.view(live(), OK)["tools"], "Quest doctor, snapshots ›")
+        self.assertEqual(look(live(), OK)["tools"], "Quest doctor, snapshots ›")
         taken = [{"name": "after", "taken": "2026-12-14 14:30"}, {"name": "before", "taken": "2026-12-14 14:02"}]
-        self.assertEqual(corner.view(live(snapshots=taken), OK)["tools"],
-                         "Quest doctor, snapshots (2, newest 'after' 14:30) ›")
+        self.assertEqual(look(live(snapshots=taken), OK)["tools"],
+                         "Quest doctor, snapshots (2, newest 'after' 14 Dec 14:30) ›")
+
+
+    def test_what_happened_on_another_day_says_the_day(self):
+        tomorrow = NOW + 24 * 3600
+        run = {"what": "release book", "exit": 0, "started": "2026-12-05 10:00:00"}
+        v = look(live(journal=[run], tests=[test_run()], snapshots=[{"name": "a", "taken": "2026-12-05 14:30"}]), OK, tomorrow)
+        self.assertIn("(5 Dec 10:00)", v["last"])
+        self.assertIn("(5 Dec 21:30)", v["tests"])
+        self.assertIn("5 Dec 14:30", v["tools"])
+        stopped = look(live(tests=[test_run(state="stopped")]), OK, tomorrow)
+        self.assertIn("(5 Dec 21:30)", stopped["tests"])
+
+    def test_an_old_papyrus_log_isnt_a_clean_bill_and_isnt_counted(self):
+        papyrus = {"written": "2026-11-28 20:09:24", "old": True, "errors": 2, "warnings": 0,
+                   "entries": [{"kind": "error", "lines": ["error: old"]}]}
+        v = look(live(papyrus=papyrus), OK)
+        self.assertEqual((v["papyrus"], v["papyrus_last"]), ("Papyrus log: an old one, 28 Nov 20:09", ""))
+        self.assertEqual(v["status"], "ok")
+        fresh = dict(papyrus, written="2026-12-05 21:50:00", old=False)
+        self.assertEqual(look(live(papyrus=fresh), OK)["papyrus"], "Our Papyrus lines: 2 error(s), 0 warning(s) (21:50)")
+
+    def test_programs_that_cant_be_seen_arent_closed(self):
+        v = look(live(pc=dict.fromkeys(("game", "mo2", "ck", "xedit"))), OK)
+        self.assertEqual(v["programs_on"], "Open: can't tell")
+
+    def test_when_the_checks_were_done(self):
+        self.assertEqual(look(live(), OK, checked=NOW - 3600)["ready"], "2 checks ok (checked 21:00)")
+
+    def test_no_work_log_no_run_lines(self):
+        v = look(live(), OK)
+        self.assertEqual((v["run"], v["day"]), ([], ""))
+
+    def test_a_run_nobody_is_watching(self):
+        run = {"state": "going", "text": "Work log: last line 5 min ago", "last": "hall 4 is placed", "questions": []}
+        v = look(dict(live(), run=run), OK)
+        self.assertEqual([(line.text, line.status) for line in v["run"]],
+                         [("Work log: last line 5 min ago", "ok"), ("hall 4 is placed", "")])
+        self.assertGreater(v["run"][0].size, v["run"][1].size)
+        for state, status in (("late", "warn"), ("silent", "bad"), ("none", "info"), ("unknown", "warn")):
+            self.assertEqual(look(dict(live(), run=dict(run, state=state)), OK)["run"][0].status, status)
+
+    def test_no_run_is_said_quietly(self):
+        run = {"state": "none", "text": "No run going on", "last": "", "questions": []}
+        [line] = look(dict(live(), run=run), OK)["run"]
+        self.assertEqual((line.status, line.bold, line.size), ("info", False, 10))
+
+    def test_questions_are_always_amber(self):
+        run = {"state": "none", "text": "No run going on", "last": "", "questions": ["Q1?"]}
+        [_, heading, first] = look(dict(live(), run=run), OK)["run"]
+        self.assertEqual((heading.text, heading.status), ("1 question waits for you", "warn"))
+        self.assertEqual(first.text, "• Q1?")
+        many = look(dict(live(), run=dict(run, questions=[f"Q{n}?" for n in range(5)])), OK)["run"]
+        self.assertEqual(many[1].text, "5 questions wait for you")
+        self.assertEqual(many[-1].text, "+ 2 more in the studio")
+
+    def test_a_long_line_is_cut(self):
+        run = {"state": "going", "text": "Run", "last": "word " * 100, "questions": []}
+        text = look(dict(live(), run=run), OK)["run"][1].text
+        self.assertLess(len(text), 200)
+        self.assertTrue(text.endswith("…"))
+
+    def test_what_could_stop_it_comes_first(self):
+        warn = [ready.Check("Mods", "warn", "lamp-book: 1 to deploy")]
+        state = dict(live(), alerts=[{"level": "warn", "text": "The game hasn't answered for 5 min"}])
+        v = look(state, OK + warn)
+        self.assertEqual([p[2] for p in v["problems"]], ["The game hasn't answered for 5 min", "lamp-book: 1 to deploy"])
+        self.assertIn("2 thing(s)", v["headline"])
+        self.assertEqual(len(look(state, None)["problems"]), 1)     # also before the first check is done
+
+    def test_the_last_24_hours(self):
+        v = look(dict(live(), day={"text": "Last 24 h: 5 runs", "crashes": 0}), OK)
+        self.assertEqual((v["day"], v["day_status"]), ("Last 24 h: 5 runs", "info"))
+        self.assertEqual(look(dict(live(), day={"text": "x", "crashes": 1}), OK)["day_status"], "warn")
+
+    def test_no_news(self):
+        run = {"state": "going", "text": "Work log: last line 5 min ago", "last": "", "questions": ["Q?"]}
+        v = corner.no_news(look(dict(live(), run=run), OK), NOW - 600, NOW, "OSError: gone")
+        self.assertEqual((v["status"], v["headline"]), ("bad", "No news since 21:50"))
+        self.assertIn("OSError: gone", v["progress"])
+        self.assertEqual([line.status for line in v["run"]], ["info", "warn", ""])   # not green any more
+
+
+class FakeRoot:
+    def __init__(self):
+        self.booked = []
+
+    def after(self, ms, what):
+        self.booked.append(what)
+
+
+def window_without_a_screen(source=None):
+    """A CornerWindow whose drawing is only written down: `shown` holds each view it was given."""
+    w = object.__new__(corner.CornerWindow)
+    w.source, w.root, w.shown = source, FakeRoot(), []
+    w.tk = mock.Mock(TclError=RuntimeError)
+    w.show = w.shown.append
+    w._start_news()
+    return w
+
+
+class News(unittest.TestCase):
+    def test_news_is_shown_and_the_next_look_is_booked(self):
+        w = window_without_a_screen()
+        w.news.put(("live", live()))
+        w._poll()
+        self.assertEqual(len(w.shown), 1)
+        self.assertRegex(w.shown[0]["updated"], r"^updated \d\d:\d\d:\d\d$")
+        w._poll()
+        self.assertEqual(len(w.shown), 1)               # nothing new: nothing drawn
+        self.assertEqual(len(w.root.booked), 2)
+
+    def test_a_view_that_fails_doesnt_stop_the_window(self):
+        w = window_without_a_screen()
+        w.headline = w.dot = w.progress = mock.Mock()
+        w.news.put(("live", live(tests=[dict(test_run(), passed=None)])))
+        w._poll()
+        self.assertEqual(len(w.root.booked), 1)
+        self.assertIn("can't show", str(w.headline.configure.call_args_list))
+        w.news.put(("live", live()))
+        w._poll()
+        self.assertEqual(len(w.shown), 1)
+
+    def test_when_the_news_stops_the_window_says_so_once(self):
+        w = window_without_a_screen()
+        w.news.put(("live", live()))
+        w._poll()
+        w._news_at -= corner.NO_NEWS_SECONDS + 1
+        w._poll()
+        w._poll()
+        self.assertEqual(len(w.shown), 2)
+        self.assertIn("No news since", w.shown[-1]["headline"])
+        w.news.put(("live", live()))
+        w._poll()
+        self.assertNotIn("No news", w.shown[-1]["headline"])
+
+    def test_no_news_at_all(self):
+        w = window_without_a_screen()
+        w._news_at -= corner.NO_NEWS_SECONDS + 1
+        w.news.put(("error", "ValueError: odd"))
+        w._poll()
+        self.assertIn("No news since", w.shown[-1]["headline"])
+        self.assertIn("ValueError: odd", w.shown[-1]["progress"])
+
+    def test_checks_that_fail_are_one_line_and_not_asked_again_at_once(self):
+        source = mock.Mock()
+        source.ready.side_effect = PermissionError(13, "in use")
+        w = window_without_a_screen(source)
+        w._ask_ready()
+        kind, [check] = w.news.get()
+        self.assertEqual((kind, check.level), ("ready", "warn"))
+        self.assertIn("in use", check.text)
+
+    def test_slow_checks_dont_hold_up_the_news(self):
+        hold = threading.Event()
+        source = mock.Mock()
+
+        def end():
+            source.live.side_effect = source.ready.side_effect = SystemExit     # ends the two threads
+            hold.set()
+        self.addCleanup(end)
+        source.live.return_value = live()
+        source.ready.side_effect = lambda: hold.wait(20) and []
+        w = window_without_a_screen(source)
+        with mock.patch.object(corner, "LIVE_SECONDS", 0.01):
+            w._start_threads()
+            kinds = [w.news.get(timeout=5)[0] for _ in range(3)]
+        self.assertEqual(kinds, ["live"] * 3)
 
 
 class Placement(unittest.TestCase):
@@ -266,7 +440,7 @@ class Window(unittest.TestCase):
     def test_builds_and_shows_a_view(self):
         w = corner.CornerWindow(source=None, where="bottom-right", start_threads=False)
         try:
-            w.show(corner.view(live(), OK))
+            w.show(look(live(), OK))
             w.root.update()
             self.assertIn("Ready", w.headline.cget("text"))
             self.assertTrue(w.root.attributes("-topmost"))
@@ -288,7 +462,7 @@ class Window(unittest.TestCase):
     def test_the_lock_and_the_tools_line(self):
         w = corner.CornerWindow(source=None, start_threads=False)
         try:
-            w.show(corner.view(live(lock=HELD), OK))
+            w.show(look(live(lock=HELD), OK))
             w.root.update()
             self.assertEqual(w.lock.cget("text"), "Lock: dusk-wing session, for the game since 14:02")
             self.assertEqual(w.tools.cget("text"), "Quest doctor, snapshots ›")
@@ -301,14 +475,77 @@ class Window(unittest.TestCase):
     def test_a_scrollbar_when_it_doesnt_fit(self):
         w = corner.CornerWindow(source=None, start_threads=False)
         try:
-            w.show(corner.view(live(), OK))
+            w.show(look(live(), OK))
             w.root.update()
             self.assertFalse(w.scrollbar.winfo_ismapped())      # all of it fits: no scrollbar
             w.chosen_h = corner.MIN_HEIGHT                      # made short by hand
-            w.show(corner.view(live(), OK))
+            w.show(look(live(), OK))
             w.root.update()
             self.assertTrue(w.scrollbar.winfo_ismapped())
             self.assertTrue(w.buttons.winfo_ismapped())         # the buttons stay in sight
+        finally:
+            w.root.destroy()
+
+    def test_its_own_resizes_arent_taken_for_yours(self):
+        # Two sizes right after each other: Windows reports the first when the second is already set. Taken
+        # for a height chosen by hand, the two chased each other for ever and the window froze.
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            places, real = [], w._place
+
+            def place():
+                places.append(1)
+                if len(places) < 50:
+                    real()
+            w._place = place
+            w.show(look(live(), OK))
+            w.show(look(live(), OK + [ready.Check("Mods", "warn", f"problem {n}") for n in range(4)]))
+            end = time.monotonic() + 2 * corner.SETTLE_MS / 1000 + 0.2
+            while time.monotonic() < end:
+                w.root.update()
+            self.assertLess(len(places), 10)
+            self.assertIsNone(w.chosen_h)
+        finally:
+            w.root.destroy()
+
+    def test_a_height_dragged_by_hand_is_kept(self):
+        keep = os.path.join(tempfile.mkdtemp(), "corner.json")
+        w = corner.CornerWindow(source=None, start_threads=False, keep_file=keep)
+        try:
+            w.show(look(live(), OK))
+            w.root.update()
+            w.root.geometry(f"{corner.WIDTH}x200")          # what dragging the bottom edge does
+            w.root.update()
+            w.show(look(live(), OK))                        # news while you drag doesn't pull it back
+            end = time.monotonic() + 2 * corner.SETTLE_MS / 1000 + 0.2
+            while time.monotonic() < end:
+                w.root.update()
+            self.assertEqual((w.chosen_h, w.root.winfo_height()), (200, 200))
+            self.assertEqual(corner.load_height(keep), 200)
+        finally:
+            w.root.destroy()
+
+    def test_the_run_is_larger_than_the_rest_and_leaves_no_gap(self):
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            w.show(look(live(), OK))
+            w.root.update()
+            without = w.box.winfo_reqheight()
+            run = {"state": "silent", "text": "Work log: quiet for 1 h 40 min", "last": "hall 4", "questions": ["Q?"]}
+            w.show(look(dict(live(), run=run), OK))
+            w.root.update()
+            first, last = w.run.winfo_children()[:2]
+            self.assertEqual(first.cget("text"), "Work log: quiet for 1 h 40 min")
+            self.assertEqual(first.cget("fg"), corner.STATUS["bad"])
+            self.assertGreater(first.winfo_reqheight(), last.winfo_reqheight())
+            w.show(look(dict(live(), run=run), OK))
+            self.assertIs(w.run.winfo_children()[0], first)     # the same lines aren't drawn again
+            w.show(look(live(), OK))
+            w.root.update()
+            self.assertEqual(w.box.winfo_reqheight(), without)
+            w.show(dict(look(live(), OK), progress="a line"))       # an empty line takes (almost) no room
+            w.root.update()
+            self.assertGreater(w.box.winfo_reqheight(), without + 5)
         finally:
             w.root.destroy()
 

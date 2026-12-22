@@ -5,8 +5,12 @@ tools; a browser tab gets buried. This window stays on top of them (it can be sw
 and shows only what matters at a glance:
     - a dot and a headline: ready to mod / things to look at / not ready / running something;
     - a run that's going right now, with its latest line (a long xEdit or voice run);
+    - with the "work_log" setting (mpm/worklog.py), a Claude session that works on its own for hours or
+      days: how long ago it wrote its last line, that line, and the questions it has for you. These
+      lines are large, so they can be read from a phone (remote desktop);
+    - what could stop such a run (mpm/watch.py): a program that hangs, a lock nobody uses, a full disk;
     - the start-of-session checks that need a look (`mpm ready`), worst first;
-    - the last run and what came of it (from the journal);
+    - the last run and what came of it (from the journal), and the last 24 hours in one line;
     - the newest `mpm test` run: how many passed, the first that failed and why; while tests
       run, the test and step they're on (from its results.json, see mpm/testrun.py);
     - our Papyrus errors and warnings, with the latest one;
@@ -29,9 +33,10 @@ scrollbar shows on the right (the mouse wheel scrolls too); the buttons always s
 The moth icons (mpm/icons/) are the Moth Priest MO2 plugin's icon, by the same author.
 
 How it's built: view() turns what the kit knows into the texts to show (tested without a
-screen). CornerWindow draws them; a background thread asks for news every 2 seconds (the
-start-of-session checks every 2 minutes, or at once with "Check again"), so the window
-never freezes while git or Windows answer.
+screen). CornerWindow draws them. One background thread asks for news every 2 seconds, another for
+the start-of-session checks every 2 minutes (or at once with "Check again"), so the window never
+freezes, and the news never waits, while git or Windows answer. When no news came for 30 seconds the
+headline turns red and says since when: what's below it is old then.
 """
 import json
 import os
@@ -41,18 +46,24 @@ import socket
 import threading
 import time
 import webbrowser
+from dataclasses import dataclass, replace
 
 from . import papyrus_log, ready, studio, testrun
-from .journal import last_line
+from .journal import clock, last_line, moment
 
 LIVE_SECONDS = 2
 READY_SECONDS = 120
-WIDTH = 340
+NO_NEWS_SECONDS = 30                # longer than this without news: what the window shows is old
+WIDTH = 380
 MARGIN, TASKBAR = 16, 64            # from the screen's edges; room for the Windows taskbar at the bottom
 MIN_HEIGHT = 160                    # the shortest you can make it by hand
+SETTLE_MS = 250                     # a size that stays this long is the window's real size (see _resized)
 MOST_PROBLEMS = 6
+MOST_QUESTIONS = 3
+LONGEST = 160                       # letters of a line of the work log; the studio shows all of it
 JOURNAL_PART = "journal-box"        # the studio page's journal (its id in studio_page.html)
 TOOLS_PART = "tools-box"            # the studio page's quest doctor and snapshots
+RUN_STATUS = {"going": "ok", "late": "warn", "silent": "bad", "unknown": "warn"}    # "none": "info"
 LOCK_STATUS = {"free": "info", "held": "busy"}      # any other state (stale, unknown) is worth a look: "warn"
 PORT = 8472                         # the open window listens here, so a second start can bring it forward
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
@@ -70,22 +81,70 @@ def _seconds(s: int) -> str:
     return f"{s} s" if s < 90 else f"{round(s / 60)} min"
 
 
-def view(live: dict, checks) -> dict:
-    """What the window shows, as texts. checks is None until the first `ready` check is done."""
-    problems = [] if checks is None else sorted(
-        ((c.level, c.group, c.text) for c in checks if c.level in ("bad", "warn")), key=lambda p: ready.ORDER[p[0]])
+def _short(text: str) -> str:
+    return text if len(text) <= LONGEST else text[:LONGEST].rstrip() + "…"
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of a part of the window whose lines come and go. status: a key of STATUS, "" is plain."""
+    text: str
+    status: str = ""
+    size: int = 8
+    bold: bool = False
+
+
+def run_lines(run) -> list:
+    """The work log (mpm/worklog.py): how the run is doing, its last line, the questions waiting."""
+    if not run:
+        return []
+    going = run["state"] != "none"
+    out = [Line(run["text"], RUN_STATUS.get(run["state"], "info"), 14 if going else 10, going)]
+    if run["last"]:
+        out.append(Line(_short(run["last"]), size=10))
+    asked = run["questions"]
+    if asked:
+        out.append(Line("1 question waits for you" if len(asked) == 1 else f"{len(asked)} questions wait for you",
+                        "warn", 14, True))
+        out += [Line("• " + _short(q), size=10) for q in asked[:MOST_QUESTIONS]]
+        if len(asked) > MOST_QUESTIONS:
+            out.append(Line(f"+ {len(asked) - MOST_QUESTIONS} more in the studio", "info"))
+    return out
+
+
+def no_news(v: dict, since: float, now: float, error: str = "") -> dict:
+    """The view when news stopped coming: what it shows is from `since`, so nothing in it may look fresh."""
+    why = f"The kit said: {error}." if error else "The kit doesn't answer."
+    run = [replace(line, status="info") if line.status in ("ok", "bad") else line for line in v["run"]]
+    return dict(v, status="bad", headline=f"No news since {clock(since, now)}", run=run,
+                progress=f"{why} What's below is from then.")
+
+
+def view(live: dict, checks, now=None, checked=None) -> dict:
+    """What the window shows, as texts. checks is None until the first `ready` check is done; checked:
+    when they were done. now: the time (the tests give one)."""
+    now = time.time() if now is None else now
+
+    def when(text):
+        return clock(moment(text), now)
+    problems = [(a["level"], "Now", a["text"]) for a in live.get("alerts") or []]
+    problems += [(c.level, c.group, c.text) for c in checks or () if c.level in ("bad", "warn")]
+    problems.sort(key=lambda p: ready.ORDER[p[0]])
     papyrus = live.get("papyrus") or {}
-    our_errors = papyrus.get("errors", 0)
+    our_errors = 0 if papyrus.get("old") else papyrus.get("errors", 0)
     bad = sum(1 for p in problems if p[0] == "bad")
     look = len(problems) - bad + (1 if our_errors else 0)
 
-    v = {"progress": "", "problems": problems}
+    day = live.get("day") or {}
+    v = {"progress": "", "problems": problems, "run": run_lines(live.get("run")), "updated": "",
+         "day": day.get("text", ""), "day_status": "warn" if day.get("crashes") else "info"}
     if checks is None:
         v["status"], v["headline"] = ("warn" if our_errors else "info"), "Checking the tools and mods…"
         v["ready"] = "Checking the tools and mods…"
     else:
         ok = sum(1 for c in checks if c.level == "ok")
-        v["ready"] = f"{ok} checks ok" + (f" · {len(problems)} to look at" if problems else "")
+        v["ready"] = (f"{ok} checks ok" + (f" · {len(problems)} to look at" if problems else "")
+                      + (f" (checked {clock(checked, now)})" if checked else ""))
         if bad:
             v["status"], v["headline"] = "bad", f"Not ready: {bad} problem(s)"
         elif look:
@@ -109,11 +168,10 @@ def view(live: dict, checks) -> dict:
                 v["progress"] = testrun.progress(t) or v["progress"]
         else:
             total = t.get("passed", 0) + t.get("failed", 0)
-            when = (t.get("started") or "")[11:16]
             if t.get("state") == "stopped":
-                v["tests"] = f"Tests: {t.get('mod')} stopped ({when})"
+                v["tests"] = f"Tests: {t.get('mod')} stopped ({when(t.get('started'))})"
             else:
-                v["tests"] = f"Tests: {t.get('mod')} {t.get('passed', 0)}/{total} passed ({when})"
+                v["tests"] = f"Tests: {t.get('mod')} {t.get('passed', 0)}/{total} passed ({when(t.get('started'))})"
             failed = [x for x in t.get("tests", []) if x.get("state") == "failed"]
             if failed:
                 v["tests_status"] = "bad"
@@ -131,15 +189,18 @@ def view(live: dict, checks) -> dict:
     if journal:
         e = journal[0]
         word = RESULT.get(e.get("exit"), str(e.get("exit")))
-        v["last"] = f"Last: {e.get('what', '?')} → {word} ({(e.get('started') or '')[11:16]})"
+        v["last"] = f"Last: {e.get('what', '?')} → {word} ({when(e.get('started'))})"
         v["last_summary"] = e.get("summary", "")
     else:
         v["last"], v["last_summary"] = "No runs in the journal yet", ""
 
     if not papyrus.get("written"):
         v["papyrus"], v["papyrus_last"] = "Papyrus log: none yet", ""
+    elif papyrus.get("old"):            # from days ago: neither its errors nor "0 errors" say anything now
+        v["papyrus"], v["papyrus_last"] = f"Papyrus log: an old one, {when(papyrus['written'])}", ""
     else:
-        v["papyrus"] = f"Our Papyrus lines: {our_errors} error(s), {papyrus.get('warnings', 0)} warning(s)"
+        v["papyrus"] = (f"Our Papyrus lines: {our_errors} error(s), {papyrus.get('warnings', 0)} warning(s) "
+                        f"({when(papyrus['written'])})")
         entries = papyrus.get("entries") or []
         errors = [e for e in entries if e.get("kind") == "error"] or entries
         v["papyrus_last"] = papyrus_log.STAMP.sub("", errors[-1]["lines"][0]) if errors else ""
@@ -148,14 +209,15 @@ def view(live: dict, checks) -> dict:
     on = [name for key, name in (("game", "Game"), ("mo2", "MO2"), ("ck", "CK"), ("xedit", "xEdit")) if pc.get(key)]
     if pc.get("papyrus_logging") == "on":
         on.append("Papyrus log on")
-    v["programs_on"] = "Open: " + (", ".join(on) if on else "none of our programs")
+    unseen = pc and all(pc.get(key) is None for key in ("game", "mo2", "ck", "xedit"))
+    v["programs_on"] = "Open: " + ("can't tell" if unseen else ", ".join(on) if on else "none of our programs")
 
     lock = live.get("lock") or {}       # who has the game/CK/xEdit lock, as the studio words it
     v["lock"] = f"Lock: {lock.get('text', '?')}" if lock else ""
     v["lock_status"] = LOCK_STATUS.get(lock.get("state"), "warn") if lock else "info"
 
     taken = live.get("snapshots") or []     # newest first
-    newest = f" ({len(taken)}, newest '{taken[0].get('name')}' {(taken[0].get('taken') or '')[11:16]})" if taken else ""
+    newest = f" ({len(taken)}, newest '{taken[0].get('name')}' {when(taken[0].get('taken'))})" if taken else ""
     v["tools"] = f"Quest doctor, snapshots{newest} ›"
     return v
 
@@ -306,6 +368,7 @@ class CornerWindow:
         self.chosen_h = load_height(keep_file) if keep_file else None     # a height you gave it by hand
         self.set_h = None                   # the height the window last gave itself
         self.by_hand = False
+        self.settling, self.place_later = None, False       # see _resized
         self.root = tk.Tk()
         self.root.title("mpm · Moth Priest dev kit")
         self.icons = []
@@ -320,17 +383,15 @@ class CornerWindow:
         self.root.minsize(WIDTH, MIN_HEIGHT)
         self.root.maxsize(WIDTH, self.root.winfo_screenheight())     # maximize: only as tall as the screen
         self.root.attributes("-topmost", True)
-        self.news = queue.Queue()
-        self.check_now = threading.Event()
         self.placed = None
         self.studio_server = None
-        self._live, self._checks = None, None
+        self._start_news()
         self._build()
         # Let Windows give the empty window its first size now. Left for later, that size would come in
         # after the first show() and look like a height you chose by hand (see _resized).
         self.root.update()
         if start_threads:
-            threading.Thread(target=self._work, daemon=True).start()
+            self._start_threads()
             self.root.after(300, self._poll)
 
     # --- drawing ---------------------------------------------------------------------------------
@@ -343,8 +404,12 @@ class CornerWindow:
         from tkinter import ttk
         # The buttons at the bottom, always in sight; above them what the window shows, on a canvas
         # that scrolls when it doesn't fit (a canvas is how Tk scrolls a group of labels).
-        buttons = self.buttons = tk.Frame(self.root, bg=BG, padx=12, pady=8)
-        buttons.pack(side="bottom", fill="x")
+        foot = self.foot = tk.Frame(self.root, bg=BG)
+        foot.pack(side="bottom", fill="x")
+        self.updated = self._label(foot, size=8, color=MUTED)
+        self.updated.pack(fill="x", padx=12, pady=(4, 0))
+        buttons = self.buttons = tk.Frame(foot, bg=BG, padx=12, pady=8)
+        buttons.pack(fill="x")
         style = ttk.Style(self.root)
         style.theme_use("clam")             # Windows' own scrollbar can't be dark; this one can
         style.configure("Moth.Vertical.TScrollbar", background=LINE, troughcolor=BG, bordercolor=BG,
@@ -363,13 +428,15 @@ class CornerWindow:
 
         top = tk.Frame(box, bg=BG)
         top.pack(fill="x")
-        self.dot = tk.Label(top, text="●", bg=BG, fg=STATUS["info"], font=("Segoe UI", 13))
+        self.dot = tk.Label(top, text="●", bg=BG, fg=STATUS["info"], font=("Segoe UI", 16))
         self.dot.pack(side="left")
-        self.headline = self._label(top, size=10, bold=True)
-        self.headline.configure(wraplength=WIDTH - 52, text="Starting…")
+        self.headline = self._label(top, size=14, bold=True)
+        self.headline.configure(wraplength=WIDTH - 60, text="Starting…")
         self.headline.pack(side="left", fill="x", padx=(6, 0))
         self.progress = self._label(box, size=8, color=MUTED, mono=True)
         self.progress.pack(fill="x", pady=(2, 0))
+        self.run = tk.Frame(box, bg=BG)         # the work log's lines, when there is one
+        self.run.pack(fill="x")
         tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=6)
         self.problems = tk.Frame(box, bg=BG)
         self.problems.pack(fill="x")
@@ -379,6 +446,8 @@ class CornerWindow:
         self.last.pack(fill="x", pady=(6, 0))
         self.last_summary = self._label(box, size=8, color=MUTED)
         self.last_summary.pack(fill="x")
+        self.day = self._label(box, size=8, color=MUTED)
+        self.day.pack(fill="x")
         self.tests = self._label(box)
         self.tests.pack(fill="x", pady=(6, 0))
         self.tests_failed = self._label(box, size=8, color=STATUS["bad"], mono=True)
@@ -404,38 +473,61 @@ class CornerWindow:
         tk.Checkbutton(buttons, text="On top", variable=self.on_top, command=self._toggle_top, bg=BG, fg=MUTED,
                        selectcolor=BG, activebackground=BG, activeforeground=FG, font=("Segoe UI", 8)).pack(side="right")
 
+    def _say(self, label, text: str, status: str = ""):
+        """A line of text; one with nothing to say takes no room."""
+        if not hasattr(label, "font"):
+            label.font = label.cget("font")
+        label.configure(text=text, font=label.font if text else ("Segoe UI", 1))
+        if status:
+            label.configure(fg=STATUS[status])
+
+    def _fill(self, frame, lines: list):
+        """Lines in one of the parts whose lines come and go; the same lines again are left as they are."""
+        if self._filled.get(frame) == lines:
+            return
+        for child in frame.winfo_children():
+            child.destroy()
+        for line in lines:
+            label = self._label(frame, line.size, STATUS.get(line.status, FG), line.bold)
+            label.configure(text=line.text)
+            label.pack(fill="x", pady=(4 if line.bold else 0, 0))
+        if not lines:
+            frame.configure(height=1)       # Tk keeps the old height when the last line goes
+        self._filled[frame] = lines
+
     def show(self, v: dict):
         self.dot.configure(fg=STATUS.get(v["status"], MUTED))
-        self.headline.configure(text=v["headline"])
-        self.progress.configure(text=v["progress"])
-        for child in self.problems.winfo_children():
-            child.destroy()
-        for level, group, text in v["problems"][:MOST_PROBLEMS]:
-            line = self._label(self.problems, size=8, color=STATUS[level])
-            line.configure(text=("■ " if level == "bad" else "▲ ") + text)
-            line.pack(fill="x")
+        self.headline.configure(text=v["headline"], fg=STATUS["bad"] if v["status"] == "bad" else FG)
+        self._say(self.progress, v["progress"])
+        self._fill(self.run, v["run"])
+        problems = [Line(("■ " if level == "bad" else "▲ ") + text, level)
+                    for level, _, text in v["problems"][:MOST_PROBLEMS]]
         if len(v["problems"]) > MOST_PROBLEMS:
-            more = self._label(self.problems, size=8, color=MUTED)
-            more.configure(text=f"+ {len(v['problems']) - MOST_PROBLEMS} more: py mpm.py ready")
-            more.pack(fill="x")
+            problems.append(Line(f"+ {len(v['problems']) - MOST_PROBLEMS} more: py mpm.py ready", "info"))
+        self._fill(self.problems, problems)
         self.ready_line.configure(text=v["ready"])
         self.last.configure(text=v["last"])
-        self.last_summary.configure(text=v["last_summary"])
+        self._say(self.last_summary, v["last_summary"])
+        self._say(self.day, v["day"], v["day_status"])
         self.tests.configure(text=v["tests"], fg=FG if v["tests_status"] == "info" else STATUS[v["tests_status"]])
-        self.tests_failed.configure(text=v["tests_failed"], fg=STATUS["bad"] if v["tests_status"] == "bad" else STATUS["warn"])
+        self._say(self.tests_failed, v["tests_failed"], "bad" if v["tests_status"] == "bad" else "warn")
         self.papyrus.configure(text=v["papyrus"])
-        self.papyrus_last.configure(text=v["papyrus_last"])
+        self._say(self.papyrus_last, v["papyrus_last"])
         self.programs.configure(text=v["programs_on"])
         self.lock.configure(text=v["lock"], fg=MUTED if v["lock_status"] == "info" else STATUS[v["lock_status"]])
         self.tools.configure(text=v["tools"])
+        self.updated.configure(text=v["updated"])
         self._place()
 
     def _place(self):
         """Keep the window in its corner as it grows or shrinks, until you move it yourself."""
+        if self.settling:
+            self.place_later = True         # its size is just changing: maybe you're dragging it
+            return
         root = self.root
         root.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        content = self.box.winfo_reqheight() + self.buttons.winfo_reqheight()
+        content = self.box.winfo_reqheight() + self.foot.winfo_reqheight()
         h = fit_height(content, sh, self.chosen_h)
         self._show_scrollbar(content > h)
         self.canvas.configure(scrollregion=(0, 0, 0, self.box.winfo_reqheight()))
@@ -471,10 +563,22 @@ class CornerWindow:
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def _resized(self, event):
-        """Its bottom edge dragged by hand: keep that height (the window's own resizes are skipped)."""
-        if event.widget is self.root and self.set_h is not None and abs(event.height - self.set_h) > 4:
-            self.chosen_h = max(event.height, MIN_HEIGHT)
-            self.set_h = event.height
+        """Its size changed: by the window itself, or by you dragging its bottom edge. Which one shows
+        only once the size stays the same: Windows reports the window's own sizes late, one by one."""
+        if event.widget is self.root and self.set_h is not None and event.height != self.set_h:
+            if self.settling:
+                self.root.after_cancel(self.settling)
+            self.settling = self.root.after(SETTLE_MS, self._settled)
+
+    def _settled(self):
+        self.settling = None
+        height = self.root.winfo_height()
+        dragged = abs(height - self.set_h) > 4
+        if dragged:                         # by hand: keep that height
+            self.chosen_h = max(height, MIN_HEIGHT)
+            self.set_h = height
+        if dragged or self.place_later:
+            self.place_later = False
             self._place()
 
     def _position(self):
@@ -539,33 +643,74 @@ class CornerWindow:
         self.open_studio(TOOLS_PART)
 
     # --- news, in the background ----------------------------------------------------------------
-    def _work(self):
-        next_ready = 0.0
+    def _start_news(self):
+        self.news = queue.Queue()
+        self.check_now = threading.Event()
+        self._live, self._checks, self._checked = None, None, None
+        self._news_at, self._error = time.time(), ""    # when the last news came; what went wrong since
+        self._quiet = False                             # does the window say "No news" now?
+        self._filled = {}                               # what _fill last drew
+
+    def _start_threads(self):
+        for ask, pause in ((self._ask_live, lambda: time.sleep(LIVE_SECONDS)),
+                           (self._ask_ready, lambda: self.check_now.wait(READY_SECONDS))):
+            threading.Thread(target=self._work, args=(ask, pause), daemon=True).start()
+
+    def _work(self, ask, pause):
         while True:
-            try:
-                self.news.put(("live", self.source.live()))
-                if time.time() >= next_ready or self.check_now.is_set():
-                    self.check_now.clear()
-                    self.news.put(("ready", self.source.ready()))
-                    next_ready = time.time() + READY_SECONDS
-            except Exception as e:      # show it, keep going
-                self.news.put(("error", f"{type(e).__name__}: {e}"))
-            self.check_now.wait(LIVE_SECONDS)
+            ask()
+            pause()
+
+    def _ask_live(self):
+        try:
+            self.news.put(("live", self.source.live()))
+        except Exception as e:      # shown, and asked again
+            self.news.put(("error", f"{type(e).__name__}: {e}"))
+
+    def _ask_ready(self):
+        self.check_now.clear()
+        try:
+            found = self.source.ready()
+        except Exception as e:      # a line among the checks, and the next try is as far off as always
+            found = [ready.Check("Kit", "warn", f"The checks stopped ({type(e).__name__}: {e}): py mpm.py ready")]
+        self.news.put(("ready", found))
 
     def _poll(self):
-        changed, error = False, None
+        try:
+            self._take_news(time.time())
+        except Exception as e:      # nobody would see it (there's no console), and the window must go on
+            self._cant_show(f"{type(e).__name__}: {e}")
+        finally:
+            self.root.after(500, self._poll)
+
+    def _take_news(self, now: float):
+        changed = False
         while not self.news.empty():
             kind, value = self.news.get()
             if kind == "live":
-                self._live, changed = value, True
+                self._live, self._news_at, self._error, changed = value, now, "", True
             elif kind == "ready":
-                self._checks, changed = value, True
+                self._checks, self._checked, changed = value, now, True
             elif kind == "wake":
                 self._to_front()
             else:
-                error = value
-        if changed and self._live is not None:
-            self.show(view(self._live, self._checks))
-        if error:
-            self.progress.configure(text=f"The kit said: {error}")
-        self.root.after(500, self._poll)
+                self._error = value
+        quiet = now - self._news_at > NO_NEWS_SECONDS
+        if (changed and self._live is not None) or quiet != self._quiet:
+            self._quiet = quiet
+            v = view(self._live or {}, self._checks, now, self._checked)
+            if quiet:
+                v = no_news(v, self._news_at, now, self._error)
+            if self._live is not None:
+                v["updated"] = "updated " + time.strftime("%H:%M:%S", time.localtime(self._news_at))
+            self.show(v)
+        elif self._error and not quiet:
+            self._say(self.progress, f"The kit said: {self._error}")
+
+    def _cant_show(self, error: str):
+        try:
+            self.dot.configure(fg=STATUS["bad"])
+            self.headline.configure(text="The window can't show the news")
+            self._say(self.progress, error)
+        except self.tk.TclError:
+            pass                    # the window itself is gone

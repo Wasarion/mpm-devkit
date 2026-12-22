@@ -131,8 +131,9 @@ def _plugin_path(cfg, name: str) -> str:
     return ""
 
 
-def room_of(cfg, name: str):
-    """(how many new records fit in this plugin, or None when it has no such limit, and a line saying so)."""
+def room_of(cfg, name: str, by_ck=False):
+    """(how many new records fit in this plugin, or None when it has no such limit, and a line saying so). by_ck: made
+    by the Creation Kit, which only gives numbers after the newest record; layout write takes the gaps too."""
     path = _plugin_path(cfg, name)
     if not path:
         return None, f"{name} isn't in the mods repo: its free records weren't counted"
@@ -143,8 +144,9 @@ def room_of(cfg, name: str):
         raise mo2sync.Refused(f"{path} can't be read as a plugin: {e}")
     if not info.light:
         return None, f"{name} isn't a light plugin: no limit but the budget"
-    used, most, fit, free = plugin.light_room(info)
-    return free, (f"{name}: {used} of {most} records used, {free} new records fit"
+    used, most, fit, _ = plugin.light_room(info)
+    free = sum(1 for _ in plugin.free_ids(info))
+    return fit if by_ck else free, (f"{name}: {used} of {most} records used, {free} new records fit"
                   + (f" ({fit} from the CK before its compact() is needed)" if fit < free else ""))
 
 
@@ -221,16 +223,17 @@ def _picture(args, cfg) -> int:
     return 0
 
 
-def _checked(args, cfg):
+def _checked(args, cfg, by_ck=False):
     """(layout, spots, what is known of its bases) of a layout that check finds fine; Refused with its problems otherwise."""
     lay = _read_layout(args.layout)
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
     known = _known(cfg, spots)
-    room, _ = room_of(cfg, lay.plugin)
+    room, said = room_of(cfg, lay.plugin, by_ck)
     problems = sorted(problems + layout.check(lay, spots, known.forms, room, _placed_count(cfg, lay), known.lights))
     if problems:
         raise mo2sync.Refused("the layout has problems (py mpm.py layout check):\n"
-                              + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems))
+                              + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems)
+                              + (f"\n  ({said}: layout write uses them all)" if by_ck and room is not None else ""))
     return lay, spots, known
 
 
@@ -286,7 +289,7 @@ def _to_do(lay, spots, standing, apply: bool, how: str, forms: dict, lights=None
 
 
 def _place(args, cfg) -> int:
-    lay, spots, known = _checked(args, cfg)
+    lay, spots, known = _checked(args, cfg, by_ck=True)
     if args.apply:
         _text_is_fresh(cfg, args, lay)
     todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply has the Creation Kit do it.", known.forms)

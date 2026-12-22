@@ -627,8 +627,9 @@ class Ck:
         return [os.path.join(mods, n) for n in os.listdir(mods)] + [os.path.join(m.instance_dir, "overwrite")]
 
     def _check_alive(self):
-        if self.gone():
-            raise Failed(self.gone())
+        why = self.gone()
+        if why:
+            raise Failed(why)
 
     def _active(self, what) -> tuple:
         """(our plugin that is the active file, the places it may be in). Refuses when it isn't ours."""

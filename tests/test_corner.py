@@ -217,6 +217,9 @@ class View(unittest.TestCase):
         self.assertEqual((v["status"], v["headline"]), ("bad", "No news since 21:50"))
         self.assertIn("OSError: gone", v["progress"])
         self.assertEqual([line.status for line in v["run"]], ["info", "warn", ""])   # not green any more
+        for state in ("going", "late", "silent", "unknown"):        # and not in large letters: it's old
+            first = corner.no_news(look(dict(live(), run=dict(run, state=state)), OK), NOW - 600, NOW)["run"][0]
+            self.assertEqual((first.status, first.size, first.bold), ("info", 10, False), state)
 
 
 class FakeRoot:
@@ -279,6 +282,34 @@ class News(unittest.TestCase):
         w._poll()
         self.assertIn("No news since", w.shown[-1]["headline"])
         self.assertIn("ValueError: odd", w.shown[-1]["progress"])
+
+    def test_checks_that_come_without_any_live_news_are_shown(self):
+        w = window_without_a_screen()
+        w._news_at -= corner.NO_NEWS_SECONDS + 1
+        w._poll()
+        w.news.put(("ready", OK))
+        w._poll()
+        self.assertEqual(len(w.shown), 2)
+        self.assertIn("2 checks ok", w.shown[-1]["ready"])
+        self.assertIn("No news since", w.shown[-1]["headline"])
+        w.news.put(("error", "OSError: gone"))          # why, also when that comes later
+        w._poll()
+        w.news.put(("error", "OSError: gone"))
+        w._poll()
+        self.assertEqual(len(w.shown), 3)
+        self.assertIn("OSError: gone", w.shown[-1]["progress"])
+
+    def test_check_again_leaves_no_news_since_alone(self):
+        w = window_without_a_screen()
+        w.headline, w.ready_line = mock.Mock(), mock.Mock()
+        w._quiet = True
+        w.check_again()
+        self.assertTrue(w.check_now.is_set())
+        w.headline.configure.assert_not_called()
+        self.assertIn("Checking", w.ready_line.configure.call_args.kwargs["text"])
+        w._quiet = False
+        w.check_again()
+        w.headline.configure.assert_called_once()
 
     def test_checks_that_fail_are_one_line_and_not_asked_again_at_once(self):
         source = mock.Mock()
@@ -522,6 +553,64 @@ class Window(unittest.TestCase):
                 w.root.update()
             self.assertEqual((w.chosen_h, w.root.winfo_height()), (200, 200))
             self.assertEqual(corner.load_height(keep), 200)
+        finally:
+            w.root.destroy()
+
+    def settle(self, w):
+        end = time.monotonic() + 2 * corner.SETTLE_MS / 1000 + 0.2
+        while time.monotonic() < end:
+            w.root.update()
+
+    def test_a_size_that_windows_gave_it_isnt_yours(self):
+        # remote desktop, or another screen: Windows makes the window shorter, and nobody dragged it
+        keep = os.path.join(tempfile.mkdtemp(), "corner.json")
+        w = corner.CornerWindow(source=None, start_threads=False, keep_file=keep)
+        try:
+            w.show(look(live(), OK))
+            self.settle(w)
+            full = w.root.winfo_height()
+            with mock.patch.object(w, "_screen", return_value=(800, 600)):
+                w.root.geometry(f"{corner.WIDTH}x200+300+300")
+                self.settle(w)
+                w.show(look(live(), OK))
+                self.settle(w)
+                self.assertIsNone(w.chosen_h)
+                self.assertFalse(w.by_hand)
+                self.assertEqual(w.root.winfo_height(), corner.fit_height(full, 600))
+            self.assertFalse(os.path.exists(keep))
+        finally:
+            w.root.destroy()
+
+    def test_it_grows_while_questions_wait(self):
+        keep = os.path.join(tempfile.mkdtemp(), "corner.json")
+        corner.save_height(keep, corner.MIN_HEIGHT)
+        w = corner.CornerWindow(source=None, start_threads=False, keep_file=keep)
+        run = {"state": "going", "text": "Work log: last line 6 min ago", "last": "hall 4", "questions": []}
+        try:
+            w.show(look(dict(live(), run=run), OK))
+            self.settle(w)
+            self.assertEqual(w.root.winfo_height(), corner.MIN_HEIGHT)
+            asked = dict(run, questions=["The bar on the one-way door: iron or the bronze one?"] * 3)
+            w.show(look(dict(live(), run=asked), OK))
+            self.settle(w)
+            self.assertGreaterEqual(w.canvas.winfo_height(), w.run.winfo_y() + w.run.winfo_height())
+            self.assertTrue(w.scrollbar.winfo_ismapped())       # no taller than the questions need
+            w.show(look(dict(live(), run=run), OK))
+            self.settle(w)
+            self.assertEqual(w.root.winfo_height(), corner.MIN_HEIGHT)
+            self.assertEqual((w.chosen_h, corner.load_height(keep)), (corner.MIN_HEIGHT,) * 2)
+        finally:
+            w.root.destroy()
+
+    def test_lines_that_couldnt_be_drawn_are_drawn_again(self):
+        w = corner.CornerWindow(source=None, start_threads=False)
+        try:
+            lines = [corner.Line("one"), corner.Line("two")]
+            w._fill(w.problems, lines)
+            with mock.patch.object(w, "_label", side_effect=RuntimeError("odd")), self.assertRaises(RuntimeError):
+                w._fill(w.problems, [corner.Line("three")])
+            w._fill(w.problems, lines)
+            self.assertEqual([c.cget("text") for c in w.problems.winfo_children()], ["one", "two"])
         finally:
             w.root.destroy()
 

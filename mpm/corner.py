@@ -115,7 +115,7 @@ def run_lines(run) -> list:
 def no_news(v: dict, since: float, now: float, error: str = "") -> dict:
     """The view when news stopped coming: what it shows is from `since`, so nothing in it may look fresh."""
     why = f"The kit said: {error}." if error else "The kit doesn't answer."
-    run = [replace(line, status="info") if line.status in ("ok", "bad") else line for line in v["run"]]
+    run = [replace(line, status="info", size=10, bold=False) for line in v["run"][:1]] + v["run"][1:]
     return dict(v, status="bad", headline=f"No news since {clock(since, now)}", run=run,
                 progress=f"{why} What's below is from then.")
 
@@ -137,6 +137,7 @@ def view(live: dict, checks, now=None, checked=None) -> dict:
 
     day = live.get("day") or {}
     v = {"progress": "", "problems": problems, "run": run_lines(live.get("run")), "updated": "",
+         "asked": len((live.get("run") or {}).get("questions") or ()),
          "day": day.get("text", ""), "day_status": "warn" if day.get("crashes") else "info"}
     if checks is None:
         v["status"], v["headline"] = ("warn" if our_errors else "info"), "Checking the tools and mods…"
@@ -367,6 +368,8 @@ class CornerWindow:
         self.kept = load_position(keep_file) if keep_file else None
         self.chosen_h = load_height(keep_file) if keep_file else None     # a height you gave it by hand
         self.set_h = None                   # the height the window last gave itself
+        self.asked = False                  # do questions wait for you?
+        self.screen = None                  # the screen's size when the window was last placed
         self.by_hand = False
         self.settling, self.place_later = None, False       # see _resized
         self.root = tk.Tk()
@@ -485,6 +488,7 @@ class CornerWindow:
         """Lines in one of the parts whose lines come and go; the same lines again are left as they are."""
         if self._filled.get(frame) == lines:
             return
+        self._filled.pop(frame, None)       # if it fails halfway, the next try draws all of it
         for child in frame.winfo_children():
             child.destroy()
         for line in lines:
@@ -517,18 +521,30 @@ class CornerWindow:
         self.lock.configure(text=v["lock"], fg=MUTED if v["lock_status"] == "info" else STATUS[v["lock_status"]])
         self.tools.configure(text=v["tools"])
         self.updated.configure(text=v["updated"])
+        self.asked = bool(v["asked"])
         self._place()
 
+    def _screen(self) -> tuple:
+        return self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+
     def _place(self):
-        """Keep the window in its corner as it grows or shrinks, until you move it yourself."""
+        """Keep the window in its corner as it grows or shrinks, until you move it yourself.
+        While questions wait, it's at least tall enough to show them, whatever height you gave it."""
         if self.settling:
             self.place_later = True         # its size is just changing: maybe you're dragging it
             return
         root = self.root
         root.update_idletasks()
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        sw, sh = screen = self._screen()
         content = self.box.winfo_reqheight() + self.foot.winfo_reqheight()
-        h = fit_height(content, sh, self.chosen_h)
+        chosen = self.chosen_h
+        if chosen and self.asked:
+            chosen = max(chosen, self.run.winfo_y() + self.run.winfo_reqheight() + self.foot.winfo_reqheight() + 6)
+        h = fit_height(content, sh, chosen)
+        if self.screen not in (None, screen):   # another screen (remote desktop, say): Windows may have
+            self.placed = None                  # moved the window, so put it in its place once more
+            root.maxsize(WIDTH, sh)
+        self.screen = screen
         self._show_scrollbar(content > h)
         self.canvas.configure(scrollregion=(0, 0, 0, self.box.winfo_reqheight()))
         self.set_h = h
@@ -537,7 +553,7 @@ class CornerWindow:
                 save_height(self.keep_file, self.chosen_h)
             except OSError:
                 pass
-        if self.placed is None:             # opening: where you left it last time, or its corner
+        if self.placed is None:             # opening (or another screen): where you left it last time, or its corner
             x, y = start_position(self.where, self.kept, sw, sh, WIDTH, h)
             self.by_hand = (x, y) == self.kept
         elif self.by_hand or abs(root.winfo_x() - self.placed[0]) > 40 or abs(root.winfo_y() - self.placed[1]) > 40:
@@ -573,11 +589,12 @@ class CornerWindow:
     def _settled(self):
         self.settling = None
         height = self.root.winfo_height()
-        dragged = abs(height - self.set_h) > 4
+        same_screen = self._screen() == self.screen     # if not, Windows gave it this size
+        dragged = abs(height - self.set_h) > 4 and same_screen
         if dragged:                         # by hand: keep that height
             self.chosen_h = max(height, MIN_HEIGHT)
             self.set_h = height
-        if dragged or self.place_later:
+        if dragged or self.place_later or not same_screen:
             self.place_later = False
             self._place()
 
@@ -610,7 +627,7 @@ class CornerWindow:
         root.focus_force()
 
     def close(self):
-        if self.placed is not None:
+        if self.placed is not None and self._screen() == self.screen:
             if abs(self.root.winfo_x() - self.placed[0]) > 40 or abs(self.root.winfo_y() - self.placed[1]) > 40:
                 self.by_hand = True
             self._keep()
@@ -621,7 +638,10 @@ class CornerWindow:
         self.root.attributes("-topmost", bool(self.on_top.get()))
 
     def check_again(self):
-        self.headline.configure(text="Checking the tools and mods…")
+        if self._quiet:                     # "No news since …" stays: that is what matters now
+            self.ready_line.configure(text="Checking the tools and mods…")
+        else:
+            self.headline.configure(text="Checking the tools and mods…")
         self.check_now.set()
 
     def open_studio(self, part=""):
@@ -694,9 +714,10 @@ class CornerWindow:
             elif kind == "wake":
                 self._to_front()
             else:
+                changed = changed or self._quiet and value != self._error
                 self._error = value
         quiet = now - self._news_at > NO_NEWS_SECONDS
-        if (changed and self._live is not None) or quiet != self._quiet:
+        if (changed and (quiet or self._live is not None)) or quiet != self._quiet:
             self._quiet = quiet
             v = view(self._live or {}, self._checks, now, self._checked)
             if quiet:

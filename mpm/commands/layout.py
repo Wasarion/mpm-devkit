@@ -367,8 +367,11 @@ def _write(args, cfg) -> int:
         if made:
             _may_replace(path, wip)         # again: a minute has passed
             layout_write.replace_both(made, [wip, path], backups)
-            mo2sync.write_record(mo2sync.record_file(cfg, os.path.dirname(wip)), os.path.dirname(folder), {lay.plugin: path})
         layout_write.keep_text(new_text, text)
+        try:        # both sides are equal here (_may_replace), also when nothing was written
+            mo2sync.write_record(mo2sync.record_file(cfg, os.path.dirname(wip)), os.path.dirname(folder), {lay.plugin: path})
+        except OSError as e:
+            print(f"  note: the record of what MO2 has wasn't written ({e}): the next deploy --apply does it")
     except (layout_write.Failed, layout_text.CantWrite, RuntimeError) as e:
         print(f"Stopped: {e}")
         return 1

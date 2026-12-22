@@ -9,7 +9,8 @@ Everything that comes after saving in the Creation Kit, in the right order, with
 2. pull: the CK's work from the [WIP] mod in MO2 into the repo. What is newer in the repo stays (a script committed
    since the last deploy, say), and goes to MO2 in step 5; both kinds are named;
 3. compile: each script that changed is compiled again, which takes the paths and names the CK wrote out of it. So is
-   each one whose .pex is missing, still has those names in it, or is older than a change that isn't committed;
+   each one whose .pex is missing, still has those names in it, or is older than the .psc (a compile that failed, or a
+   .psc committed without its .pex). Not one whose .pex mod.json's "leave_out" lists;
 4. spriggit save: the plugin as text;
 5. deploy: the compiled scripts back into MO2, so the game has what the repo has;
 6. release --check;
@@ -20,8 +21,9 @@ It stops at the first step that fails and shows everything that step said. Nothi
 
 Work in the repo is never lost. It stops before it changes anything when the plugin in MO2 is an older one than the
 repo's (deploy first), or when both sides have changes the other never had: a script changed in the repo and in MO2, or
-a plugin the CK worked on while the repo's got newer. --force then takes MO2's; a file that isn't committed is copied to
-the backups first. How it knows which is newer: mpm/mo2sync.py.
+a plugin the CK worked on while the repo's got newer. --force then takes MO2's; --keep-scripts keeps the repo's files
+(never the plugin) and gives them to MO2. What is replaced and isn't in git is copied to the backups first, and it says
+where. How it knows which is newer: mpm/mo2sync.py.
 Exit codes: 0 done, 1 a step failed or the check found an error, 2 refused (nothing was changed).
 """
 import argparse
@@ -47,6 +49,8 @@ def add_arguments(p):
     p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     p.add_argument("--from", dest="source", metavar="MO2_MOD", help="the MO2 mod the CK saved in (default: the one in Mod Dev with its plugin)")
     p.add_argument("--force", action="store_true", help="when both the repo and MO2 have changes: take MO2's (what isn't committed is backed up)")
+    p.add_argument("--keep-scripts", action="store_true", help="when both have changes: keep the repo's files (never the plugin), and give "
+                                                                "them to MO2 (its own are backed up)")
 
 
 TAKEN = ("copy", "replace", "both_changed")     # pull's words for a file that came from MO2
@@ -146,9 +150,24 @@ def _uncommitted_in(repo: str, folder: str) -> set:
     return {line[3:].strip('"').lower() for line in out.decode("utf-8", "replace").splitlines()}
 
 
-def _pex_is_right(psc: str, compiled: str, psc_changed: bool, pex_changed: bool) -> bool:
+def _last_commits(repo: str, folder: str) -> dict:
+    """{a file of this mod's scripts, its path in the repo in lower case: how many commits ago it last changed, 0 = the
+    newest}. A merge counts only for a file it changed itself (a conflict that was put right there)."""
+    mod = os.path.relpath(folder, repo).replace(os.sep, "/")
+    out = release.run_git(repo, "-c", "core.quotepath=off", "log", "HEAD", "--topo-order", "-c", "--format=%x00", "--name-only",
+                          "--no-renames", "--", f":(icase){mod}/mod/Source/Scripts", f":(icase){mod}/mod/Scripts") or b""
+    found = {}
+    for ago, commit in enumerate(out.decode("utf-8", "replace").split("\0")[1:]):
+        for path in commit.splitlines():
+            if path:
+                found.setdefault(path.strip('"').lower(), ago)
+    return found
+
+
+def _pex_is_right(psc: str, compiled: str, psc_changed: bool, pex_changed: bool, committed_later: bool) -> bool:
     """Is this script's .pex there, without the PC's names in it, and made from the .psc as it is now? File dates say
-    nothing after a checkout, so they only count for files that were changed since the last commit."""
+    nothing after a checkout, so they only count for files that were changed since the last commit. committed_later: the
+    .psc's last commit came after the .pex's."""
     if not os.path.isfile(compiled):
         return False
     try:
@@ -157,21 +176,27 @@ def _pex_is_right(psc: str, compiled: str, psc_changed: bool, pex_changed: bool)
                 return False
     except ValueError:
         return False
-    return not psc_changed or pex_changed and os.path.getmtime(compiled) >= os.path.getmtime(psc)
+    if not psc_changed:
+        return pex_changed or not committed_later
+    return pex_changed and os.path.getmtime(compiled) >= os.path.getmtime(psc)
 
 
 def scripts_to_compile(repo: str, folder: str, items) -> list:
-    """The .psc of each script that came in new or changed, or whose .pex did or isn't right (after a compile that failed)."""
+    """The .psc of each script that came in new or changed, or whose .pex did or isn't right (after a compile that failed).
+    Not when mod.json leaves its .pex out: the repo doesn't want that one."""
     sources = os.path.join(folder, "mod", "Source", "Scripts")
     names = {os.path.splitext(os.path.basename(i.rel))[0].lower() for i in items
              if i.action in TAKEN and i.rel.lower().endswith((".psc", ".pex"))}
     changed, base = _uncommitted_in(repo, os.path.join(folder, "mod")), f"{os.path.basename(folder)}/mod/".lower()
-    found = []
+    ago, not_wanted, found = _last_commits(repo, folder), mo2sync.pull_leave_out(folder), []
     for n in sorted(os.listdir(sources)) if os.path.isdir(sources) else []:
         name, ext = os.path.splitext(n)
         psc, compiled = os.path.join(sources, n), os.path.join(folder, "mod", "Scripts", name + ".pex")
-        if ext.lower() == ".psc" and (name.lower() in names or not _pex_is_right(
-                psc, compiled, f"{base}source/scripts/{n}".lower() in changed, f"{base}scripts/{name}.pex".lower() in changed)):
+        if ext.lower() != ".psc" or mo2sync.left_out(f"Scripts/{name}.pex", not_wanted):
+            continue
+        psc_path, pex_path = f"{base}source/scripts/{n}".lower(), f"{base}scripts/{name}.pex".lower()
+        if name.lower() in names or not _pex_is_right(psc, compiled, psc_path in changed, pex_path in changed,
+                                                      ago.get(psc_path, 0) < ago.get(pex_path, 0)):
             found.append(psc)
     return found
 
@@ -181,17 +206,27 @@ def stops(repo: str, mod: str, items: list) -> str:
     plugin that is only not committed: that is the last round in the CK, and it is backed up."""
     lost = [i for i in mo2sync.would_be_lost(repo, items) if not i.rel.lower().endswith(".pex")
             and (i.action == "both_changed" or i.rel.lower().endswith(".psc"))]
-    said = [mo2sync.both_changed_plugin(repo, i) + f" To look closer: py mpm.py pull {mod}." for i in lost if mo2sync.is_plugin(i.rel)]
-    said += mo2sync.in_the_way(lost)
-    return " ".join(said + ["--force takes MO2's (what isn't committed is backed up)."]) if said else ""
+    why = mo2sync.what_stops(repo, mod, lost, f"ck-done {mod}")
+    return why and why + f" To look closer: py mpm.py pull {mod}."
 
 
 def say_what_came(items: list) -> None:
-    """The files that came from MO2, and those where the repo's was newer. (Each .pex goes with its .psc.)"""
-    for title, actions in (("from MO2", TAKEN), ("kept the repo's, MO2's was older", ("older_in_mo2",))):
-        these = [i.rel for i in items if i.action in actions and not i.rel.lower().endswith(".pex")]
+    """The files that came from MO2, and those where the repo's stayed. (Each .pex goes with its .psc.)"""
+    kept = "kept the repo's, "
+    for title, wanted in (("from MO2", lambda i: i.action in TAKEN),
+                          (kept + "MO2's was older", lambda i: i.action == "older_in_mo2" and i.earlier),
+                          (kept + "MO2 had another version, from another branch or worktree", lambda i: i.action == "older_in_mo2" and not i.earlier),
+                          (kept + "both had changes", lambda i: i.action == "kept_in_repo")):
+        these = [i.rel for i in items if wanted(i) and not i.rel.lower().endswith(".pex")]
         if these:
             print(f"    {title}: {', '.join(these[:MOST])}" + (f" and {len(these) - MOST} more" if len(these) > MOST else ""))
+
+
+def say_backups(said: str) -> None:
+    """Where a step put the files it replaced (pull and deploy say so themselves)."""
+    for line in said.splitlines():
+        if " kept in " in line:
+            print(f"    {line}")
 
 
 SHUFFLED = re.compile(r"^( *)(Regions|LocationRefTypeReferencesStatic):$")
@@ -282,7 +317,11 @@ def run(args, cfg) -> int:
             if why:
                 raise mo2sync.Refused(why)
         record = mo2sync.record_file(cfg, m.mod_dir(source))
-        items = mo2sync.pull_plan(repo, mod, m.mod_dir(source), record)
+
+        def plan():
+            found = mo2sync.pull_plan(repo, mod, m.mod_dir(source), record)
+            return mo2sync.keep_the_repos(repo, found) if args.keep_scripts else found
+        items = plan()
         why = mo2sync.older_plugin(repo, mod, items) or ("" if args.force else stops(repo, mod, items))
         if why:
             raise mo2sync.Refused(why)
@@ -293,7 +332,7 @@ def run(args, cfg) -> int:
     brought = fragments_from_ck_output(m, source, plugins)
     if brought:
         print(f"  {len(brought)} fragment script(s) from {CK_OUTPUT} into {source}: {', '.join(brought)}")
-        items = mo2sync.pull_plan(repo, mod, m.mod_dir(source), record)
+        items = plan()
         why = "" if args.force else stops(repo, mod, items)
         if why:
             print(f"Refused: {why}")
@@ -303,14 +342,16 @@ def run(args, cfg) -> int:
             path = os.path.join(m.mod_dir(source), name)
             if os.path.isfile(path):
                 _step(f"next-id {name}", next_id, cfg, plugin=path, apply=True, out=None, force=False)
-        _step("pull", pull, cfg, mod=folder, source=source, apply=True, force=True, keep_newer=True)
+        pulled = _step("pull", pull, cfg, mod=folder, source=source, apply=True, force=True, keep_newer=True,
+                       keep_scripts=args.keep_scripts)
+        say_backups(pulled)
         say_what_came(items)
         scripts = scripts_to_compile(repo, folder, items)     # after pull: a new script is only in the repo from now on
         if scripts:
             _step(f"compile {len(scripts)} script(s)", compile_command, cfg, sources=scripts, force=True,
                   out=os.path.join(folder, "mod", "Scripts"))
         _step("spriggit save", spriggit, cfg, action="save", mod=folder, force=True)
-        _step("deploy", deploy, cfg, mod=folder, to=source, apply=True, force=True, force_plugin=False, prune=False)
+        say_backups(_step("deploy", deploy, cfg, mod=folder, to=source, apply=True, force=True, force_plugin=False, prune=False))
         check = _step("release --check", release_command, cfg, mod=folder, check=True, version=None, out=None, force=False)
     except Stopped as e:
         print(f"Stopped at {e}. Fix that, then run it again: the steps before it are done and do no harm twice.")

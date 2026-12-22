@@ -175,15 +175,19 @@ Each mod in the repo has a working copy in MO2, like `[WIP] Moth Priest - Duskwi
 What keeps it safe:
 - The MO2 mod is found by our plugin in it (or named with `--to` / `--from`), and must be on in Mod Dev and in no other profile. The released mods that Step Guide 3.0 uses are never touched.
 - Both only show what they would do, until `--apply`.
-- `deploy` never overwrites a file that was edited in MO2. A file there that differs from the repo, isn't any version git has of it and isn't what the last deploy put there stops it: pull it first, or use `--force`. Editing a script in the repo and deploying it time after time needs no `--force`, and no commit in between.
+- `deploy` never overwrites a file that was edited in MO2. A file there that differs from the repo, isn't any version git has of it and isn't what the last deploy put there stops it: pull it first, or use `--force`. Editing a script in the repo and deploying it time after time needs no `--force`, and no commit in between. When what it replaces came from another branch or another worktree, it says so next to the file: that one may be the newer one (git has it, or `backups\` does).
 - **A plugin the CK saved in MO2 is never replaced by `--force`**, only by `--force-plugin`: it is the CK's work, and `ck-done` brings it into the repo.
 - Every file `deploy` replaces is copied to `backups\` next to `mpm.py` first. It refuses while the game or the CK is open.
-- `pull` never puts an older file over a newer one. When the repo's is newer it is kept, and listed as "kept" with the reason; when that file is the plugin, `pull` stops and says to deploy first. (To take MO2's all the same: `--force`.)
-- `pull` stops at a file with changes in the repo that MO2 never had: changed on both sides since they were last the same, or not committed. Commit first, or `--force` to take MO2's; an uncommitted file it replaces is copied to `backups\` first. It never commits. It refuses while the CK is open (a save could be half written).
+- `pull` never puts an older file over a newer one. When the repo's is newer it is kept, and listed as "kept" with the reason, and the rest comes in. When that file is the plugin, it also says how to give MO2 the repo's. (To take MO2's all the same: `--force`.)
+- `pull` stops at a file with changes in the repo that MO2 never had: changed on both sides since they were last the same, or not committed. Then `--keep-scripts` keeps the repo's files (never the plugin) and brings in the rest, and `--force` takes MO2's; an uncommitted file it replaces is copied to `backups\` first. Committing first isn't enough: MO2's would then come over it. It never commits. It refuses while the CK is open (a save could be half written).
 - Neither deletes anything: files on one side only are listed and left alone. MO2's `meta.ini` is never copied. Only `deploy --apply --prune` takes files out of the MO2 mod, and it moves them into the backup folder (see [below](#files-that-are-only-in-the-mo2-mod)).
 - Text files (scripts) that differ only in line ends count as the same: git gives Windows line ends, the CK writes Unix ones.
 
-How they know which side is newer: from git's history, and from a small record the kit keeps of what both sides had when they were last the same (`builds\in-mo2\<the MO2 mod>.json`, written by every `deploy --apply` and `pull --apply`). Never from file dates: a git checkout sets those to now. Without the record (the first time, or when `"builds"` is `""`) git's history alone decides, so they stop more often.
+How they know which side is newer: from git's history, and from a small record the kit keeps of what both sides had when they were last the same (`builds\in-mo2\<the MO2 mod>.json`, written by every `deploy --apply` and `pull --apply`). Never from file dates: a git checkout sets those to now. The record also says which repo folder it was, and when. So when the repo's file changed after that in the same folder, the repo's is the newer one; from another folder (a worktree) nobody can say, and a plugin like that is never replaced without `--force-plugin`.
+
+Without the record (the first time, or when `"builds"` is `""`) git's history alone decides. When MO2 then has a plugin that git doesn't have, `pull` and `ck-done` take it only if it has every record the repo's has; else they stop and say which are missing.
+
+Two things to keep right when you work in more than one place: every copy of the kit must have the same `"builds"` folder (a kit in a worktree of its own would start an empty record), and each command compares with the repo folder it is told, so give it the worktree you work in.
 
 After `deploy --apply` copies files (or `--prune` moves some out), it asks MO2 to refresh (like F5), if MO2 is running. MO2 only sees new and removed files in a mod after a refresh, so a game started from MO2 would miss them otherwise. See [MO2 while it runs](#mo2-while-it-runs).
 
@@ -221,8 +225,8 @@ They are left alone, unless you add `--prune` to `--apply`. Then they are moved 
 `py mpm.py ck-done <mod>`, after you saved in the Creation Kit and closed it. It runs the steps we used to do by hand:
 
 1. `next-id` on the plugin in the `[WIP]` mod;
-2. `pull` into the repo (what `mod.json` lists under `"pull": {"leave_out": [...]}` stays out: the CK's silent voice files, say). A script that is newer in the repo stays, and goes to MO2 in step 5. The report names both kinds: "from MO2" and "kept the repo's, MO2's was older";
-3. `compile` for each script that came in new or changed: the CK writes your user name, PC name and paths into a `.pex`, and this takes them out. Also for each script whose `.pex` is missing, still has those names in it, or is older than an uncommitted change (after a compile that failed, say);
+2. `pull` into the repo (what `mod.json` lists under `"pull": {"leave_out": [...]}` stays out: the CK's silent voice files, say). A script that is newer in the repo stays, and goes to MO2 in step 5. The report names both kinds: "from MO2" and "kept the repo's, MO2's was older" (or "MO2 had another version", when that came from another branch or worktree);
+3. `compile` for each script that came in new or changed: the CK writes your user name, PC name and paths into a `.pex`, and this takes them out. Also for each script whose `.pex` is missing, still has those names in it, or is older than the `.psc` (after a compile that failed, or when the `.psc` was committed without its `.pex`). Not for a script whose `.pex` `mod.json` leaves out;
 4. `spriggit save`;
 5. `deploy`, so the compiled scripts are in MO2 too;
 6. `release --check`;
@@ -232,11 +236,11 @@ Each step is one line; a step that fails shows everything it said, and the rest 
 
 When several MO2 mods have the plugin, name the one the CK saved in: `--from "[WIP] ..."`. It stops before changing anything when:
 
-- the plugin in MO2 is an older one than the repo's: nothing was saved on it. It says how to deploy first;
-- the plugin changed on both sides: the CK worked on an older one than the repo's (or you stand in the wrong worktree). It names the records that differ;
-- a script has changes in the repo that MO2 never had, and MO2 has another version of it: commit the script first, or, when both changed, copy the one you want over the other.
+- the plugin in MO2 is an older one than the repo's: nothing was saved on it. It says how to give MO2 the repo's (when MO2 also has other new files: `pull` first, which brings those in and keeps the repo's plugin);
+- the plugin changed on both sides: the CK worked on an older one than the repo's (or you stand in the wrong worktree). The same when there is no record yet and MO2's lacks records that the repo's has. It names the records that differ;
+- a script has changes in the repo that MO2 never had, and MO2 has another version of it.
 
-For the last two, `--force` takes MO2's; what wasn't committed is copied to `backups\` first.
+For the last two, `--force` takes MO2's. To keep the repo's: `--keep-scripts` for scripts and other files (it gives them to MO2 too), and for a plugin the `deploy` command it prints. Whatever is replaced and isn't in git is copied to `backups\` first, and `ck-done` says in which folder.
 
 ## `build`
 
@@ -346,7 +350,7 @@ FemaleNord,MPFollower_Greet_00000801_1,"The lamps still burn."
 py mpm.py voice "Follower recordings" --plugin "Moth Priest - Follower.esp" --out "<the mod's folder>" --with-wav-lip
 ```
 
-For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the lip sync from the audio and the text (LipGenerator), compresses the audio (xWMAEncode), and packs both into the `.fuz` the game plays. The files land in `Sound\Voice\<plugin>\<voice type>\` in the mod. `--with-wav-lip` also keeps the `.wav` and `.lip`, which the Creation Kit uses. The tools come with the Creation Kit (`<game>\Tools\LipGen`) and run in a scratch folder that is removed afterwards. Nothing is overwritten without `--force`. `--missing` makes only the files that aren't there yet, or are older than their recording (a stand-in spoken again, or a real recording in its place), so it needs no `--force`. A line with no text in `lines.csv` needs no voice file: it is left out, and named. `--language` is LipGenerator's language (default `USEnglish`) and `--bitrate` the audio's (default 48000).
+For each line it makes the audio mono, 44.1 kHz and 16-bit (ffmpeg), makes the lip sync from the audio and the text (LipGenerator), compresses the audio (xWMAEncode), and packs both into the `.fuz` the game plays. The files land in `Sound\Voice\<plugin>\<voice type>\` in the mod. `--with-wav-lip` also keeps the `.wav` and `.lip`, which the Creation Kit uses. The tools come with the Creation Kit (`<game>\Tools\LipGen`) and run in a scratch folder that is removed afterwards. Nothing is overwritten without `--force`. `--missing` makes only the files that aren't there yet, or were made from another recording (a stand-in spoken again, or a real recording in its place), so it needs no `--force`. A `.fuz` gets the date of the recording it was made from; when the two dates differ, newer or older, it is made again, and the old one is copied to `backups\` first. (So the first time, files made before this rule are all made again.) A line with no text in `lines.csv` needs no voice file: it is left out, and named. `--language` is LipGenerator's language (default `USEnglish`) and `--bitrate` the audio's (default 48000).
 
 ## `stand-in`
 
@@ -508,7 +512,7 @@ py mpm.py ck --stop --owner "G1 song"
 ```
 
 - `--start` opens it through the open MO2 on Mod Dev, takes the lock, and loads one of our plugins as the active file (about two minutes). `--stop` closes it and releases the lock. While work isn't saved it refuses; `--discard` throws that work away.
-- The CK opens the plugin **in MO2**. `--start` refuses when the repo's is newer (it says how to deploy it first), when both changed, or when nobody can say which is newer; `--as-is` opens MO2's all the same. When MO2's is the newest (CK work that `ck-done` hasn't brought in yet) it opens, with a note.
+- The CK opens the plugin **in MO2**. `--start` refuses when the repo's is newer (it says how to deploy it first), when both changed, or when nobody can say which is newer; `--as-is` opens MO2's all the same. It compares with the repo in `"mods_repo"`, or with the worktree you run it in: **run it from the worktree you work in**, or it compares with the main clone. When two MO2 mods have the plugin, say which one is this mod's with `"mo2_mods"` in `mpm.local.json`. When MO2's is the newest (CK work that `ck-done` hasn't brought in yet) it opens, with a note.
 - `--words` lists what a script can use: stages, aliases, branches, topics, answers with conditions, links and end scripts; cells, references, trigger boxes, scripts on references; `save()`, and `controls("window title")` for a window there's no word for yet.
 - `info()` and `stage()` read back what the CK holds after typing it, so a wrong or lost text is noticed at once.
 - **Before every click it looks what lies there.** When another window covers the place it brings the right one forward, and else stops without clicking.

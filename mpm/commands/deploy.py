@@ -3,7 +3,8 @@
 Copies a mod from the repo into its working copy in MO2 (on in Mod Dev only), to test it in
 the game or the CK. Without --apply it only shows what it would do. See mpm/mo2sync.py.
 
-A file that is still what the last deploy put there is replaced without asking. One that was edited in MO2 stops
+A file that is still what the last deploy put there is replaced without asking (and named when it came from another
+branch or another worktree: that one may be newer). One that was edited in MO2 stops
 it: pull it first, or --force. For a plugin (the Creation Kit's work) --force isn't enough: --force-plugin.
 
 It also lists the files that are only in the MO2 mod, not in the repo: the game still loads them
@@ -58,7 +59,8 @@ def report(items, plugin_details=True, prune=False, force=False):
             continue
         note = {"edited_in_mo2": "  (not in the repo's history: pull it first, or "
                                  + ("--force-plugin)" if mo2sync.is_plugin(item.rel) else "--force)"),
-                "moved_out": "  (it's in the backup folder)"}.get(item.action, "")
+                "moved_out": "  (it's in the backup folder)",
+                "replace": f"  ({item.why})" if item.why and not item.earlier else ""}.get(item.action, "")
         if item.action == "only_in_mo2":
             note = only_in_mo2_note(item, prune, force)
         print(f"  {WORDS[item.action]:<14} {item.rel}{note}")

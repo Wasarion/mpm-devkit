@@ -113,6 +113,17 @@ class Checks(unittest.TestCase):
         self.assertIn("pull", warn)
         self.assertIn("1 to deploy", warn)
 
+    def test_a_file_in_use_is_one_line_and_the_other_checks_go_on(self):
+        # a deploy that is just moving the file, or a program that holds it
+        s = Setup()
+        with mock.patch.object(mo2sync, "deploy_plan", side_effect=PermissionError(13, "in use", "Book.esp")):
+            checks = s.checks()
+        self.assertIn("book: can't be compared with MO2 just now", texts(checks, "warn"))
+        self.assertIn("Book.esp", texts(checks, "warn"))
+        self.assertIn("Programs", {c.group for c in checks})
+        with mock.patch.object(mo2sync, "ours_in_overwrite", side_effect=FileNotFoundError(2, "gone", "x.pex")):
+            self.assertIn("overwrite folder can't be read just now", texts(s.checks(), "warn"))
+
     def test_our_files_in_the_overwrite(self):
         s = Setup()
         write(os.path.join(s.mo2.overwrite, "Scripts", "MPM_BookScript.pex"), b"x")

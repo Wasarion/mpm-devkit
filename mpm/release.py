@@ -88,13 +88,19 @@ def last_release_tag(tags: list, mod: str, version: str):
     return max(found)[1] if found else None
 
 
+GIT_SECONDS = 120       # long enough for a fetch; a git that takes longer hangs (on a question nobody sees, say)
+
+
 def run_git(repo: str, *args):
-    """git's output as bytes, or None when git isn't there or says no (not a clone, no such file)."""
+    """git's output as bytes, or None when git isn't there, hangs or says no (not a clone, no such file).
+    GIT_OPTIONAL_LOCKS=0: `git status` would lock the repo for a moment to tidy its index, and a
+    commit made at that moment by someone else would fail."""
     try:
         # no window: from the corner window (pyw, no console) each git would flash one up
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
+        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, timeout=GIT_SECONDS,
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
 

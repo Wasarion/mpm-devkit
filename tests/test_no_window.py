@@ -20,6 +20,20 @@ class NoWindow(unittest.TestCase):
             release.run_git(".", "status")
         self.assertEqual(run.call_args.kwargs.get("creationflags"), NO_WINDOW)
 
+    def test_git_never_locks_the_repo_only_to_look(self):
+        # `git status` tidies its index when it can, and a commit made at that moment by someone else fails
+        done = subprocess.CompletedProcess([], 0, b"", b"")
+        with mock.patch.object(release.subprocess, "run", return_value=done) as run:
+            release.run_git(".", "status")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["GIT_OPTIONAL_LOCKS"], "0")
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+
+    def test_a_git_that_hangs_is_given_up_on(self):
+        with mock.patch.object(release.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)) as run:
+            self.assertIsNone(release.run_git(".", "fetch"))
+        self.assertEqual(run.call_args.kwargs["timeout"], release.GIT_SECONDS)
+
     @unittest.skipUnless(os.name == "nt", "tasklist is Windows only")
     def test_tasklist_starts_without_a_window(self):
         from mpm import win32

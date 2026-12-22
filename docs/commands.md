@@ -499,8 +499,13 @@ py mpm.py ck --stop --owner "G1 song"
 - `--words` lists what a script can use: stages, aliases, branches, topics, answers with conditions, links and end scripts; cells, references, trigger boxes, scripts on references; `save()`, and `controls("window title")` for a window there's no word for yet.
 - `info()` and `stage()` read back what the CK holds after typing it, so a wrong or lost text is noticed at once.
 - **Before every click it looks what lies there.** When another window covers the place it brings the right one forward, and else stops without clicking.
-- `save()` saves our plugins only, and waits until the file is written.
-- When a word fails, the script stops, names the line and the open windows, and leaves a picture in `<builds>/ck/<time>/`.
+- `--stop`: a session can always close the CK it opened, with or without the `--owner` it used; for another session's lock the refusal names the owner, and so the exact command.
+- `save()` saves our plugins only, and waits until the file is written. When the CK shows a message box instead ("You must close all open Dialog Boxes before saving."), it stops at once, quotes it and closes it. A question is quoted and left open.
+- `place()`, `move()`, `copy()` and `ok()` fail when their window is still open after OK, or when a message box comes up ("Form Editor ID Error"), and quote the box. `boxes()` lists the open message boxes; `answer("Form Editor ID Error")` presses OK, and `answer("Reference", "Cancel")` another button.
+- `cancel()` closes the open quest with its X, and **the CK keeps what was changed in it**. To drop changes: `ck --stop --discard`.
+- `compact()` does *File > Compact Active File Form IDs*, closes its Done box, saves, and looks in the file that every new record is inside the light range. Make it the last thing before `ck-done`, and do it before exporting FaceGen. It refuses while work isn't saved or a window is open, and answers No to any other question. **Not tried in the real CK yet:** it is written from what the CK's boxes said when sessions did these steps by hand.
+- When a word fails, the script stops, names the line, the open windows and what the message boxes say, and leaves a picture in `<builds>/ck/<time>/`. When the CK is gone (it crashed) it says so: the work since the last `save()` is lost.
+- **A script that hangs is ended**: after an hour (`--timeout SECONDS`; `0` is never), or when one word takes longer than 15 minutes. It says the line, the last word and the open windows, and exits with code 1. The CK stays open and the lock stays yours. So give a script that does many things a longer `--timeout`, or split it.
 
 It moves the real mouse, so nobody should use the PC meanwhile. After the last `save()`: the usual steps that bring the work back into the repo.
 

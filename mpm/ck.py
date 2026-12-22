@@ -18,6 +18,7 @@ Some boxes only take real typing and clicks, so a script moves the mouse: nobody
 import ctypes
 import fnmatch
 import functools
+import math
 import os
 import sys
 import time
@@ -40,9 +41,10 @@ OK_LOOKS = 120      # how often a window is looked at after OK, four times a sec
 LIST = "SysListView32"
 YES_NO = {"Yes": 6, "No": 7}    # Windows' own numbers for these buttons, in any language (Ja and Nej on our PC)
 BM_CLICK = 0x00F5               # the message that clicks a button
-TOOL_WINDOWS = ("Cell View", "Object Window", "Log Window", "Layers", "Warnings", "Navmesh")     # always open: no dialogs
+TOOL_WINDOWS = ("Cell View", "Object Window", "Log Window", "Layers", "Warnings")     # always open: no dialogs
 COMPACT = "Compact Active File Form IDs"
-GONE = ("the Creation Kit isn't running any more (it crashed, or was closed): all work since the last save() is lost. "
+CRASH = "Crash Report"          # the window of a crashed CK: until somebody closes it, its process runs on
+GONE = ("{what}: all work since the last save() is lost. "
         "Release its lock with py mpm.py ck --stop{owner}, open it again with --start, and look what the plugin has.")
 
 
@@ -141,8 +143,9 @@ def _gone(ledger, holder: dict) -> bool:
 
 
 def check_owner(ledger, holder: dict, owner: str, command: str) -> None:
-    """Refuses when the lock is another session's. Ours: our name, or this very session took it under another name, or
-    it has a name the kit made up itself ("mpm ck (session 1234)") and that session has ended."""
+    """Refuses when the lock is another session's, with the command that works. Ours: our name, or this very session took
+    it under another name (when Windows tells which session that was), or it has a name the kit made up itself
+    ("mpm ck (session 1234)") and that session has ended."""
     if holder.get("owner") == owner or holder.get("pid") and holder["pid"] == lock.session_process():
         return
     if str(holder.get("owner")).startswith("mpm ck") and _gone(ledger, holder):
@@ -151,12 +154,20 @@ def check_owner(ledger, holder: dict, owner: str, command: str) -> None:
                   f"py mpm.py ck {command} --owner \"{holder.get('owner')}\"")
 
 
+def _for_the_ck(holder: dict) -> None:
+    """Refuses when the lock is for another program: the game may be running under it."""
+    if holder.get("runs") != "ck":
+        raise Refused(f"the lock isn't for the Creation Kit: {lock.describe(holder, time.time())}. For the game: "
+                      f"py mpm.py game stop --owner \"{holder.get('owner')}\"")
+
+
 def stop(cfg, owner: str, discard: bool = False, say=print) -> None:
     """Closes the CK and releases the lock. With work that isn't saved (a * in its title) only when discard says so."""
     ledger = lock.Ledger(lock.folder(cfg))
     holder = ledger.status()["holder"]
     if holder:
         check_owner(ledger, holder, owner, "--stop" + (" --discard" if discard else ""))
+        _for_the_ck(holder)
     if not lock.programs_running("ck"):
         say("The Creation Kit isn't running.")
     elif not holder:
@@ -165,7 +176,7 @@ def stop(cfg, owner: str, discard: bool = False, say=print) -> None:
         kit = attach(cfg)
         if kit is None:
             raise Failed("the Creation Kit has no window yet: try again in a moment")
-        if kit.unsaved() and not discard:
+        if kit.unsaved() and not discard and not kit.crashed():
             raise Refused("there is work in the Creation Kit that isn't saved: save() it in a script, or --discard to throw it away.")
         kit.close()
         wait_for(lambda: not lock.programs_running("ck"), 60, f"the Creation Kit (process {kit.pid()}) is still running. If it "
@@ -191,6 +202,8 @@ def attach(cfg, say=print, out: str = ""):
 def _our_kit(session, user, rect):
     """AgentCreationKit's CreationKit, with what is different in Skyrim's CK."""
     class Kit(session.CreationKit):
+        strict = True       # look after OK that the window closed
+
         region = property(lambda self: (0, 40, 1800, 1400))
 
         def _cell_view_lists(self):
@@ -230,9 +243,17 @@ def _our_kit(session, user, rect):
                     return None
             if text != "OK":
                 return super().press(dialog, text, post)
-            title = next((w.title for w in self.windows(False) if w.hwnd == dialog), "")
-            before, seen, boxes = {b[0] for b in message_boxes(self.windows())}, 0, []
+            title, before = self.before_ok(dialog)
             super().press(dialog, text, True)
+            return self.looks_closed(dialog, title, before) if self.strict else None
+
+        def before_ok(self, dialog):
+            """What looks_closed() needs: the window's title, and the message boxes that are open already."""
+            return next((w.title for w in self.windows(False) if w.hwnd == dialog), ""), {b[0] for b in message_boxes(self.windows())}
+
+        def looks_closed(self, dialog, title, before):
+            """Waits until the window closed after OK; raises Failed when it stays, or when a message box came up."""
+            seen, boxes = 0, []
             for _ in range(OK_LOOKS):
                 time.sleep(0.25)
                 asks = self.window("Rename Confirmation")
@@ -253,7 +274,7 @@ def _our_kit(session, user, rect):
 
 
 # --- the words ------------------------------------------------------------------------------------------
-NOT_WORDS = ("words", "load_plugin", "close", "pid", "alive")
+NOT_WORDS = ("words", "load_plugin", "close", "pid", "alive", "crashed", "gone")
 
 
 class Ck:
@@ -282,6 +303,7 @@ class Ck:
                 return word(*args, **more)
             finally:
                 self._beat()
+        told.__self__ = self        # show.__self__ is how a script reaches a window there's no word for
         return told
 
     def pid(self) -> int:
@@ -290,6 +312,16 @@ class Ck:
     def alive(self) -> bool:
         """Is the Creation Kit still running?"""
         return self._win.process_alive(self._kit.pid)
+
+    def crashed(self) -> int:
+        """The Creation Kit's Crash Report window, or 0."""
+        return next((w.hwnd for w in self._kit.windows() if w.title == CRASH), 0)
+
+    def gone(self) -> str:
+        """What happened to a Creation Kit that can't go on: it ended, or shows its Crash Report. "" when it's fine."""
+        if not self.alive():
+            return "the Creation Kit isn't running any more (it crashed, or was closed)"
+        return f"the Creation Kit crashed (its window '{CRASH}' is open)" if self.crashed() else ""
 
     # --- small things ---
     def _rect(self, handle):
@@ -382,8 +414,9 @@ class Ck:
         if held == want:
             return True
         decimals = len(held.partition(".")[2])
-        try:
-            return float(held) == (round(float(want), decimals) if decimals >= 4 else float(want))
+        try:        # the CK keeps 32-bit numbers: 16000.1 is 16000.0996 there
+            return (math.isclose(float(held), float(want), rel_tol=1e-6)
+                    or decimals >= 4 and float(held) == round(float(want), decimals))
         except ValueError:
             return False
 
@@ -471,6 +504,12 @@ class Ck:
         self._user.SendMessageW(self._user.GetParent(box), 0x111, (1 << 16) | self._user.GetDlgCtrlID(box), box)
         time.sleep(0.4)
 
+    def _ok(self, window):
+        """OK in a window with a real click, and it looks that the window closed."""
+        title, before = self._kit.before_ok(window)
+        self._button(window, "OK")
+        self._kit.looks_closed(window, title, before)
+
     def _tick(self, box, on=True):
         for _ in range(2):
             if bool(self._user.SendMessageW(box, 0xF0, 0, 0)) == on:
@@ -518,8 +557,10 @@ class Ck:
         return [_quoted([b]) for b in message_boxes(self._kit.windows())]
 
     def answer(self, title: str, button: str = "OK"):
-        """Presses a button of the message box or window with this title. "Yes" and "No" are found in any language."""
-        self._kit.press(self._wait_window(title, 3), button, True)
+        """Presses a button of the message box with this title, or else of the window with these words in its title. "Yes"
+        and "No" are found in any language."""
+        box = next((b[0] for b in message_boxes(self._kit.windows()) if b[1] == title), None)
+        self._kit.press(box or self._wait_window(title, 3), button, True)
         time.sleep(0.5)
 
     def _dialogs(self) -> list:
@@ -559,10 +600,18 @@ class Ck:
         return "*" in self._kit.title
 
     def load_plugin(self, plugin: str):
-        self._kit.load([plugin], active=plugin, timeout=LOAD_SECONDS)
+        self._kit.strict = False        # its window may stay in sight while the plugin loads
+        try:
+            self._kit.load([plugin], active=plugin, timeout=LOAD_SECONDS)
+        finally:
+            self._kit.strict = True
 
     def close(self):
-        self._kit.close(force=True)     # answers No to the question about saving
+        report = self.crashed()
+        if report:
+            self._win.close(report)
+        else:
+            self._kit.close(force=True)     # answers No to the question about saving
 
     def _places(self) -> list:
         """The folders a save may land in: Mod Dev's mods, and MO2's overwrite."""
@@ -571,8 +620,8 @@ class Ck:
         return [os.path.join(mods, n) for n in os.listdir(mods)] + [os.path.join(m.instance_dir, "overwrite")]
 
     def _check_alive(self):
-        if not self.alive():
-            raise Failed(GONE.format(owner=""))
+        if self.gone():
+            raise Failed(self.gone())
 
     def _active(self, what) -> tuple:
         """(our plugin that is the active file, the places it may be in). Refuses when it isn't ours."""
@@ -624,20 +673,21 @@ class Ck:
         return [b for b in message_boxes(self._kit.windows()) if b[0] not in there]
 
     def compact(self):
-        """File > Compact Active File Form IDs, then save(): the new records of a light plugin get numbers inside its
-        range. Do it last, before ck-done, and before exporting FaceGen. It changes the numbers of new records and the
+        """File > Compact Active File Form IDs: the new records of a light plugin get numbers inside its range. The CK writes
+        the file itself. Do it last, before ck-done, and before exporting FaceGen. It changes the numbers of new records and the
         names of their fragment scripts (ck-done brings those along). NOT TRIED in the real Creation Kit yet: written from
         what its boxes said when sessions did these steps themselves. Refuses while work isn't saved or a window is open."""
         self._check_alive()
-        name, _ = self._active("compacted")
+        name, paths = self._active("compacted")
         if self._dialogs():
             raise Refused(f"close these windows first: {', '.join(self._dialogs())}")
         if self.unsaved():
-            raise Refused("save() first: if compacting goes wrong, ck --stop --discard then loses nothing else")
+            raise Refused("save() first, and ck-done if you can: git then has the plugin as it was, should this go wrong")
         path = next((p for p in self._kit.menu_items() if p.endswith("/" + COMPACT)), None)
         if path is None:
             raise Failed(f"the CK's menus have no '{COMPACT}'")
         self._kit.menu(path)
+        before = {p: os.stat(p).st_mtime_ns for p in paths if os.path.isfile(p)}
         [asked] = wait_for(lambda: self._new_boxes(()), 15, f"the CK didn't ask about '{COMPACT}'")[:1]
         if "compact" not in asked[2].lower():       # Convert Active File to Light Master is right beneath it
             self._kit.press(asked[0], "No", True)
@@ -647,13 +697,16 @@ class Ck:
         def finished():
             self._check_alive()
             return self._new_boxes({asked[0]})
-        [done] = wait_for(finished, 300, "the CK didn't say that compacting is done: nothing was saved")[:1]
+        after = (f"{name} may already be renumbered on disk, because the CK writes it itself. The plugin as it was is in the "
+                 "repo: ck --stop --discard, then mpm deploy puts it back")
+        [done] = wait_for(finished, 300, f"the CK didn't say that compacting is done. {after}")[:1]
         if not done[2].startswith("Done"):
-            raise Failed(f"compacting didn't end as it should, and nothing was saved: {_quoted([done])}. Look at the CK; "
-                         "ck --stop --discard throws the compacting away, unless the CK wrote the file itself")
+            raise Failed(f"compacting didn't end as it should: {_quoted([done])}. {after}")
         self._kit.press(done[0], "OK")      # a save does nothing while this box is open
         self.show(done[2])
-        with open(self._save(), "rb") as f:
+        time.sleep(1)
+        path = next((p for p in paths if os.path.isfile(p) and before.get(p) != os.stat(p).st_mtime_ns), None)
+        with open(path if path and not self.unsaved() else self._save(), "rb") as f:
             info = plugin_file.read(f.read())
         first, last = plugin_file.light_range(info)
         outside = [f"0x{i:X}" for i in sorted(info.own_ids) if not first <= i <= last]
@@ -789,7 +842,7 @@ class Ck:
     def _line(self, text):
         window = self._wait_window("New Response")
         self._type(self._control(window, RESPONSE_TEXT), text)
-        self._button(window, "OK")
+        self._ok(window)
         time.sleep(1.5)
 
     def info(self, topic: str, lines: list, conditions: list = (), links: list = (), goodbye: bool = False,
@@ -810,7 +863,7 @@ class Ck:
             chooser = self._wait_window("Select Form")
             lst = self._control(chooser, 1018)
             self._pick_row(lst, self._column(lst).index("SOMDialogue2D"))
-            self._button(chooser, "OK")
+            self._ok(chooser)
             time.sleep(0.8)
         for condition in conditions:
             self._condition(window, *condition)
@@ -822,7 +875,7 @@ class Ck:
             if target not in names:
                 raise Failed(f"no topic {target} to link to")
             self._pick_row(lst, names.index(target))
-            self._button(chooser, "OK")
+            self._ok(chooser)
             time.sleep(0.8)
         if goodbye:
             self._tick(self._control(window, GOODBYE))
@@ -830,7 +883,7 @@ class Ck:
             if code:
                 self._fragment(window, which, code)
         found = self._read_info(window)
-        self._button(window, "OK")
+        self._ok(window)
         time.sleep(1.5)
         self.show(topic, found)
 
@@ -843,12 +896,12 @@ class Ck:
         self._choose(self._control(chooser, PARAM_1), str(parameter))
         if second is not None:
             self._choose(self._control(chooser, PARAM_2), str(second))
-        self._button(chooser, "OK")
+        self._ok(chooser)
         time.sleep(0.8)
         self._user.SetForegroundWindow(item)
         if value is not None:
             self._type(self._control(item, COMPARE_VALUE), str(value))
-        self._button(item, "OK")
+        self._ok(item)
         time.sleep(0.8)
 
     def _fragment(self, window, which, code):
@@ -960,6 +1013,6 @@ class Ck:
             wait_for(lambda: script.lower() in names() and len(names()) < 9, 10,
                      f"the CK doesn't know the script {script}: is its .pex in MO2?")
             self._pick_row(lst, names().index(script.lower()))
-            self._button(chooser, "OK")
+            self._ok(chooser)
             time.sleep(2)
         self._reference(ref, change, "Scripts")

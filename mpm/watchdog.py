@@ -31,8 +31,8 @@ class Watch:
 
 def _end(why: str) -> None:
     """Ends the program at once. What was printed is kept, and the journal gets its line."""
-    journal.close_now(1, why)
     try:
+        journal.close_now(1, why)
         sys.stdout.flush()
     finally:
         os._exit(1)
@@ -72,10 +72,13 @@ def time_limit(limit: float, what: str, looks=(), quiet: float = 0, say=print):
             if over.wait(left):
                 return
         why = f"{what} took longer than {limit:g} s" if until == end else f"nothing happened for {quiet:g} s in {what}"
-        say(f"Stopped: {why}, so it was ended.")
-        for line in filter(None, map(_ask, looks)):
-            say("  " + line)
-        if not over.is_set():       # it may have come through while we looked
+        for line in [f"Stopped: {why}, so it was ended."] + ["  " + said for said in map(_ask, looks) if said]:
+            try:
+                say(line)
+            except Exception:           # a letter the pipe can't take: never a reason to let the program hang on
+                with contextlib.suppress(Exception):
+                    say(line.encode("ascii", "replace").decode())
+        if not over.is_set():           # it may have come through while we looked
             _end(why)
     watching = threading.Thread(target=wait, daemon=True)
     watching.start()

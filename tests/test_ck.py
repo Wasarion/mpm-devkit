@@ -162,6 +162,31 @@ class Scripts(Base):
         self.assertIn('py mpm.py ck --stop --owner "tester"', said)
         self.assertNotIn("open windows", said)
 
+    def test_a_script_can_reach_the_kit_behind_a_word(self):
+        """`show.__self__` is how scripts drive a window there's no word for (CK knowledge base, lesson of G2)."""
+        self.take()
+        code, said = self.run_ck("-", script="show(show.__self__._kit.pid)")
+        self.assertEqual(code, 0, said)
+        self.assertIn("77", said)
+
+    def test_a_creation_kit_with_its_crash_report_open_has_crashed(self):
+        """22 Dec 08:09: its process still ran, and the script said the active file wasn't ours."""
+        self.take()
+        self.kit.open = [window("Crash Report")]
+        self.kit.title = "Creation Kit Skyrim Special Edition"
+        for script in ("save()", 'tab("Quest Stages")'):
+            code, said = self.run_ck("-", script=script)
+            self.assertEqual(code, 1, said)
+            self.assertIn("the Creation Kit crashed", said)
+            self.assertIn('py mpm.py ck --stop --owner "tester"', said)
+
+    def test_one_word_may_take_longer_when_asked(self):
+        """The navmesh of a large cell takes longer than the 15 minutes a word gets."""
+        self.take()
+        with mock.patch.object(watchdog, "time_limit", wraps=watchdog.time_limit) as limit:
+            self.run_ck("-", "--word-timeout", "3000", script="show(1)")
+        self.assertEqual(limit.call_args.kwargs["quiet"], 3000)
+
     def test_words_are_listed_without_the_inner_ones(self):
         code, said = self.run_ck("--words")
         self.assertEqual(code, 0)
@@ -258,6 +283,33 @@ class Compacting(OurPlugin):
                 self.kit.open.append(message_box("Done", self.DONE, 80))
         self.kit.menu, self.kit.press = menu, pressed
 
+    def test_the_creation_kit_writes_the_file_itself(self):
+        """As seen on the PC every time: after Done the file is new and nothing is left to save."""
+        press = self.kit.press
+
+        def pressed(dialog, text, post=False):
+            press(dialog, text, post)
+            if text == "Yes":
+                write(self.path, self.after)
+        self.kit.press = pressed
+        code, said = self.run_ck("-", script="compact()")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.kit.asked, ["FILE/Compact Active File Form IDs"])
+        self.assertIn("every new record is inside the light range", said)
+
+    def test_a_bad_end_says_that_the_file_may_be_changed(self):
+        self.DONE = "Something went wrong."
+        code, said = self.run_ck("-", script="compact()")
+        self.assertEqual(code, 1)
+        self.assertIn("may already be renumbered", said)
+        self.assertNotIn("nothing was saved", said)
+
+    def test_the_navmesh_toolbar_counts_as_an_open_window(self):
+        self.kit.open = [window("Navmesh")]
+        code, said = self.run_ck("-", script="compact()")
+        self.assertEqual(code, 2)
+        self.assertIn("Navmesh", said)
+
     def test_it_asks_answers_closes_its_box_saves_and_looks(self):
         code, said = self.run_ck("-", script="compact()")
         self.assertEqual(code, 0, said)
@@ -330,8 +382,38 @@ class OpeningAndClosing(Base):
         self.assertEqual(code, 2)
         self.assertIn('py mpm.py ck --stop --owner "G1 song"', said)
 
+    def test_a_lock_for_the_game_is_left_alone(self):
+        self.take("H1", runs="game")
+        for running in (False, True):
+            code, said = self.run_ck("--stop", "--owner", "H1", running=running)
+            self.assertEqual(code, 2)
+            self.assertIn("game stop", said)
+            self.assertEqual(self.holder()["owner"], "H1")
+        self.assertFalse(self.kit.closed)
+
+    def test_a_crashed_one_is_closed_and_the_lock_released(self):
+        self.take()
+        self.kit.title += "*"
+        self.kit.open = [window("Crash Report")]
+        self.ck._win.close = lambda handle: setattr(self.kit, "closed", handle == 60)
+        code, said = self.run_ck("--stop", "--owner", "tester")
+        self.assertEqual(code, 0, said)
+        self.assertIsNone(self.holder())
+
+    def test_a_session_that_isnt_known_gets_the_command_that_works(self):
+        """Seven of the locks of 22 Dec have no session: whose they are can't be known then, so it stays a refusal."""
+        for owner, pid, now in (("mpm ck", None, 4), ("mpm ck (session 4)", LIVE_PID, None)):
+            with self.subTest(owner):
+                self.ledger = lock.Ledger(tempfile.mkdtemp())
+                self.cfg.lock_dir = self.ledger.folder
+                self.ledger.take(owner, "ck", pid=pid)
+                with mock.patch.object(ck.lock, "session_process", return_value=now):
+                    code, said = self.run_ck("--stop", "--owner", "another")
+                self.assertEqual(code, 2)
+                self.assertIn(f'py mpm.py ck --stop --owner "{owner}"', said)
+
     def test_a_session_closes_its_own_under_whatever_name_it_took_the_lock(self):
-        """22 Dec: --stop without --owner refused the session's own Creation Kit three times."""
+        """When Windows tells which session took it: a chosen name is no reason to refuse it."""
         self.take("G1 song")
         with mock.patch.object(ck.lock, "session_process", return_value=os.getpid()):
             code, said = self.run_ck("--stop")
@@ -380,6 +462,29 @@ class Words(Base):
         with mock.patch.object(ck.time, "sleep"):
             self.ck.answer("Form Editor ID Error")
         self.assertEqual(self.kit.pressed, [("Form Editor ID Error", "OK")])
+
+    def test_answer_means_the_message_box_with_this_very_title(self):
+        self.kit.open = [window("Warnings", 60), message_box("Warning", "Look out.", 50)]
+        self.ck._user = types.SimpleNamespace(SetForegroundWindow=lambda h: 1, ShowWindow=lambda h, how: 1)
+        with mock.patch.object(ck.time, "sleep"):
+            self.ck.answer("Warning")
+        self.assertEqual(self.kit.pressed, [("Warning", "OK")])
+
+    def test_ok_in_a_smaller_window_looks_that_it_closed(self):
+        self.ck._button = lambda window, text: None
+        self.kit.before_ok = lambda window: ("Topic Info", set())
+        self.kit.looks_closed = mock.Mock(side_effect=ck.Failed("'Topic Info' is still open after OK"))
+        self.kit.open = [window("Topic Info")]
+        with self.assertRaisesRegex(ck.Failed, "still open"):
+            self.ck._ok(60)
+        self.assertEqual(self.kit.looks_closed.call_args.args, (60, "Topic Info", set()))
+
+    def test_loading_a_plugin_doesnt_look_at_its_window_after_ok(self):
+        """The Data window may stay in sight while the plugin loads."""
+        seen = []
+        self.kit.load = lambda plugins, active, timeout: seen.append(self.kit.strict)
+        self.ck.load_plugin(PLUGIN)
+        self.assertEqual((seen, self.kit.strict), ([False], True))
 
     def test_nothing_is_clicked_when_another_window_covers_the_place(self):
         clicks = []
@@ -479,7 +584,8 @@ class Typing(Base):
 
     def test_a_number_box_may_show_the_number_its_own_way(self):
         for typed, shown, right in (("800", "800.0000", True), ("0.333333", "0.3333", True), ("800", "80.0000", False),
-                                    ("Luna", "800.0000", False), ("1.5", "1", False), ("1.4", "1", False)):
+                                    ("Luna", "800.0000", False), ("1.5", "1", False), ("1.4", "1", False),
+                                    ("1234.56", "1234.5601", True), ("16000.1", "16000.0996", True)):
             with self.subTest(typed=typed, shown=shown):
                 self.box = Box()
                 self.box.read = lambda: shown
@@ -608,6 +714,11 @@ class PressingOk(unittest.TestCase):
         with self.assertRaisesRegex(ck.Failed, 'Form Editor ID Error: That editor ID is taken.*answer\\("Form Editor ID Error"'):
             self.kit.press(60, "OK")
         self.assertLess(self.looks, 10)
+
+    def test_without_strict_it_only_presses(self):
+        self.kit.strict = False
+        self.kit.press(60, "OK", True)
+        self.assertLess(self.looks, 30)
 
     def test_a_rename_is_confirmed_as_before(self):
         self.happens = {2: [self.reference, message_box("Rename Confirmation", "Rename it?", buttons=("&Ja", "N&ej"))]}

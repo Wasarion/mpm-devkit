@@ -12,7 +12,7 @@ Drives the open Creation Kit with a short Python script, instead of clicking thr
 --stop closes it and releases the lock, and refuses while work isn't saved (--discard throws it away).
 --words lists what a script can use (mpm/ck.py). When a word fails, the script stops there: it says which line
 and which windows are open, and takes a picture of the screen. A script that takes longer than --timeout (an hour), or
-where one word takes longer than 15 minutes, hangs: it is ended with its line, its last word and the open windows, and
+where one word takes longer than --word-timeout (15 minutes), hangs: it is ended with its line, its last word and the open windows, and
 the Creation Kit stays open. A script moves the mouse: nobody should use the PC.
 Needs AgentCreationKit on the PC ("agent_creation_kit" in mpm.local.json). Exit codes: 0 done, 1 failed, 2 refused.
 """
@@ -40,6 +40,8 @@ def add_arguments(p):
     p.add_argument("--discard", action="store_true", help="with --stop: also when work isn't saved (it is lost)")
     p.add_argument("--timeout", type=float, default=TIMEOUT, metavar="SECONDS",
                    help=f"end a script that takes longer (default {TIMEOUT}; 0: never)")
+    p.add_argument("--word-timeout", type=float, default=WORD_SECONDS, metavar="SECONDS",
+                   help=f"or where one word takes longer (default {WORD_SECONDS}; 0: no limit for a word)")
     p.add_argument("--owner", help="whose lock it is (default: this session's own name)")
 
 
@@ -94,7 +96,7 @@ def _run_script(args, cfg) -> int:
     if kit is None:
         raise ck.Refused("the Creation Kit isn't open: --start PLUGIN opens it")
     try:
-        with watchdog.time_limit(args.timeout, "the script", quiet=WORD_SECONDS,
+        with watchdog.time_limit(args.timeout, "the script", quiet=args.word_timeout,
                                  looks=_looks(kit, name, threading.get_ident(), holder["owner"])) as watch:
             kit._beat = watch.beat
             exec(code, {"__name__": "__main__", **kit.words()})
@@ -103,9 +105,9 @@ def _run_script(args, cfg) -> int:
     except Exception as e:
         lines = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == name]
         print(f"Stopped in line {lines[-1] if lines else '?'}: {type(e).__name__}: {e}")
-        if not kit.alive():
-            if ck.GONE.format(owner="") != str(e):      # save() and compact() say it themselves
-                print("  " + ck.GONE.format(owner=f" --owner \"{holder['owner']}\""))
+        gone = kit.gone()
+        if gone:
+            print("  " + ck.GONE.format(what=gone, owner=f" --owner \"{holder['owner']}\""))
             return 1
         print(f"  open windows: {', '.join(kit.windows())}" + ("  (work isn't saved)" if kit.unsaved() else ""))
         for box in kit.boxes():

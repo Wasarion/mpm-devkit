@@ -41,6 +41,26 @@ class TimeLimit(unittest.TestCase):
         self.assertIn("  still said", said)
         self.assertTrue(said[-1].startswith("ENDED"), said)
 
+    def test_it_ends_also_when_nothing_can_be_printed(self):
+        """A pipe on our PC can't take an arrow or a Khajiit's name in another alphabet."""
+        ended, said = threading.Event(), []
+
+        def say(text):
+            said.append(text.encode("cp1252").decode("cp1252"))
+        with mock.patch.object(watchdog, "_end", side_effect=lambda why: ended.set()):
+            with watchdog.time_limit(0.1, "the test", looks=[lambda: "a \u2192 b"], say=say):
+                self.assertTrue(ended.wait(5))
+        self.assertIn("  a ? b", said)
+
+    def test_the_end_comes_also_when_the_journal_fails(self):
+        with mock.patch.object(watchdog.journal, "close_now", side_effect=OSError("disk full")), \
+                mock.patch.object(watchdog.os, "_exit") as gone:
+            try:
+                watchdog._end("too long")
+            except OSError:
+                pass
+        gone.assert_called_once_with(1)
+
     def test_no_sign_of_life_for_too_long(self):
         said = self.hang(limit=60, quiet=0.4, beats=(0.1, 0.1))
         self.assertIn("nothing happened for 0.4 s", said[0])

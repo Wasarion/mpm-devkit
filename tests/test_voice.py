@@ -209,6 +209,55 @@ class Command(unittest.TestCase):
         self.assertIn("left out MPM_MQ_UlpiusGo_000000F1_1: no words", buf.getvalue())
         self.assertIn("1 voice file", buf.getvalue())
 
+    def missing(self, src, mod, game, *more, backups=""):
+        buf = io.StringIO()
+        with mock.patch.object(config, "load", return_value=config.Config(game_dir=game, backups=backups or tempfile.mkdtemp())), \
+                redirect_stdout(buf):
+            code = cli.main(["voice", src, "--plugin", "A.esp", "--out", mod, "--missing", *more])
+        self.assertEqual(code, 0, buf.getvalue())
+        return buf.getvalue()
+
+    def test_missing_makes_only_what_isnt_there_and_needs_no_force(self):
+        game, mod = fake_game(), tempfile.mkdtemp()
+        src = recordings([("MaleNord", "A_1", "One."), ("MaleNord", "B_1", "Two.")])
+        folder = os.path.join(mod, "Sound", "Voice", "A.esp", "MaleNord")
+        write(os.path.join(folder, "A_1.fuz"), b"there already")
+        os.remove(os.path.join(src, "MaleNord", "A_1.wav"))         # not needed any more
+        said = self.missing(src, mod, game)
+        self.assertIn("1 voice file(s)", said)
+        self.assertIn("1 already there", said)
+        with open(os.path.join(folder, "A_1.fuz"), "rb") as f:
+            self.assertEqual(f.read(), b"there already")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "B_1.fuz")))
+        self.assertIn("0 voice file(s)", self.missing(src, mod, game))
+
+    def test_missing_makes_a_file_again_when_its_recording_is_another_one(self):
+        """A stand-in spoken again because its words changed, or a real recording in its place."""
+        game, mod = fake_game(), tempfile.mkdtemp()
+        src = recordings([("MaleNord", "A_1", "One.")])
+        self.missing(src, mod, game)
+        fuz = os.path.join(mod, "Sound", "Voice", "A.esp", "MaleNord", "A_1.fuz")
+        wav = os.path.join(src, "MaleNord", "A_1.wav")
+        for date in (1, 4 * 10 ** 9):               # Explorer keeps a file's date: a real recording may be the older one
+            write(wav, b"real %d" % date)
+            os.utime(wav, (date, date))
+            self.assertIn("1 voice file(s)", self.missing(src, mod, game))
+            with open(fuz, "rb") as f:
+                self.assertIn(b"real %d" % date, f.read())
+            self.assertIn("0 voice file(s)", self.missing(src, mod, game))
+
+    def test_what_missing_replaces_is_kept(self):
+        game, mod, kept = fake_game(), tempfile.mkdtemp(), tempfile.mkdtemp()
+        src = recordings([("MaleNord", "A_1", "One.")])
+        fuz = os.path.join(mod, "Sound", "Voice", "A.esp", "MaleNord", "A_1.fuz")
+        write(fuz, b"made by hand")
+        os.utime(fuz, (1, 1))
+        self.assertIn(kept, self.missing(src, mod, game, backups=kept))
+        found = [os.path.join(p, n) for p, _, names in os.walk(kept) for n in names]
+        self.assertEqual(len(found), 1)
+        with open(found[0], "rb") as f:
+            self.assertEqual(f.read(), b"made by hand")
+
     def test_cli_without_game(self):
         buf = io.StringIO()
         with mock.patch.object(config, "load", return_value=config.Config()), redirect_stdout(buf):

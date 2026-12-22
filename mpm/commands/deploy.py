@@ -1,7 +1,11 @@
-"""mpm deploy <mod> [--to "[WIP] ..."] [--apply] [--force] [--prune]
+"""mpm deploy <mod> [--to "[WIP] ..."] [--apply] [--force] [--force-plugin] [--prune]
 
 Copies a mod from the repo into its working copy in MO2 (on in Mod Dev only), to test it in
 the game or the CK. Without --apply it only shows what it would do. See mpm/mo2sync.py.
+
+A file that is still what the last deploy put there is replaced without asking (and named when it came from another
+branch or another worktree: that one may be newer). One that was edited in MO2 stops
+it: pull it first, or --force. For a plugin (the Creation Kit's work) --force isn't enough: --force-plugin.
 
 It also lists the files that are only in the MO2 mod, not in the repo: the game still loads them
 (a script the repo no longer has, say). They are left alone, unless --prune is given with --apply: then
@@ -33,6 +37,8 @@ def add_arguments(p):
     p.add_argument("--force", action="store_true",
                    help="also replace files that were edited in MO2, and with --prune also move out files "
                         "that were never in the repo (they're backed up)")
+    p.add_argument("--force-plugin", action="store_true",
+                   help="also replace a plugin the Creation Kit saved in MO2 that git doesn't have (it's backed up)")
     p.add_argument("--prune", action="store_true",
                    help="with --apply: move the files that are only in the MO2 mod, not in the repo, into the "
                         "backup folder (never voices, meta.ini, or what mod.json's \"leave_out\" lists)")
@@ -51,8 +57,10 @@ def report(items, plugin_details=True, prune=False, force=False):
     for item in items:
         if item.action in NOT_SHOWN:
             continue
-        note = {"edited_in_mo2": "  (not in the repo's history: pull it first, or --force)",
-                "moved_out": "  (it's in the backup folder)"}.get(item.action, "")
+        note = {"edited_in_mo2": "  (not in the repo's history: pull it first, or "
+                                 + ("--force-plugin)" if mo2sync.is_plugin(item.rel) else "--force)"),
+                "moved_out": "  (it's in the backup folder)",
+                "replace": f"  ({item.why})" if item.why and not item.earlier else ""}.get(item.action, "")
         if item.action == "only_in_mo2":
             note = only_in_mo2_note(item, prune, force)
         print(f"  {WORDS[item.action]:<14} {item.rel}{note}")
@@ -82,9 +90,10 @@ def run(args, cfg) -> int:
         m = mo2sync.instance_mo2(cfg)
         target = mo2sync.pick_target(m, mo2sync.plugins_of(os.path.join(repo, mod, "mod")), args.to or cfg.mo2_mods.get(mod))
         target_dir = m.mod_dir(target)
+        record = mo2sync.record_file(cfg, target_dir)
         print(f"{mod} (repo) -> {target} (MO2, {mo2sync.PROFILE})")
         if not args.apply:
-            items = mo2sync.deploy_plan(repo, mod, target_dir, strict=True)
+            items = mo2sync.deploy_plan(repo, mod, target_dir, strict=True, record=record)
             report(items, prune=args.prune, force=args.force)
             edited = any(i.action == "edited_in_mo2" for i in items)
             only = [i for i in items if i.action == "only_in_mo2"]
@@ -111,7 +120,8 @@ def run(args, cfg) -> int:
             raise mo2sync.Refused(why)
         backups = os.path.join(cfg.backups or os.path.join(tempfile.gettempdir(), "mpm-backups"),
                                time.strftime("%Y%m%d-%H%M%S") + "-deploy-" + mod)
-        items = mo2sync.deploy(repo, mod, target_dir, backups, force=args.force, prune=args.prune)
+        items = mo2sync.deploy(repo, mod, target_dir, backups, force=args.force, prune=args.prune,
+                               force_plugin=getattr(args, "force_plugin", False), record=record)
         report(items, plugin_details=False, prune=args.prune)
         copied = sum(1 for i in items if i.action in COPIED)
         moved = sum(1 for i in items if i.action == "moved_out")

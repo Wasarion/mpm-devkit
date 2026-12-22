@@ -161,7 +161,8 @@ def _mods(cfg, m) -> list:
             continue
         try:
             target = mo2sync.pick_target(m, plugins, to)
-            actions = [i.action for i in mo2sync.deploy_plan(repo, name, m.mod_dir(target))]
+            actions = [i.action for i in mo2sync.deploy_plan(
+                repo, name, m.mod_dir(target), record=mo2sync.record_file(cfg, m.mod_dir(target)))]
         except mo2sync.Refused as e:
             out.append(Check("Mods", "warn", f"{name}: {e}"))
             continue
@@ -173,7 +174,8 @@ def _mods(cfg, m) -> list:
         only = actions.count("only_in_mo2")
         if edited:
             out.append(Check("Mods", "warn", f"{name}: {edited} edited in MO2, not in the repo (keep it: py mpm.py pull "
-                                             f"{name}; or put the repo's back: py mpm.py deploy {name} --force)"))
+                                             f"{name}; or put the repo's back: py mpm.py deploy {name} --force, "
+                                             "and --force-plugin for a plugin)"))
         if to_deploy:
             out.append(Check("Mods", "warn", f"{name}: {to_deploy} to deploy (newer in the repo: py mpm.py deploy {name})"))
         if only:

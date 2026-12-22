@@ -352,6 +352,24 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual(self.names().count("MPM_T_more"), 1)
 
+    def test_the_kit_knows_afterwards_that_both_sides_have_it(self):
+        """So a later change by the CK is newer, not "changed on both sides"."""
+        self.assertEqual(self.run_write("--apply")[0], 0)
+        record = mo2sync.read_record(mo2sync.record_file(self.cfg, os.path.dirname(self.wip)))
+        self.assertEqual(record[NAME.lower()]["id"], mo2sync.git_blob(self.bytes(self.plugin)))
+
+    def test_a_record_that_cannot_be_written_stops_nothing(self):
+        """The plugins are already replaced then: the text must follow, and the next run writes the record."""
+        with mock.patch.object(mo2sync, "write_record", side_effect=PermissionError("locked")):
+            code, said = self.run_write("--apply")
+        self.assertEqual(code, 0, said)
+        self.assertIn("written into", said)
+        self.assertIn("locked", said)
+        self.assertEqual(mo2sync.read_record(mo2sync.record_file(self.cfg, os.path.dirname(self.wip))), {})
+        code, said = self.run_write("--apply")
+        self.assertIn("Nothing to do", said)
+        self.assertIn(NAME.lower(), mo2sync.read_record(mo2sync.record_file(self.cfg, os.path.dirname(self.wip))))
+
     def test_a_locked_plugin_in_mo2_changes_nothing(self):
         before, real = self.bytes(self.plugin), os.replace
 

@@ -10,11 +10,19 @@ The rules that keep this safe:
     - The MO2 mod must be on in Mod Dev and in no other profile (Step Guide 3.0 uses the
       released mods, never the working copies). It's found by our plugin in it, or named.
     - Both show what they would do and change nothing, until --apply.
+    - Which copy is newer is never guessed from dates. Git knows every committed version of a file, and
+      the kit keeps a record of what both sides had when they were last the same (after a deploy or a
+      pull, with the repo folder and the moment: <builds>/in-mo2/<the MO2 mod>.json). A file that is still as
+      recorded wasn't changed there since. So every copy of the kit must have the same "builds" folder.
     - deploy never overwrites a file that was edited in MO2: a file there that differs from the
-      repo and isn't any version git has of it (e.g. a CK save) stops it. Pull it first, or --force.
-      Every file it replaces is copied to a backup folder first.
-    - pull never replaces a repo file with uncommitted changes (unless --force), and never commits:
-      git is the backup, and you look at the changes before committing.
+      repo, isn't any version git has of it and isn't what the record says stops it (e.g. a CK save).
+      Pull it first, or --force. A plugin is only replaced when git has it, and only with --force-plugin
+      otherwise: it is the CK's work. Every file it replaces is copied to a backup folder first.
+    - pull never replaces a newer file in the repo with an older one from MO2: it keeps the repo's, and brings in the
+      rest. It stops when both sides changed, at uncommitted changes in the repo that MO2 never had, and (without a
+      record) at a plugin that lacks records the repo's has; --force takes MO2's, --keep-scripts keeps the repo's
+      files (never the plugin). An uncommitted file it replaces is copied to a backup folder first. It never commits:
+      you look at the changes before committing.
     - Neither deletes a file. MO2's own meta.ini and junk like Thumbs.db are never copied.
     - pull leaves out what the mod's mod.json lists (files that live in the MO2 mod only, which
       the repo doesn't want, like the CK's placeholder voices):
@@ -35,6 +43,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 from dataclasses import dataclass
 
 from . import plugin, release, xedit
@@ -141,15 +150,59 @@ def git_blob(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def _known_versions(repo: str, path_in_repo: str) -> set:
-    """The ids of every version of this file that git has, in any branch."""
-    out = release.run_git(repo, "log", "--all", "--format=", "--raw", "--no-abbrev", "--", path_in_repo) or b""
-    found = set()
+def _known_versions(repo: str, path_in_repo: str, where: str = "--all") -> dict:
+    """{the id of each version of this file that git has: (the commit it's from, when that was made)}, in any branch
+    (or in `where`, e.g. HEAD: the versions before the one we have), also one that a merge left out."""
+    out = release.run_git(repo, "log", where, "--full-history", "-m", "--format=%h %ct", "--raw", "--no-abbrev",
+                          "--", path_in_repo) or b""
+    found, commit = {}, None
     for line in out.decode("utf-8", "replace").splitlines():
         parts = line.split()
         if line.startswith(":") and len(parts) >= 4:
-            found.add(parts[3])
+            found[parts[3]] = commit        # the newest commit comes first, so the oldest one, that made it, stays
+        elif parts:
+            commit = (parts[0][:9], int(parts[1]))
     return found
+
+
+def _in_git(mod: str, rel: str) -> str:
+    """A mod's file as git finds it. icase: MO2's folder names may differ in case from the repo's; literal: [ and *
+    in a name mean themselves."""
+    return f":(icase,literal){mod}/mod/{rel}"
+
+
+def record_file(cfg, mo2_mod_dir: str) -> str:
+    """Where the record of what an MO2 mod and the repo both had is kept, or "" (no builds folder set: no record)."""
+    return os.path.join(cfg.builds, "in-mo2", os.path.basename(mo2_mod_dir) + ".json") if cfg.builds else ""
+
+
+def read_record(path: str) -> dict:
+    """{a file's path in the mod, in lower case: {"id": of what both sides had, "repo": the folder it was in, "time":
+    when}}. {} when there's none to read: then git's history alone decides. That can't tell which side is newer when MO2
+    has something git doesn't, so pull and ck-done look closer there (pull_plan: lacks_records)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {rel: last for rel, last in data.items() if isinstance(last, dict)} if isinstance(data, dict) else {}
+
+
+def _folder_id(repo: str) -> str:
+    return os.path.normcase(os.path.abspath(repo))
+
+
+def write_record(path: str, repo: str, same: dict) -> None:
+    """Adds {path in the mod: file} to the record: this repo folder and MO2 both have these files now."""
+    if not path or not same:
+        return
+    now, folder = int(time.time()), _folder_id(repo)
+    record = {**read_record(path), **{rel.lower(): {"id": git_blob(content_of(file)), "repo": folder, "time": now}
+                                      for rel, file in same.items()}}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=1, sort_keys=True)
+    os.replace(path + ".new", path)
 
 
 @dataclass
@@ -157,10 +210,21 @@ class Item:
     rel: str        # the file's path in the mod, e.g. "textures/book/cover.dds"
     action: str     # deploy: copy, replace, edited_in_mo2, same, only_in_mo2, kept_in_mo2 (a voice,
                     #         or mod.json's "leave_out": it lives in MO2 only), moved_out (pruned);
-                    # pull: copy, replace, same, only_in_repo, left_out (mod.json says so)
+                    # pull: copy, replace, same, only_in_repo, left_out (mod.json says so),
+                    #       older_in_mo2 (the repo's is newer, or MO2's is another branch's), both_changed,
+                    #       kept_in_repo (--keep-scripts)
     src: str = ""   # where it comes from
     dst: str = ""   # where it goes
     repo_had_it: bool = False   # only_in_mo2: git knows this very file (the repo had it, and no longer has)
+    unchanged: bool = False     # pull, replace: the repo's is what both had last, so nothing of the repo's is lost
+    why: str = ""               # replace (deploy), older_in_mo2: how we know that MO2's isn't new work;
+                                # both_changed: why we can't tell, when there's no record
+    earlier: bool = False       # with why: the repo's is the newer one (not only another one)
+    in_git: bool = False        # with why: git has MO2's version
+
+
+def is_plugin(rel: str) -> bool:
+    return rel.lower().endswith(plugin.ENDINGS)
 
 
 def _compare(src_dir: str, dst_dir: str):
@@ -187,14 +251,14 @@ def _mo2_only(folder: str, strict: bool) -> list:
 
 def _repo_had(repo: str, mod: str, rel: str, path: str) -> bool:
     """Is this file, which is only in MO2, a version git has of it (in any branch)? Then the repo had it
-    and no longer has. (icase: MO2's folder names may differ in case; literal: [ and * in a name mean themselves.)"""
-    return git_blob(content_of(path)) in _known_versions(repo, f":(icase,literal){mod}/mod/{rel}")
+    and no longer has."""
+    return git_blob(content_of(path)) in _known_versions(repo, _in_git(mod, rel))
 
 
-def deploy_plan(repo: str, mod: str, mo2_mod_dir: str, strict: bool = False) -> list:
+def deploy_plan(repo: str, mod: str, mo2_mod_dir: str, strict: bool = False, record: str = "") -> list:
     """What deploy would do with every file. strict: a mod.json whose "leave_out" list can't be read
-    stops it (deploy itself asks for that; mpm ready, which only counts, doesn't)."""
-    items = []
+    stops it (deploy itself asks for that; mpm ready, which only counts, doesn't). record: record_file()."""
+    items, records = [], read_record(record)
     mo2_only = _mo2_only(os.path.join(repo, mod), strict)
     for rel, s, d, same in _compare(os.path.join(repo, mod, "mod"), mo2_mod_dir):
         dst = d or os.path.join(mo2_mod_dir, *rel.split("/"))
@@ -206,10 +270,11 @@ def deploy_plan(repo: str, mod: str, mo2_mod_dir: str, strict: bool = False) -> 
             items.append(Item(rel, "copy", s, dst))
         elif same:
             items.append(Item(rel, "same", s, d))
-        elif git_blob(content_of(d)) in _known_versions(repo, f"{mod}/mod/{rel}"):
-            items.append(Item(rel, "replace", s, d))        # an earlier version from the repo
         else:
-            items.append(Item(rel, "edited_in_mo2", s, d))  # changed in MO2 (the CK?): would be lost
+            why, earlier, in_git = _older(repo, mod, rel, d, s, records.get(rel.lower()))
+            # A plugin from another folder that git doesn't have may be the only copy of work in the CK.
+            safe = why and (earlier or in_git or not is_plugin(rel))
+            items.append(Item(rel, "replace" if safe else "edited_in_mo2", s, d, why=why, earlier=earlier, in_git=in_git))
     return items
 
 
@@ -241,26 +306,42 @@ def _move_out(item: Item, mo2_mod_dir: str, backup_dir: str) -> None:
         folder = os.path.dirname(folder)
 
 
-def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool = False, prune: bool = False) -> list:
+def deploy(repo: str, mod: str, mo2_mod_dir: str, backup_dir: str, force: bool = False, prune: bool = False,
+           force_plugin: bool = False, record: str = "") -> list:
     """Copies the repo's files into the MO2 mod. prune: also moves the files that are only in MO2
     into the backup folder (never a voice, meta.ini, or what mod.json's "leave_out" lists)."""
-    items = deploy_plan(repo, mod, mo2_mod_dir, strict=True)
+    items = deploy_plan(repo, mod, mo2_mod_dir, strict=True, record=record)
     edited = [i.rel for i in items if i.action == "edited_in_mo2"]
+    plugins = [rel for rel in edited if is_plugin(rel)]
+    edited = [rel for rel in edited if rel not in plugins]
+    said = []
+    if plugins and not force_plugin:
+        said.append(f"the Creation Kit saved {', '.join(plugins)} in MO2, and git doesn't have that version: deploying "
+                    f"would lose it. Bring it into the repo first: py mpm.py ck-done {mod} (or py mpm.py pull {mod} --apply).")
     if edited and not force:
-        raise Refused("edited in MO2, and not in the repo: " + ", ".join(edited)
-                      + ". Deploying would lose that work: pull it first (mpm pull), or --force.")
+        said.append("edited in MO2, and not in the repo: " + ", ".join(edited)
+                    + f". Deploying would lose that work: pull it first (py mpm.py pull {mod} --apply).")
+    if said:
+        raise Refused(" ".join(said) + f" To put the repo's over MO2's all the same (MO2's are backed up): py mpm.py deploy {mod} "
+                      "--apply" + (" --force" if edited else "") + (" --force-plugin (--force alone never replaces a plugin like "
+                                                                    "that)." if plugins else "."))
     never = [i.rel for i in items if i.action == "only_in_mo2" and not i.repo_had_it]
     if prune and never and not force:
         raise Refused("only in MO2, and never in the repo: " + ", ".join(never)
                       + ". The CK may have made them: pull first (mpm pull). If they belong in MO2 only, list "
                         f"them in {RECIPE} (\"pull\": {{\"leave_out\": [...]}}). Or --force, to move them out too.")
-    for item in items:
-        if item.action in ("copy", "replace", "edited_in_mo2"):
-            _copy(item, backup_dir)
-    for item in items:
-        if prune and item.action == "only_in_mo2":
-            _move_out(item, mo2_mod_dir, backup_dir)
-            item.action = "moved_out"
+    same = {i.rel: i.src for i in items if i.action == "same"}
+    try:
+        for item in items:
+            if item.action in ("copy", "replace", "edited_in_mo2"):
+                _copy(item, backup_dir)
+                same[item.rel] = item.src
+        for item in items:
+            if prune and item.action == "only_in_mo2":
+                _move_out(item, mo2_mod_dir, backup_dir)
+                item.action = "moved_out"
+    finally:            # also when it failed halfway: the files that were copied are the same now
+        write_record(record, repo, same)
     return items
 
 
@@ -295,8 +376,42 @@ def left_out(rel: str, patterns: list) -> bool:
     return False
 
 
-def pull_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
-    items = []
+def _older(repo: str, mod: str, rel: str, in_mo2: str, in_repo: str, last: dict) -> tuple:
+    """(why MO2's file isn't new work, or ""; is the repo's the newer one?; does git have MO2's?). last: what the
+    record says. MO2's still as recorded, and the repo's changed since in the very same folder: the repo's is newer.
+    But not when git had the repo's version before that: then the folder went back to it (git checkout), and MO2 may have
+    the only copy of newer work."""
+    path, theirs, ours = _in_git(mod, rel), git_blob(content_of(in_mo2)), git_blob(content_of(in_repo))
+    known = _known_versions(repo, path)
+    recorded, here = bool(last) and last.get("id") == theirs, bool(last) and last.get("repo") == _folder_id(repo)
+    commit = known.get(theirs)
+    if commit and theirs in _known_versions(repo, path, "HEAD"):
+        return f"MO2 has the version of commit {commit[0]}, and the repo has a newer one", True, True
+    if recorded and here and (ours not in known or known[ours][1] >= last.get("time", 0)):
+        return "MO2 still has what they had when they were last the same, and the repo's was changed since", True, bool(commit)
+    if commit:
+        return f"MO2 has the version of commit {commit[0]}, which isn't in this branch", False, True
+    if recorded and here:
+        return (f"MO2 still has what they had when they were last the same, and since then the repo went back to the version of "
+                f"commit {known[ours][0]}"), False, False
+    if recorded:
+        return f"MO2 still has what {last.get('repo')} had too when they were last the same, and {repo} has another one", False, False
+    return "", False, False
+
+
+def lacks_records(newer: str, older: str) -> bool:
+    """Does this plugin (newer: a file) lack records that the other one has? False when one can't be read."""
+    try:
+        with open(newer, "rb") as f, open(older, "rb") as g:
+            new, old = plugin.read(f.read()), plugin.read(g.read())
+    except Exception:
+        return False
+    return bool(set(old.own_ids) - set(new.own_ids)) or new.overrides < old.overrides
+
+
+def pull_plan(repo: str, mod: str, mo2_mod_dir: str, record: str = "") -> list:
+    """What pull would do with every file. record: record_file()."""
+    items, records = [], read_record(record)
     repo_mod = os.path.join(repo, mod, "mod")
     leave_out = pull_leave_out(os.path.join(repo, mod))
     for rel, s, d, same in _compare(mo2_mod_dir, repo_mod):
@@ -307,8 +422,16 @@ def pull_plan(repo: str, mod: str, mo2_mod_dir: str) -> list:
             items.append(Item(rel, "left_out", s, dst))
         elif d is None:
             items.append(Item(rel, "copy", s, dst))
+        elif same:
+            items.append(Item(rel, "same", s, d))
         else:
-            items.append(Item(rel, "same" if same else "replace", s, d))
+            last = records.get(rel.lower())
+            why, earlier, in_git = _older(repo, mod, rel, s, d, last)
+            unchanged = bool(last) and last.get("id") == git_blob(content_of(d))
+            action = "older_in_mo2" if why else "both_changed" if last and not unchanged else "replace"
+            if action == "replace" and not last and is_plugin(rel) and lacks_records(s, d):
+                action, why = "both_changed", "there's no record of which is newer, and MO2's lacks records that the repo's has"
+            items.append(Item(rel, action, s, d, unchanged=unchanged, why=why, earlier=earlier, in_git=in_git))
     return items
 
 
@@ -317,16 +440,142 @@ def _uncommitted(repo: str, path: str) -> bool:
     return bool(out and out.strip())
 
 
-def pull(repo: str, mod: str, mo2_mod_dir: str, force: bool = False) -> list:
-    items = pull_plan(repo, mod, mo2_mod_dir)
-    dirty = [i.rel for i in items if i.action == "replace" and _uncommitted(repo, i.dst)]
-    if dirty and not force:
-        raise Refused("these files have changes in the repo that aren't committed: " + ", ".join(dirty)
-                      + ". Commit them (or undo them) first, so pulling can't lose them, or --force.")
+def would_be_lost(repo: str, items: list) -> list:
+    """The items of a pull plan whose file in the repo has work that MO2 never had: both sides changed, or
+    it isn't committed and there's no record to say that MO2 had it."""
+    return [i for i in items if i.action == "both_changed"
+            or i.action == "replace" and not i.unchanged and _uncommitted(repo, i.dst)]
+
+
+def keep_the_repos(repo: str, items: list) -> list:
+    """--keep-scripts: a file that both sides changed stays as the repo has it, and a kept script's .pex with it. Never
+    the plugin: that still stops."""
+    kept = [i for i in would_be_lost(repo, items) if not is_plugin(i.rel)]
+    stems = {_stem(i.rel) for i in kept if i.rel.lower().endswith(".psc")}
     for item in items:
-        if item.action in ("copy", "replace"):
-            _copy(item)
+        if item in kept or item.action == "replace" and item.rel.lower().endswith(".pex") and _stem(item.rel) in stems:
+            item.action = "kept_in_repo"
     return items
+
+
+def _stem(rel: str) -> str:
+    return os.path.splitext(os.path.basename(rel))[0].lower()
+
+
+def in_the_way(lost: list, mod: str, command: str) -> list:
+    """What stands against each other in would_be_lost(), and the two ways on. command: what was asked for, e.g.
+    "pull book --apply"."""
+    said, plugins = [], [i for i in lost if is_plugin(i.rel)]
+    for action, text in (("both_changed", "Changed both in the repo and in MO2 since they were last the same: {}."),
+                         ("replace", "Changed in the repo and not committed, and MO2 has another version: {}. (Committing it isn't "
+                                     "enough: MO2's would then come over it.)")):
+        names = ", ".join(i.rel for i in lost if i.action == action and not (i in plugins and action == "both_changed"))
+        if names:
+            said.append(text.format(names))
+    if lost:
+        said.append((f"To keep the repo's: py mpm.py deploy {mod} --apply --force --force-plugin (it puts all of the repo's files over "
+                     "MO2's, which are backed up)." if plugins else f"To keep the repo's: py mpm.py {command} --keep-scripts.")
+                    + f" To take MO2's: py mpm.py {command} --force (what isn't committed is backed up).")
+    return said
+
+
+def older_plugin(repo: str, mod: str, items: list, pulled: bool = False) -> str:
+    """What to do when the plugin in MO2 isn't newer than the repo's, or "". pulled: the rest is in already."""
+    rest = not pulled and any(i.action in ("copy", "replace", "both_changed") and not is_plugin(i.rel) for i in items)
+    return " ".join(f"{i.rel}: {i.why}. "
+                    + ("The CK saved nothing new there. " if i.earlier else
+                       f"The repo here is {repo}: if the work belongs to another worktree, run it there. ")
+                    + "To give MO2 the repo's: " + (f"first py mpm.py pull {mod} --apply (it brings in the rest and keeps the repo's "
+                                                    "plugin), then " if rest else "")
+                    + f"py mpm.py deploy {mod} --apply" + ("" if i.earlier or i.in_git else " --force-plugin") + ". "
+                    f"To take MO2's all the same: py mpm.py pull {mod} --apply --force."
+                    for i in items if i.action == "older_in_mo2" and is_plugin(i.rel))
+
+
+def both_changed_plugin(repo: str, item: Item) -> str:
+    """What stands against each other when the repo's plugin and MO2's both changed."""
+    with open(item.dst, "rb") as old, open(item.src, "rb") as new:
+        changes = plugin_changes(old.read(), new.read())
+    return ((f"{item.rel}: {item.why}" if item.why else
+             f"{item.rel} was changed both in MO2 and in the repo since they were last the same: the CK didn't work on the plugin "
+             "that the repo has now")
+            + f" ({repo}: is that the right worktree?). From the repo's to MO2's: {'; '.join(changes)}.")
+
+
+def what_stops(repo: str, mod: str, lost: list, command: str) -> str:
+    """The files in `lost` in words, and the ways on, or "" when there are none."""
+    return " ".join([both_changed_plugin(repo, i) for i in lost if i.action == "both_changed" and is_plugin(i.rel)]
+                    + in_the_way(lost, mod, command))
+
+
+def pull_stops(repo: str, mod: str, items: list) -> str:
+    """Why a pull would stop without --force, and what to do, or ""."""
+    return what_stops(repo, mod, would_be_lost(repo, items), f"pull {mod} --apply")
+
+
+def pull(repo: str, mod: str, mo2_mod_dir: str, force: bool = False, keep_newer: bool = False, backup_dir: str = None,
+         record: str = "", keep_scripts: bool = False) -> list:
+    """Copies MO2's files into the repo, but never an older one over a newer one, and nothing that would lose work
+    in the repo, unless forced. keep_newer: with force, still keep what is newer in the repo (ck-done). keep_scripts:
+    keep_the_repos(). An uncommitted file that is replaced is copied to backup_dir first."""
+    items = pull_plan(repo, mod, mo2_mod_dir, record)
+    if keep_scripts:
+        keep_the_repos(repo, items)
+    why = pull_stops(repo, mod, items)
+    if why and not force:
+        raise Refused(why)
+    same = {i.rel: i.src for i in items if i.action == "same"}
+    try:
+        for item in items:
+            if item.action in ("copy", "replace", "both_changed") or item.action == "older_in_mo2" and force and not keep_newer:
+                keep = os.path.isfile(item.dst) and _uncommitted(repo, item.dst)
+                _copy(item, backup_dir if keep else None)
+                if item.rel.lower().endswith(".psc"):
+                    os.utime(item.dst)      # new here, whenever it was written: ck-done compiles what is newer than its .pex
+                item.action = "copy" if item.action == "copy" else "replace"
+                same[item.rel] = item.src
+    finally:            # also when it failed halfway: the files that were copied are the same now
+        write_record(record, repo, same)
+    return items
+
+
+def before_the_ck(cfg, name: str) -> str:
+    """Before the Creation Kit opens one of our plugins: is MO2's, which it opens, the newest? Raises Refused when it isn't,
+    or when nobody can say. Returns what to know when they differ and MO2's is the newest, "" when they're the same
+    (then the record says so) or no mod in the repo has the plugin."""
+    root = mods_repo_here(cfg.mods_repo)
+    for mod in sorted(os.listdir(root)) if root and os.path.isdir(root) else []:
+        ours = os.path.join(root, mod, "mod", name)
+        if not os.path.isfile(ours):
+            continue
+        m = instance_mo2(cfg)
+        try:
+            folder = m.mod_dir(pick_target(m, [name], cfg.mo2_mods.get(mod)))
+        except Refused as e:
+            raise Refused(f"{e} For the CK, name it in mpm.local.json: \"mo2_mods\": {{\"{mod}\": \"[WIP] ...\"}}. Or open "
+                          "what MO2 has, without comparing it with the repo's: the same command with --as-is.") from None
+        record = record_file(cfg, folder)
+        item = next((i for i in pull_plan(root, mod, folder, record) if i.rel.lower() == name.lower()), None)
+        if item is None or item.action not in ("older_in_mo2", "both_changed", "replace"):
+            if item is not None and item.action == "same":
+                write_record(record, root, {item.rel: item.src})
+            return ""
+        way_out = " To open MO2's as it is: the same command with --as-is."
+        if item.action == "both_changed":
+            raise Refused(what_stops(root, mod, [item], f"ck-done {mod}") + way_out)
+        if item.earlier:
+            raise Refused(f"{name}: {item.why}: work in the CK would be on the old one. Give MO2 the repo's first: "
+                          f"py mpm.py deploy {mod} --apply." + way_out)
+        if item.why:
+            return (f"Note: {name} in MO2 isn't what {root} has ({item.why}). The CK opens MO2's. Run ck-done in the "
+                    "worktree that this work belongs to.")
+        if item.unchanged:
+            return (f"Note: {name} in MO2 has CK work that isn't in the repo yet. The CK goes on from there; "
+                    f"py mpm.py ck-done {mod} brings it in.")
+        raise Refused(f"{name} in MO2 isn't the one in the repo ({root}), git doesn't have it, and there's no record of which "
+                      f"is newer. If it is CK work, bring it in first: py mpm.py ck-done {mod}. If the repo's is right: "
+                      f"py mpm.py deploy {mod} --apply --force-plugin." + way_out)
+    return ""
 
 
 def _hex_list(ids, most=12) -> str:

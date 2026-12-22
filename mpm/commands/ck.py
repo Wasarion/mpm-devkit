@@ -1,4 +1,4 @@
-"""mpm ck <script.py | -> | --words | --start PLUGIN [--owner NAME] | --stop [--owner NAME] [--discard]
+"""mpm ck <script.py | -> | --words | --start PLUGIN [--owner NAME] [--as-is] | --stop [--owner NAME] [--discard]
 
 Drives the open Creation Kit with a short Python script, instead of clicking through pictures of the screen:
 
@@ -8,7 +8,8 @@ Drives the open Creation Kit with a short Python script, instead of clicking thr
     END
     py mpm.py ck --stop --owner "G1 song"
 
---start opens it through the open MO2 (Mod Dev) under the lock and loads one of our plugins as the active file;
+--start opens it through the open MO2 (Mod Dev) under the lock and loads one of our plugins as the active file.
+It opens the plugin in MO2, so it refuses when the repo's is newer (deploy first), or both changed; --as-is opens it all the same.
 --stop closes it and releases the lock, and refuses while work isn't saved (--discard throws it away).
 --words lists what a script can use (mpm/ck.py). When a word fails, the script stops there: it says which line
 and which windows are open, and takes a picture of the screen. A script that takes longer than --timeout (an hour), or
@@ -36,6 +37,7 @@ def add_arguments(p):
     p.add_argument("script", nargs="?", help="a Python file, or - to read it from a pipe")
     p.add_argument("--words", action="store_true", help="list the words a script can use")
     p.add_argument("--start", metavar="PLUGIN", help="open the Creation Kit through MO2 with this plugin of ours as the active file")
+    p.add_argument("--as-is", action="store_true", help="with --start: open MO2's plugin also when the repo has a newer one")
     p.add_argument("--stop", action="store_true", help="close it and release the lock")
     p.add_argument("--discard", action="store_true", help="with --stop: also when work isn't saved (it is lost)")
     p.add_argument("--timeout", type=float, default=TIMEOUT, metavar="SECONDS",
@@ -137,7 +139,7 @@ def _run(args, cfg) -> int:
     owner = args.owner or game.default_owner().replace("mpm game", "mpm ck")
     try:
         if args.start:
-            ck.start(cfg, args.start, owner)
+            ck.start(cfg, args.start, owner, as_is=args.as_is)
         elif args.stop:
             ck.stop(cfg, owner, discard=args.discard)
         else:

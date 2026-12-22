@@ -89,10 +89,24 @@ def _run(cmd: list, cwd: str, what: str) -> None:
         raise RuntimeError(f"{what} failed: {detail[0]}")
 
 
+def still_to_make(lines: list, recordings: str, out_mod: str, plugin: str) -> list:
+    """The lines with no .fuz yet, or with one made from another recording (a stand-in spoken again, or a real
+    recording in its place). make() gives a .fuz its recording's date, so another date, newer or older, is another
+    recording. (Two seconds of play: some drives keep dates no finer.)"""
+    left = []
+    for line in lines:
+        fuz = os.path.join(out_mod, "Sound", "Voice", plugin, line.voicetype, line.file + ".fuz")
+        wav = os.path.join(recordings, line.voicetype, line.file + ".wav")
+        if not os.path.isfile(fuz) or os.path.isfile(wav) and abs(os.path.getmtime(wav) - os.path.getmtime(fuz)) > 2:
+            left.append(line)
+    return left
+
+
 def make(lines: list, recordings: str, out_mod: str, plugin: str, game_dir: str,
          force: bool = False, bitrate: int = 48000, language: str = "USEnglish",
-         keep_wav_lip: bool = False) -> list:
-    """Make <out_mod>/Sound/Voice/<plugin>/<voicetype>/<file>.fuz for every line. Returns the .fuz paths."""
+         keep_wav_lip: bool = False, backup_dir: str = "") -> list:
+    """Make <out_mod>/Sound/Voice/<plugin>/<voicetype>/<file>.fuz for every line, each with its recording's date.
+    A .fuz it replaces is copied to backup_dir first, when that is given. Returns the .fuz paths."""
     if not plugin.lower().endswith(plugin_file.ENDINGS):
         raise ValueError(f"'{plugin}' is not a plugin file name (.esp, .esm or .esl)")
     if bitrate not in BITRATES:
@@ -128,8 +142,14 @@ def make(lines: list, recordings: str, out_mod: str, plugin: str, game_dir: str,
             with open(work_xwm, "rb") as f:
                 xwm = f.read()
             os.makedirs(folder, exist_ok=True)
+            if backup_dir and os.path.isfile(fuz):
+                keep = os.path.join(backup_dir, line.voicetype, line.file + ".fuz")
+                os.makedirs(os.path.dirname(keep), exist_ok=True)
+                shutil.copy2(fuz, keep)
             with open(fuz, "wb") as f:
                 f.write(fuz_pack(lip, xwm))
+            date = os.path.getmtime(wav)
+            os.utime(fuz, (date, date))
             if keep_wav_lip:
                 shutil.copyfile(work_wav, os.path.join(folder, line.file + ".wav"))
                 shutil.copyfile(work_lip, os.path.join(folder, line.file + ".lip"))

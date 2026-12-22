@@ -233,7 +233,7 @@ def _script(args, cfg, mod, folder, found) -> int:
     plugins = mo2sync.plugins_of(os.path.join(os.path.dirname(folder), "mod"))
     plugin = plugins[0] if len(plugins) == 1 else "<the plugin>"
     print(f"Record each line as <voice type>\\<file>.wav in {out_dir}, then: "
-          f"mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
+          f"mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder> --missing")
     actor = [x for x in lines if x.voice == "actor"]
     vanilla = sum(x.voice == "vanilla" for d in found for t in d.topics for x in t.lines)
     if len(actor) == len(lines) and not vanilla:
@@ -275,7 +275,7 @@ def _stand_in(args, cfg, mod, folder, found) -> int:
     plugins = mo2sync.plugins_of(os.path.join(os.path.dirname(folder), "mod"))
     plugin = plugins[0] if len(plugins) == 1 else "<the plugin>"
     print(f"{len(made)} stand-in(s) made, {len(lines) - len(made) - recorded} kept, {recorded} recorded.")
-    print(f"Next, the game's voice files from them: mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder>")
+    print(f"Next, the game's voice files from them: mpm voice \"{out_dir}\" --plugin \"{plugin}\" --out <the mod folder> --missing")
     return 0
 
 

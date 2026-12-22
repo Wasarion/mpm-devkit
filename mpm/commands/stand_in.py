@@ -78,6 +78,6 @@ def run(args, cfg) -> int:
         pass
     wip = os.path.join(m.mods_dir, "[WIP] " + os.path.splitext(plugin)[0]) if m else ""
     target = wip if wip and os.path.isdir(wip) else "<the [WIP] mod's folder>"
-    print(f"Next, the game's voice files: py mpm.py voice \"{out_dir}\" --plugin \"{plugin}\" --out \"{target}\"")
+    print(f"Next, the game's voice files: py mpm.py voice \"{out_dir}\" --plugin \"{plugin}\" --out \"{target}\" --missing")
     print("Then restart the game: it finds new loose files only when it starts.")
     return 0

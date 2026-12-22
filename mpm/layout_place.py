@@ -8,7 +8,8 @@ name, so the pieces in the cell are matched to the layout by editor ID:
 - one that stands where it should is kept, so a run can go on after a stop;
 - a piece with our prefix that the layout no longer has is only reported: the tool never deletes.
 Where the pieces stand now is read from our plugin's Spriggit text (after the CK saved and `ck-done` ran).
-Only the turn about Z is compared and set: kit pieces stand upright, so a tilt about X or Y isn't seen.
+Turn, tilt and scale are compared and set. A light's radius and fade are only compared when asked for (`write` and
+`compare` do): the CK isn't told them here.
 The CK saves every 25 changes and at the end. The CK makes every record: nothing here writes a plugin.
 """
 import json
@@ -19,8 +20,11 @@ from collections import namedtuple
 EVERY = 25          # changes between two saves
 LEEWAY = 2          # units on each axis: the CK rounds what it is given
 TURN_LEEWAY = 0.5   # degrees
+SCALE_LEEWAY = 0.01
+LIGHT_LEEWAY = (1, 0.01)    # radius, fade
 
-Step = namedtuple("Step", "do edid base at turn")
+# light: what the plugin keeps, the difference from the base light's (radius, fade); None: not said
+Step = namedtuple("Step", "do edid base at turn tilt scale light", defaults=((0, 0), 1, None))
 
 
 class Stopped(Exception):
@@ -37,23 +41,28 @@ def _turned_alike(a: float, b: float) -> bool:
     return abs((a - b + 180) % 360 - 180) <= TURN_LEEWAY
 
 
-def steps(spots: list, prefix: str, standing: list) -> tuple:
+def as_it_should(there, step) -> bool:
+    """Does this piece (layout_text.Standing) stand as the step wants it?"""
+    light = there.light or (0, 0)
+    return (all(abs(a - b) <= LEEWAY for a, b in zip((there.x, there.y, there.z), step.at))
+            and all(_turned_alike(a, b) for a, b in zip((there.turn, *there.tilt), (step.turn, *step.tilt)))
+            and abs(there.scale - step.scale) <= SCALE_LEEWAY
+            and (step.light is None or all(abs(a - b) <= most for a, b, most in zip(light, step.light, LIGHT_LEEWAY))))
+
+
+def steps(spots: list, prefix: str, standing: list, lights: dict = None) -> tuple:
     """([Step] in the layout's order, [editor IDs with our prefix the layout no longer has]).
-    standing: the references in the cell now (records.Placed)."""
+    standing: the references in the cell now (layout_text.Standing); lights: base editor ID -> its (radius, fade),
+    None when the lights' own settings aren't looked at."""
     now = {p.edid.lower(): p for p in standing if p.edid and p.edid.lower().startswith(prefix.lower())}
     out, wanted = [], set()
     for s in spots:
         edid = prefix + s.name
         wanted.add(edid.lower())
         there = now.get(edid.lower())
-        if there is None:
-            do = "place"
-        elif (all(abs(a - b) <= LEEWAY for a, b in zip((there.x, there.y, there.z), (s.x, s.y, s.z)))
-              and _turned_alike(there.turn, s.turn)):
-            do = "keep"
-        else:
-            do = "move"
-        out.append(Step(do, edid, s.base, (s.x, s.y, s.z), s.turn))
+        light = tuple(a - b for a, b in zip(s.light, lights[s.base])) if s.light and lights else None
+        step = Step("place", edid, s.base, (s.x, s.y, s.z), s.turn, s.tilt, s.scale, light)
+        out.append(step if there is None else step._replace(do="keep" if as_it_should(there, step) else "move"))
     extra = sorted(p.edid for key, p in now.items() if key not in wanted)
     return out, extra
 
@@ -70,12 +79,12 @@ def run(kit, cell: str, todo: list, say=print, every: int = EVERY) -> int:
     for step in todo:
         if step.do == "keep":
             continue
-        turned = (0, 0, step.turn)
+        turned = (*step.tilt, step.turn)
         try:
             if step.do == "place":
-                kit.place(step.base, step.edid, step.at, turned)
+                kit.place(step.base, step.edid, step.at, turned, step.scale if step.scale != 1 else None)
             else:
-                kit.move(step.edid, step.at, turned)
+                kit.move(step.edid, step.at, turned, step.scale)
         except Exception as e:
             raise Stopped(step, done, e) from e
         done += 1
@@ -99,10 +108,10 @@ def _at(at: tuple) -> str:
     return ", ".join(f"{n:g}" for n in at)
 
 
-def compare(name: str, spots: list, prefix: str, standing: list, builds: str) -> tuple:
+def compare(name: str, spots: list, prefix: str, standing: list, builds: str, lights: dict = None) -> tuple:
     """(exit code, lines to show, counts) of how the cell stands against the layout: 0 when every piece is in
     place. The counts are kept in <builds>/layout/<name>.compare.json for `mpm ready`, the studio and the corner window."""
-    todo, extra = steps(spots, prefix, standing)
+    todo, extra = steps(spots, prefix, standing, lights)
     missing = [s.edid for s in todo if s.do == "place"]
     moved = [s.edid for s in todo if s.do == "move"]
     counts = {"layout": name, "when": time.strftime("%Y-%m-%d %H:%M"), "in_place": len(todo) - len(missing) - len(moved),

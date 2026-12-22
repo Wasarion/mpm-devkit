@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import ck, config, layout, layout_place, lock, records  # noqa: E402
+from mpm import ck, config, layout, layout_place, layout_text, lock  # noqa: E402
 from helpers import plugin, run_mpm, write  # noqa: E402
 from test_layout import HEAD, make_vanilla  # noqa: E402
 
@@ -17,7 +17,7 @@ Spot, Step = layout.Spot, layout_place.Step
 
 
 def standing(edid, x, y, z=0, turn=0.0, base="03B6AB:Skyrim.esm"):
-    return records.Placed("Moth Priest - Test.esp", "000900:Moth Priest - Test.esp", edid, base, "TestCell", x, y, z, turn)
+    return layout_text.Standing(edid, "000900:Moth Priest - Test.esp", base, x, y, z, turn)
 
 
 class StandIn:

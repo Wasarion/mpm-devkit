@@ -9,25 +9,33 @@
     hall2  DweHallBg1way01  next to entry, north
     bend   DweHallBg2way01  next to hall2, north  turn 90
 
+    lamp   DwarvenOmniLight  at 0, 400, 230  light 460, 1.8
+    jug    DwarvenPlate01    at 90, 380, 64  turn 30 tilt 0, 85 scale 0.9
+
 A line is a piece: its name (letters, digits, _), its base object's editor ID, and either `at x, y, z` or
 `next to <an earlier name>, <north|east|south|west>`. `turn` is degrees in the cell, as the CK's Reference
 window shows it. `#` starts a comment. A `next to` piece goes where the game's own ruins put that piece on that
-side of the other one (mpm/joins.py); with a turn, the join that gives that turn.
-Nothing here writes to a plugin: the Creation Kit places the pieces (`mpm layout place`).
+side of the other one (mpm/joins.py); with a turn, the join that gives that turn. After the turn, in this order and
+each only when needed: `tilt` (degrees about X and Y, as the CK shows them), `scale`, and `light` (a light's radius
+and fade, as the CK shows them).
+The pieces come into the plugin through the Creation Kit (`mpm layout place`) or, the many small things of a room,
+through its text (`mpm layout write`). Nothing here writes to a plugin.
 """
 import re
 from collections import namedtuple
 
 from . import joins as joins_mod
 
-Piece = namedtuple("Piece", "name base at turn next_to side line")
+Piece = namedtuple("Piece", "name base at turn next_to side line tilt scale light", defaults=((0, 0), 1, None))
 Layout = namedtuple("Layout", "plugin cell prefix budget pieces")
-Spot = namedtuple("Spot", "name base x y z turn")
+Spot = namedtuple("Spot", "name base x y z turn tilt scale light", defaults=((0, 0), 1, None))
 
 NUMBER = r"-?\d+(?:\.\d+)?"
 PIECE = re.compile(
     rf"^(?P<name>\w+)\s+(?P<base>\w+)\s+(?:at\s+(?P<x>{NUMBER})\s*,\s*(?P<y>{NUMBER})\s*,\s*(?P<z>{NUMBER})"
-    rf"|next\s+to\s+(?P<other>\w+)\s*,\s*(?P<side>north|east|south|west))(?:\s+turn\s+(?P<turn>{NUMBER}))?$", re.IGNORECASE)
+    rf"|next\s+to\s+(?P<other>\w+)\s*,\s*(?P<side>north|east|south|west))(?:\s+turn\s+(?P<turn>{NUMBER}))?"
+    rf"(?:\s+tilt\s+(?P<tx>{NUMBER})\s*,\s*(?P<ty>{NUMBER}))?(?:\s+scale\s+(?P<scale>{NUMBER}))?"
+    rf"(?:\s+light\s+(?P<radius>{NUMBER})\s*,\s*(?P<fade>{NUMBER}))?$", re.IGNORECASE)
 HEADS = ("plugin", "cell", "prefix", "budget")
 
 
@@ -64,11 +72,17 @@ def read(text: str) -> Layout:
         m = PIECE.match(line)
         if not m:
             raise Wrong(number, f"can't read {line!r}: write `<name> <base> at x, y, z [turn t]` "
-                                "or `<name> <base> next to <name>, <north|east|south|west> [turn t]`")
+                                "or `<name> <base> next to <name>, <north|east|south|west> [turn t]`, "
+                                "then [tilt x, y] [scale s] [light radius, fade]")
         at = tuple(_number(m[k]) for k in "xyz") if m["x"] is not None else None
         turn = _number(m["turn"]) if m["turn"] is not None else None
         side = m["side"].lower() if m["side"] else None
-        pieces.append(Piece(m["name"], m["base"], at, turn, m["other"], side, number))
+        tilt = (_number(m["tx"]), _number(m["ty"])) if m["tx"] is not None else (0, 0)
+        scale = _number(m["scale"]) if m["scale"] is not None else 1
+        if scale <= 0:
+            raise Wrong(number, "the scale must be more than 0")
+        light = (_number(m["radius"]), _number(m["fade"])) if m["radius"] is not None else None
+        pieces.append(Piece(m["name"], m["base"], at, turn, m["other"], side, number, tilt, scale, light))
     for word in ("plugin", "cell", "prefix"):
         if word not in heads:
             raise Wrong(0, f"the layout has no `{word}` line")
@@ -88,7 +102,7 @@ def resolve(lay: Layout, joins: joins_mod.Joins) -> tuple:
             problems.append((p.line, f"the name {p.name} is given twice (first on line {given[p.name][0]})"))
             continue
         if p.at is not None:
-            spot = Spot(p.name, p.base, *p.at, (p.turn or 0) % 360)
+            spot = Spot(p.name, p.base, *p.at, (p.turn or 0) % 360, p.tilt, p.scale, p.light)
         elif p.next_to in failed:
             problems.append((p.line, f"next to {p.next_to}, but {p.next_to} has a problem of its own (line {failed[p.next_to]})"))
             failed[p.name] = p.line
@@ -109,7 +123,7 @@ def resolve(lay: Layout, joins: joins_mod.Joins) -> tuple:
             j = found[0]
             dx, dy = joins_mod.to_cell(j.dx, j.dy, other.turn)
             spot = Spot(p.name, p.base, _round(other.x + dx), _round(other.y + dy), _round(other.z + j.dz),
-                        (other.turn + j.turn) % 360)
+                        (other.turn + j.turn) % 360, p.tilt, p.scale, p.light)
         given[p.name] = (p.line, spot)
         spots.append(spot)
     return spots, problems
@@ -123,16 +137,18 @@ def _round(n: float):
 SAME_PLACE = 8      # units: two pieces of one base closer than this on every axis, turned alike, are one too many
 
 
-def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0) -> list:
+def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0, lights: dict = None) -> list:
     """[(line, problem)] of a layout whose spots are worked out (line 0: the layout as a whole).
     bases: base editor ID -> form ID ("" or missing: the game has no such record); room: how many new records
     still fit in the plugin (None when it has no such limit); placed: how many of the layout's pieces already
-    stand in the cell, so need no new record."""
+    stand in the cell, so need no new record; lights: base editor ID -> (radius, fade) of the bases that are lights."""
     lines = {}
     for p in lay.pieces:
         lines.setdefault(p.name, p.line)      # resolve keeps the first piece of a name given twice
     problems = [(lines[s.name], f"{s.name}: there is no record called {s.base} in the game or our mods")
                 for s in spots if not bases.get(s.base)]
+    problems += [(lines[s.name], f"{s.name}: {s.base} isn't a light, so it can't have `light`")
+                 for s in spots if s.light and bases.get(s.base) and s.base not in (lights or {})]
     for i, s in enumerate(spots):
         for t in spots[:i]:
             if (s.base == t.base and _same_turn(s.turn, t.turn)

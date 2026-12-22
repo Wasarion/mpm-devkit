@@ -1,5 +1,6 @@
 """mpm layout joins <piece> [--all] [--kit Dwe] | check <layout> | picture <layout> [--out FILE] [--force]
-                 | place <layout> [--apply] | compare <layout>
+                 | place <layout> [--apply] | write <layout> [--apply] | compare <layout>
+                 | furnish <layout> --room <name> [--from N] [--apply]
 
 Builds a ruin (or any interior) from a written layout file (mpm/layout.py says how one is written), with the
 pieces joined the way the game's own ruins join them (mpm/joins.py).
@@ -9,7 +10,11 @@ pieces joined the way the game's own ruins join them (mpm/joins.py).
     py mpm.py layout check <layout file>      every line read, every piece known and joined, the record count
     py mpm.py layout picture <layout file>    the layout seen from above (SVG), one drawing per level
     py mpm.py layout place <layout file>      what the CK would place and move (--apply: it does it)
+    py mpm.py layout write <layout file>      the same, written into the plugin through its text: seconds instead of
+                                              14 s a piece, with tilt, scale and light (--apply: it does it)
     py mpm.py layout compare <layout file>    after ck-done: which pieces stand where the layout says
+    py mpm.py layout furnish <layout file> --room no     the vanilla rooms built like this one (no1, no2 ...), and with
+                                              --from N the lines that furnish it as the Nth is (--apply: adds them)
 
 The joins are learnt once from the game's text (<builds>/vanilla-reference/spriggit, made with
 `mpm spriggit to-text`) and kept in <builds>/layout/, made again when that text changes.
@@ -17,17 +22,26 @@ The joins are learnt once from the game's text (<builds>/vanilla-reference/sprig
 (a light plugin: see `next-id`). `picture` writes <builds>/layout/<layout>.svg, or --out FILE; a file already
 there is only replaced with --force. `place --apply` needs the CK open on the layout's plugin, under the lock
 (`py mpm.py ck --start <plugin>`): the CK places what is missing and moves back what has moved, saving every
-25 changes; after it, `ck-done` as after every CK session. Nothing here writes to a plugin itself.
+25 changes; after it, `ck-done` as after every CK session. `write --apply` needs the game and the CK closed: it makes
+the new plugin in a scratch folder with Spriggit, checks that nothing but the pieces changed, keeps the old plugin in
+the backups folder, and replaces the plugin and its text in the repo and the plugin in MO2 (mpm/layout_write.py).
 Exit codes: 0 fine, 1 nothing found or problems, 2 refused.
 """
 import os
+import shutil
+import tempfile
 import time
+from collections import namedtuple
 
-from .. import build, ck, joins, layout, layout_picture, layout_place, lock, mo2sync, plugin, records
+from .. import (build, ck, joins, layout, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
+                records, spriggit)
 from . import find
 
 NAME = "layout"
-HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it, compare"
+HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it or write it, compare, furnish"
+PEOPLE = ("Npcs", "LeveledNpcs")        # placed as another kind of record: the CK's work
+
+Known = namedtuple("Known", "forms bounds lights people")     # by base editor ID; people: a set of them
 
 
 def add_arguments(p):
@@ -51,6 +65,11 @@ def add_arguments(p):
     pl.add_argument("--apply", action="store_true", help="do it (without: only says what it would do)")
     pl.add_argument("--owner", help="whose CK lock it is (default: whoever has it)")
     pl.add_argument("--kit", default="Dwe", help="the kit whose joins `next to` uses (default: Dwe)")
+    w = sub.add_parser("write", help="write the layout's pieces into the plugin, without the Creation Kit",
+                       description="write what is missing or has moved into the plugin through its text (Spriggit), with the CK closed")
+    w.add_argument("layout", help="the layout file")
+    w.add_argument("--apply", action="store_true", help="do it (without: only says what it would do)")
+    w.add_argument("--kit", default="Dwe", help="the kit whose joins `next to` uses (default: Dwe)")
     cm = sub.add_parser("compare", help="which pieces stand where the layout says (after ck-done)",
                         description="which pieces stand where the layout says, read from the plugin's text (after ck-done)")
     cm.add_argument("layout", help="the layout file")
@@ -82,12 +101,17 @@ def vanilla_joins(cfg, kit: str, say=print) -> joins.Joins:
 
 def _sources(cfg) -> list:
     return (records.sources_in(os.path.join(build.builds_dir(cfg), "vanilla-reference", "spriggit"))
-            + find.mod_sources(cfg.mods_repo or ""))
+            + find.mod_sources(_repo(cfg)))
+
+
+def _repo(cfg) -> str:
+    """The mods repo: the worktree of it we stand in, when we stand in one (as pull and ck-done do)."""
+    return mo2sync.mods_repo_here(cfg.mods_repo or "")
 
 
 def _plugin_path(cfg, name: str) -> str:
     """Our plugin of this name in the mods repo (<mod>/mod/<name>), or "" when it isn't there."""
-    repo = cfg.mods_repo or ""
+    repo = _repo(cfg)
     for mod in sorted(os.listdir(repo)) if os.path.isdir(repo) else []:
         path = os.path.join(repo, mod, "mod", name)
         if os.path.isfile(path):
@@ -116,22 +140,30 @@ def _read_layout(path: str):
         return layout.read(f.read())
 
 
-def _known(cfg, spots, with_bounds=False):
-    """(base editor ID -> form ID, and with_bounds: base editor ID -> its Object Bounds)."""
+def _known(cfg, spots, with_bounds=False) -> Known:
+    """What the game and our mods know of the pieces' bases (their Object Bounds only when asked for)."""
     index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}"))
     try:
         sources = _sources(cfg)
         index.refresh(sources)
         folders = {s.plugin: s.folder for s in sources}
-        bases, bounds = {}, {}
+        known = Known({}, {}, {}, set())
         for base in sorted({s.base for s in spots}):
             found = index.by_edid(base)
-            bases[base] = found[0].form if found else ""
-            if with_bounds and found:
-                box = _bounds(records.text_of(folders[found[0].plugin], found[0]))
+            known.forms[base] = found[0].form if found else ""
+            if not found:
+                continue
+            if found[0].type in PEOPLE:
+                known.people.add(base)
+            if with_bounds or found[0].type == "Lights":
+                lines = records.text_of(folders[found[0].plugin], found[0])
+                box = _bounds(lines)
                 if box:
-                    bounds[base] = box
-        return bases, bounds
+                    known.bounds[base] = box
+                if found[0].type == "Lights":
+                    known.lights[base] = tuple(float(records._value([x for x in lines if x[:1] != " "], k) or 0)
+                                               for k in ("Radius", "FadeValue"))
+        return known
     finally:
         index.close()
 
@@ -149,9 +181,9 @@ def _bounds(lines: list):
 def _check(args, cfg) -> int:
     lay = _read_layout(args.layout)
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
-    bases, _ = _known(cfg, spots)
+    known = _known(cfg, spots)
     room, said = room_of(cfg, lay.plugin)
-    problems = sorted(problems + layout.check(lay, spots, bases, room, _placed_count(cfg, lay)))
+    problems = sorted(problems + layout.check(lay, spots, known.forms, room, _placed_count(cfg, lay), known.lights))
     print(said)
     for line, text in problems:
         print(f"  line {line}: {text}" if line else f"  {text}")
@@ -169,7 +201,7 @@ def _picture(args, cfg) -> int:
     out = os.path.abspath(args.out) if args.out else os.path.join(build.builds_dir(cfg), "layout", f"{name}.svg")
     if os.path.exists(out) and not args.force:
         raise mo2sync.Refused(f"{out} is already there: --force replaces it.")
-    _, bounds = _known(cfg, spots, with_bounds=True)
+    bounds = _known(cfg, spots, with_bounds=True).bounds
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(layout_picture.svg(spots, bounds))
@@ -178,16 +210,16 @@ def _picture(args, cfg) -> int:
 
 
 def _checked(args, cfg):
-    """(layout, spots) of a layout that check finds fine; Refused with its problems otherwise."""
+    """(layout, spots, what is known of its bases) of a layout that check finds fine; Refused with its problems otherwise."""
     lay = _read_layout(args.layout)
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
-    bases, _ = _known(cfg, spots)
+    known = _known(cfg, spots)
     room, _ = room_of(cfg, lay.plugin)
-    problems = sorted(problems + layout.check(lay, spots, bases, room, _placed_count(cfg, lay)))
+    problems = sorted(problems + layout.check(lay, spots, known.forms, room, _placed_count(cfg, lay), known.lights))
     if problems:
         raise mo2sync.Refused("the layout has problems (py mpm.py layout check):\n"
                               + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems))
-    return lay, spots
+    return lay, spots, known
 
 
 def _placed_count(cfg, lay) -> int:
@@ -197,13 +229,13 @@ def _placed_count(cfg, lay) -> int:
 
 
 def _standing(cfg, lay) -> list:
-    """Our plugin's references in the layout's cell, from its Spriggit text in the mods repo."""
-    index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}"))
-    try:
-        index.refresh(find.mod_sources(cfg.mods_repo or ""))
-        return [p for p in index.placed_in(lay.cell) if p.plugin.lower() == lay.plugin.lower()]
-    finally:
-        index.close()
+    """What our plugin has in the layout's cell (layout_text.Standing), from its Spriggit text in the mods repo."""
+    for s in find.mod_sources(_repo(cfg)):
+        path = layout_text.cell_file(s.folder, lay.cell) if s.plugin.lower() == lay.plugin.lower() else ""
+        if path:
+            with open(path, encoding="utf-8") as f:
+                return layout_text.standing(f.read())
+    return []
 
 
 def _placed_stamp(cfg, args) -> str:
@@ -218,7 +250,7 @@ def _text_is_fresh(cfg, args, lay) -> None:
     stamp = _placed_stamp(cfg, args)
     if not os.path.exists(stamp):
         return
-    folders = [s.folder for s in find.mod_sources(cfg.mods_repo or "") if s.plugin.lower() == lay.plugin.lower()]
+    folders = [s.folder for s in find.mod_sources(_repo(cfg)) if s.plugin.lower() == lay.plugin.lower()]
     newest = max((os.stat(os.path.join(top, n)).st_mtime_ns for f in folders for top, _, names in os.walk(f)
                   for n in names), default=0)
     if newest <= os.stat(stamp).st_mtime_ns:
@@ -226,18 +258,29 @@ def _text_is_fresh(cfg, args, lay) -> None:
                               "first, so it knows what the CK placed (else every piece would be placed again)")
 
 
-def _place(args, cfg) -> int:
-    lay, spots = _checked(args, cfg)
-    if args.apply:
-        _text_is_fresh(cfg, args, lay)
-    todo, extra = layout_place.steps(spots, lay.prefix, _standing(cfg, lay))
+def _to_do(lay, spots, standing, apply: bool, how: str, lights=None) -> tuple:
+    """(the steps, those that change something). Says what is in the cell but not in the layout, and without --apply
+    what each step would do."""
+    todo, extra = layout_place.steps(spots, lay.prefix, standing, lights)
     changes = [s for s in todo if s.do != "keep"]
     for name in extra:
         print(f"  {name} is in the cell but no longer in the layout: delete it by hand in the CK if it should go")
-    if not args.apply:
+    if not apply:
         for s in changes:
-            print(f"  {s.do} {s.edid} ({s.base}) at {', '.join(f'{n:g}' for n in s.at)}, turned {s.turn:g}")
-        print(f"{len(changes)} to do, {len(todo) - len(changes)} already in place. --apply has the Creation Kit do it.")
+            more = (f", tilted {s.tilt[0]:g}, {s.tilt[1]:g}" if any(s.tilt) else "") + (f", scale {s.scale:g}" if s.scale != 1 else "")
+            print(f"  {s.do} {s.edid} ({s.base}) at {', '.join(f'{n:g}' for n in s.at)}, turned {s.turn:g}{more}")
+        print(f"{len(changes)} to do, {len(todo) - len(changes)} already in place. {how}")
+    return todo, changes
+
+
+def _place(args, cfg) -> int:
+    lay, spots, _ = _checked(args, cfg)
+    if args.apply:
+        _text_is_fresh(cfg, args, lay)
+    todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply has the Creation Kit do it.")
+    if any(s.light for s in spots):
+        print("  note: the CK isn't told the lights' radius and fade here: layout write sets them, with the CK closed")
+    if not args.apply:
         return 0
     holder = lock.Ledger(lock.folder(cfg)).status()["holder"]
     if not holder or holder.get("runs") != "ck":
@@ -268,11 +311,58 @@ def _place(args, cfg) -> int:
     return 0
 
 
+def _write(args, cfg) -> int:
+    lay, spots, known = _checked(args, cfg)
+    people = sorted({s.base for s in spots} & known.people)
+    if people:
+        raise mo2sync.Refused(f"{', '.join(people)}: people and creatures are placed in the CK, not written")
+    _text_is_fresh(cfg, args, lay)
+    path = _plugin_path(cfg, lay.plugin)
+    if not path:
+        raise mo2sync.Refused(f"{lay.plugin} isn't in the mods repo")
+    todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply writes it into the plugin.", known.lights)
+    if not args.apply:
+        return 0
+    if not changes:
+        print(f"All {len(todo)} pieces are in place. Nothing to do.")
+        return 0
+    why = mo2sync.blocker(mo2sync.GAME_OR_CK)
+    if why:
+        raise mo2sync.Refused(why)
+    if not cfg.spriggit or not os.path.isfile(cfg.spriggit):
+        raise mo2sync.Refused("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
+    m = mo2sync.instance_mo2(cfg)
+    folder = os.path.dirname(os.path.dirname(path))
+    wip = os.path.join(m.mod_dir(mo2sync.pick_target(m, [lay.plugin], cfg.mo2_mods.get(os.path.basename(folder)))), lay.plugin)
+    if not os.path.isfile(wip) or mo2sync.content_of(wip) != mo2sync.content_of(path):
+        raise mo2sync.Refused(f"the {lay.plugin} in MO2 isn't the one in the repo: run ck-done (the CK's is newer) or "
+                              "deploy (the repo's is newer) first")
+    work = tempfile.mkdtemp(prefix="mpm-layout-write-")
+    try:
+        made, text = layout_write.build(cfg.spriggit, path, lay.cell, changes, known.forms, work)
+        backups = os.path.join(cfg.backups or os.path.join(tempfile.gettempdir(), "mpm-backups"),
+                               time.strftime("%Y%m%d-%H%M%S") + "-layout-write")
+        os.makedirs(backups, exist_ok=True)
+        shutil.copy2(path, os.path.join(backups, lay.plugin))
+        for target in (path, wip):
+            shutil.copy2(made, target + ".mpm-new")
+            os.replace(target + ".mpm-new", target)
+        spriggit.to_text(cfg.spriggit, path, os.path.join(folder, "source", "spriggit", lay.plugin), force=True)
+    except (layout_write.Failed, layout_text.CantWrite, RuntimeError) as e:
+        print(f"Stopped: {e}")
+        return 1
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"{len(changes)} written into {lay.plugin}, in the repo (with its text) and in MO2. The plugin as it was is in {backups}")
+    print("Nothing is committed. Open the cell in the CK before it goes into a release: the navmesh is its work.")
+    return 0
+
+
 def _compare(args, cfg) -> int:
-    lay, spots = _checked(args, cfg)
+    lay, spots, known = _checked(args, cfg)
     _text_is_fresh(cfg, args, lay)
     name = os.path.splitext(os.path.basename(args.layout))[0]
-    code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg))
+    code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg), known.lights)
     print("\n".join(lines))
     return code
 
@@ -289,6 +379,8 @@ def run(args, cfg) -> int:
             return _picture(args, cfg)
         if args.action == "place":
             return _place(args, cfg)
+        if args.action == "write":
+            return _write(args, cfg)
         if args.action == "compare":
             return _compare(args, cfg)
         found = vanilla_joins(cfg, args.kit).around(args.piece)

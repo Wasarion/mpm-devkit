@@ -1,8 +1,10 @@
-"""mpm next-id <plugin> [--apply] [--out FILE] [--force]
+"""mpm next-id <plugin or mod> [--apply] [--out FILE] [--force]
 
 Sets a plugin header's next object ID (HEDR) to its newest own record + 1. The Creation Kit resets
 it when it saves (to 0x350B in Main Quest B2, past the light range), so the next record it made
 would be outside 0x800-0xFFF. release --check warns about it.
+
+A mod's name (main-quest), as pull and deploy take it, means its plugin in the repo. For the one in MO2 give the file.
 
 Without --apply it only says what it would do. With --apply it copies the plugin to the backups
 folder first, writes the new bytes next to it, reads them back, and only then replaces the plugin.
@@ -25,10 +27,28 @@ HELP = "set a plugin header's next object ID to its newest record + 1 (shows it 
 
 
 def add_arguments(p):
-    p.add_argument("plugin", help="the plugin file (.esp/.esm/.esl), in the repo or in the [WIP] mod in MO2")
+    p.add_argument("plugin", help="the plugin file (.esp/.esm/.esl), in the repo or in the [WIP] mod in MO2; "
+                                  "or a mod's name (e.g. main-quest): its plugin in the repo")
     p.add_argument("--apply", action="store_true", help="really change it (without it: only show it)")
     p.add_argument("--out", metavar="FILE", help="with --apply: write the changed plugin here, not over the plugin")
     p.add_argument("--force", action="store_true", help="with --out: replace a file that is already there")
+
+
+def _path(given: str, cfg) -> str:
+    """The plugin file given, or the plugin in the repo of the mod named."""
+    if os.path.isfile(given):
+        return os.path.abspath(given)
+    if given.lower().endswith(plugin.ENDINGS):
+        raise mo2sync.Refused(f"there's no file {os.path.abspath(given)}")
+    repo, mod = mo2sync.split_mod(given, cfg.mods_repo)
+    folder = os.path.join(repo, mod, "mod")
+    names = mo2sync.plugins_of(folder)
+    if not names:
+        raise mo2sync.Refused(f"{mod} has no plugin in the repo ({folder}).")
+    if len(names) > 1:
+        raise mo2sync.Refused(f"{mod} has several plugins, give one: "
+                              + "; ".join(f'py mpm.py next-id "{os.path.join(folder, n)}"' for n in names))
+    return os.path.join(folder, names[0])
 
 
 def _read(path: str):
@@ -63,12 +83,12 @@ def _write_checked(path: str, data: bytes, want: int, info) -> None:
 
 def run(args, cfg) -> int:
     try:
-        path = os.path.abspath(args.plugin)
-        if not os.path.isfile(path):
-            raise mo2sync.Refused(f"there's no file {path}")
+        path = _path(args.plugin, cfg)
         data, info = _read(path)
         now, want = info.next_id & 0xFFFFFF, plugin.wanted_next_id(info)
         newest = f"0x{max(info.own_ids):06X}" if info.own_ids else "none yet"
+        if os.path.abspath(args.plugin) != path:
+            print(path)
         print(f"{os.path.basename(path)}: next object ID 0x{now:06X}, newest own record {newest}.")
         if info.light:
             used, most, fit, free = plugin.light_room(info)

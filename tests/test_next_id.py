@@ -88,6 +88,24 @@ class Command(unittest.TestCase):
         self.assertEqual(read(self.esp), self.before)
         self.assertEqual(os.listdir(self.backups), [])
 
+    def test_a_mods_name_means_its_plugin_in_the_repo(self):
+        """17 runs on the PC stopped at `next-id main-quest`: pull, deploy and ck-done all take the name."""
+        repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        esp = os.path.join(repo, "book", "mod", OURS)
+        write(esp, self.before)
+        cfg = config.Config(backups=self.backups, mods_repo=repo)
+        closed = mock.patch.object(mo2sync, "running", return_value=False)
+        code, text = run_mpm(["next-id", "book", "--apply"], cfg, closed)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(plugin_reader.read(read(esp)).next_id, 0xD72)
+        write(os.path.join(repo, "book", "mod", "Moth Priest - Second.esp"), self.before)
+        code, text = run_mpm(["next-id", "book"], cfg, closed)
+        self.assertEqual(code, 2, text)
+        self.assertIn(f'py mpm.py next-id "{esp}"', text)
+        code, text = run_mpm(["next-id", "nothing"], cfg, closed)
+        self.assertEqual(code, 2, text)
+        self.assertIn(repo, text)
+
     def test_says_how_many_records_a_light_plugin_has_left(self):
         write(self.esp, plugin(light=True, own_ids=(0x000, 0x304), next_id=0x305, version=1.71))
         code, text = self.run_cli(self.esp)

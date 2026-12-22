@@ -40,6 +40,10 @@ profile's Skyrim.ini (sScreenShotBaseName).
 "corner": which corner of the screen `mpm corner` opens in: top-left (the default), top-right,
 bottom-left or bottom-right. Once you drag the window somewhere, it opens there next time.
 
+"work_log": the Markdown file in which a Claude session that works on its own for hours or days writes
+what it does. The Moth window and the studio then show its last line, how long ago that was, and the
+questions in it (mpm/worklog.py says what the file looks like). Default: none, and nothing is shown.
+
 "game_executable": the title, in MO2's list of executables, of the entry that starts the game for
 `mpm game start` and `mpm test --start-game`. Default: "SKSE".
 
@@ -95,6 +99,7 @@ class Config:
     agent_creation_kit: str = ""    # AgentCreationKit's folder, for mpm ck
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     lock_dir: str = ""      # the lock's folder for the whole PC; "" = %USERPROFILE%\.mpm-devkit\lock (mpm/lock.py)
+    work_log: str = ""      # the work log of a long run, for mpm corner and mpm studio; "" = none
     game_executable: str = "SKSE"   # the game's entry in MO2's list of executables, for mpm game start
     source: str = ""        # where the settings came from, for `mpm doctor`
     unknown: list = field(default_factory=list)  # (setting, the known one it may mean) in mpm.local.json
@@ -182,6 +187,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         agent_creation_kit=data.get("agent_creation_kit", ""),
         texconv=data.get("texconv", ""),
         lock_dir=env.get("MPM_LOCK_DIR") or data.get("lock_dir", ""),
+        work_log=data.get("work_log", ""),
         game_executable=data.get("game_executable") or "SKSE",
         source=path if data else "",
         unknown=_unknown(data),

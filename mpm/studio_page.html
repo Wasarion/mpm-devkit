@@ -41,7 +41,7 @@
   .bar > div { height: 100%; background: var(--accent); }
   .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
   @media (max-width: 900px) { .two { grid-template-columns: minmax(0, 1fr); } }
-  .row { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+  .row { display: grid; grid-template-columns: 90px minmax(0, 1fr) auto; gap: 8px; padding: 7px 4px; border-top: 1px solid var(--line); cursor: pointer; }
   .row:first-of-type { border-top: 0; }
   .row:hover, .row.picked { background: var(--accent-bg); border-radius: 6px; }
   .row .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -56,6 +56,14 @@
   .pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .25; } }
   .empty { color: var(--muted); font-style: italic; }
+  #silent { padding: 12px 24px; background: var(--bad-bg); color: var(--bad); font-size: 16px; font-weight: 600; }
+  body.silent main { opacity: .45; }          /* what is still there is from before */
+  body.silent .pulse { animation: none; }
+  .trouble { color: var(--bad); font-size: 13px; margin-bottom: 8px; }
+  #run-state { font-size: 22px; font-weight: 600; }
+  #run-last { margin-top: 2px; font-size: 15px; }
+  #run-questions h3 { margin: 12px 0 0; font-size: 18px; color: var(--warn); }
+  #run-questions ul { margin: 4px 0 0; padding-left: 20px; font-size: 15px; }
   .need { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; }
   .need.bad { border-color: var(--bad); }
   .need .fix { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
@@ -115,7 +123,15 @@
   <span class="chip" id="lock">lock</span>
   <span class="muted" id="updated" style="margin-left:auto;font-size:12px"></span>
 </header>
+<div id="silent" role="alert" hidden></div>
 <main>
+  <section class="card" id="run-box">
+    <div id="alerts"></div>
+    <div id="run-state" hidden></div>
+    <div id="run-last" hidden></div>
+    <div id="run-questions"></div>
+    <div class="muted" id="day" style="margin-top:8px"></div>
+  </section>
   <section id="running-box" hidden>
     <h2>Running now</h2>
     <div id="running"></div>
@@ -128,7 +144,7 @@
     <h2>Dialogue <span class="muted" style="font-weight:400">· written as text in each mod's <code>dialogue/</code> folder</span></h2>
     <div class="dlg-mods" id="dialogue"></div>
   </section>
-  <section>
+  <section id="mods-box">
     <h2>Mods <span class="muted" id="mods-note" style="font-weight:400"></span></h2>
     <div class="mods" id="mods"><div class="empty">Reading the mods…</div></div>
   </section>
@@ -180,6 +196,41 @@ function minutes(seconds) {
   return seconds < 90 ? seconds + " s" : Math.round(seconds / 60) + " min";
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "2026-12-20 14:02:00" -> "14:02", or "20 Dec 14:02" when that was another day
+function clock(text) {
+  const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/.exec(text || "");
+  if (!m) return "?";
+  const day = new Date(+m[1], m[2] - 1, +m[3]).toDateString();
+  return (day === new Date().toDateString() ? "" : +m[3] + " " + MONTHS[m[2] - 1] + " ") + m[4];
+}
+
+// A run nobody is watching: its work log, what could stop it, and the last 24 hours.
+const RUN_LOOK = { going: "ok", late: "warn", silent: "bad", unknown: "warn", none: "muted" };
+function drawRun(d) {
+  const run = d.run, state = document.getElementById("run-state"), last = document.getElementById("run-last");
+  document.getElementById("alerts").replaceChildren(
+    ...(d.alerts || []).map(a => el("div", "need " + (a.level === "bad" ? "bad" : ""), a.text)));
+  state.hidden = !run;
+  last.hidden = !run || !run.last;
+  const asked = run ? run.questions : [];
+  if (run) {
+    state.textContent = run.text;
+    state.className = RUN_LOOK[run.state] || "";
+    last.textContent = run.last;
+  }
+  const box = document.getElementById("run-questions");
+  box.replaceChildren();
+  if (asked.length) {
+    const list = el("ul");
+    list.append(...asked.map(q => el("li", null, q)));
+    box.append(el("h3", null, asked.length + (asked.length === 1 ? " question waits" : " questions wait") + " for you"), list);
+  }
+  const day = document.getElementById("day");
+  day.textContent = d.day ? d.day.text : "";
+  day.className = d.day && d.day.crashes ? "warn" : "muted";
+}
+
 async function showRun(id, row) {
   picked = id;
   document.querySelectorAll(".row").forEach(r => r.classList.toggle("picked", r === row));
@@ -204,6 +255,7 @@ function drawLive(d) {
   lc.classList.toggle("on", lock.state === "held");
   lc.classList.toggle("look", lock.state === "stale" || lock.state === "unknown");
   document.getElementById("updated").textContent = "kit " + d.kit + " · updated " + new Date().toLocaleTimeString();
+  drawRun(d);
 
   const box = document.getElementById("running-box"), running = document.getElementById("running");
   running.replaceChildren();
@@ -222,7 +274,7 @@ function drawLive(d) {
   else if (d.journal.length === 0) j.append(el("div", "empty", "No runs yet."));
   for (const e of d.journal) {
     const row = el("div", "row" + (e.id === picked ? " picked" : ""));
-    row.append(el("span", "muted", (e.started || "").slice(11, 16)), el("span", "what", e.what), exitBadge(e.exit));
+    row.append(el("span", "muted", clock(e.started)), el("span", "what", e.what), exitBadge(e.exit));
     if (e.summary) row.append(el("span", "sum", e.summary));
     row.title = (e.started || "") + " · " + e.seconds + " s · " + e.id;
     row.addEventListener("click", () => showRun(e.id, row));
@@ -240,7 +292,7 @@ function drawLive(d) {
     box2.append(el("div", "empty", "No Papyrus log yet. Turn logging on (py mpm.py papyrus-log on), then start the game."));
   } else {
     note.textContent = "· log written " + p.written + " · " + p.errors + " error(s), " + p.warnings + " warning(s)"
-      + (p.scripts_known ? "" : " · plugin names only (set mods_repo)");
+      + (p.old ? " · an old log, not from this session" : "") + (p.scripts_known ? "" : " · plugin names only (set mods_repo)");
     if (p.entries.length === 0) box2.append(el("div", "empty", "Nothing from our mods in this log."));
     for (const e of p.entries) box2.append(el("div", "entry " + (e.kind || ""), e.lines.join("\n")));
   }
@@ -368,12 +420,12 @@ const openTopics = new Set();
 let shownDialogue = "";
 
 function drawDialogue(mods) {
+  document.getElementById("dialogue-box").hidden = mods.length === 0;    // also when unchanged: sayIn may have shown it
   const now = JSON.stringify(mods);
   if (now === shownDialogue) return;
   shownDialogue = now;
   const box = document.getElementById("dialogue");
   box.replaceChildren();
-  document.getElementById("dialogue-box").hidden = mods.length === 0;
   for (const m of mods) {
     const c = el("div", "card");
     const top = el("div", "test-head");
@@ -389,7 +441,7 @@ function drawDialogue(mods) {
                      + (n.ai ? ", " + n.ai + " for an AI voice" : "") + (n.vanilla ? ", " + n.vanilla + " vanilla line(s)" : "")),
                   el("span", n.failed ? "bad" : n.tests && n.passed === n.tests ? "ok" : null,
                      n.tests + " test(s): " + n.passed + " passed, " + n.failed + " failed"
-                     + (m.test_run ? " (run " + m.test_run.slice(9, 11) + ":" + m.test_run.slice(11, 13) + ")" : "")));
+                     + (m.test_run ? " (run " + clock(m.test_run.replace(/^(....)(..)(..)-(..)(..).*/, "$1-$2-$3 $4:$5")) + ")" : "")));
     c.append(counts);
     for (const e of m.errors) c.append(el("div", "failure", e));
     for (const t of m.topics) {
@@ -568,20 +620,47 @@ function stayAtPart() {
   if (part) part.scrollIntoView({ block: "start" });
 }
 
-async function poll(path, draw, seconds) {
-  try {
-    const r = await fetch(path);
-    if (r.ok) { draw(await r.json()); stayAtPart(); }
-    else document.getElementById("updated").textContent = "the kit said: " + await r.text();
-  } catch (e) {
-    document.getElementById("updated").textContent = "mpm studio isn't answering (stopped?)";
-  }
-  setTimeout(() => poll(path, draw, seconds), seconds * 1000);
+// No live news: a red bar at the top, and the page dims, since all of it is from before.
+let lastNews = "";
+function sayLive(problem) {
+  const bar = document.getElementById("silent");
+  if (!problem) lastNews = new Date().toLocaleTimeString();
+  bar.hidden = !problem;
+  bar.textContent = problem ? "No news since " + (lastNews || "the page opened") + ": " + problem : "";
+  document.body.classList.toggle("silent", !!problem);
 }
-poll("/api/live", drawLive, 2);
-poll("/api/mods", d => drawMods(d.mods), 30);
-poll("/api/dialogue", d => drawDialogue(d.dialogue), 10);
-poll("/api/setup", drawSetup, 300);
+// The other parts say it themselves, above what they last showed.
+function sayIn(id) {
+  return problem => {
+    const box = document.getElementById(id);
+    box.querySelectorAll(":scope > .trouble").forEach(e => e.remove());
+    if (!problem) return;
+    box.hidden = false;
+    box.querySelector("h2").after(el("div", "trouble", "Can't be updated just now: " + problem));
+  };
+}
+
+async function poll(path, draw, seconds, say) {
+  let problem = "", answer = null;
+  try {
+    const r = await fetch(path, { signal: AbortSignal.timeout(Math.max(30, seconds) * 1000) });
+    if (r.ok) answer = await r.json();
+    else problem = "the kit said: " + await r.text();
+  } catch (e) {
+    problem = "mpm studio isn't answering (stopped?)";
+  }
+  try {
+    if (answer) { draw(answer); stayAtPart(); }
+  } catch (e) {
+    problem = "the page can't show it (" + e + ")";
+  }
+  say(problem);
+  setTimeout(() => poll(path, draw, seconds, say), seconds * 1000);
+}
+poll("/api/live", drawLive, 2, sayLive);
+poll("/api/mods", d => drawMods(d.mods), 30, sayIn("mods-box"));
+poll("/api/dialogue", d => drawDialogue(d.dialogue), 10, sayIn("dialogue-box"));
+poll("/api/setup", drawSetup, 300, sayIn("setup-box"));
 </script>
 </body>
 </html>

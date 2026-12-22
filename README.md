@@ -69,7 +69,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 ### 2. Every modding session
 
 1. Open MO2 with the **Mod Dev** profile.
-2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results, our Papyrus errors and who has the game/CK/xEdit lock.
+2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results, our Papyrus errors and who has the game/CK/xEdit lock. While a Claude session works on its own, it also shows in large letters how long ago that session wrote in its work log, and its questions for you ([how to set that up](docs/commands.md#a-run-nobody-is-watching)).
 3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. **Journal** opens the same page at its journal: the latest runs, and all one printed when you click it. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
 4. Work. Every `mpm` run is written down, so the Moth window, the studio and `py mpm.py journal` show what happened.
 

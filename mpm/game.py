@@ -356,7 +356,12 @@ def _quit(url: str, force: bool, say) -> None:
     if not gone and not why:
         why = f"the game is still running {STOP_SECONDS:.0f} s after it was asked to quit"
     if not gone and force:
-        for pid in game_pids():
+        try:
+            pids = game_pids()
+        except OSError as e:
+            raise Failed(f"{why}, and its process can't be stopped ({e}). The lock stays held. "
+                         "Try again, or close the game by hand.") from None
+        for pid in pids:
             kill(pid)
         say(f"{why[0].upper()}{why[1:]}: stopped {GAME_EXE} (--kill). A stopped game saves nothing.")
         gone = _wait_until_gone(STOP_SECONDS)

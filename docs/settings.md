@@ -9,7 +9,8 @@ Things that differ per PC never go in the repo. They're in `mpm.local.json` (nex
   "game_dir": "X:\\Steam\\steamapps\\common\\Skyrim Special Edition",
   "spriggit": "X:\\Modding\\Tools\\Spriggit\\Spriggit.CLI.exe",
   "private_words": ["your Windows user name", "your PC's name"],
-  "mods_repo": "X:\\Modding\\Repos\\moth-priest-mods"
+  "mods_repo": "X:\\Modding\\Repos\\moth-priest-mods",
+  "work_log": "X:\\Modding\\Plans\\work log.md"
 }
 ```
 
@@ -36,6 +37,7 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 | `screenshots` | where the game writes screenshots, if `test` can't tell from the profile's `Skyrim.ini` | `test` |
 | `journal`, `builds`, `backups` | other folders for these (default: in the kit's folder; `""` turns the journal off; `"builds": ""` also turns off the record of what MO2 and the repo both had, so `deploy`, `pull` and `ck-done` stop more often). **Every copy of the kit must have the same `builds`**: the record is only right when each deploy and pull is in it | all |
 | `corner` | the corner the Moth window opens in: `top-left` (default), `top-right`, `bottom-left`, `bottom-right` | `corner` |
+| `work_log` | the Markdown file in which a Claude session that works on its own for hours writes what it does: the Moth window and the studio show its last line and its questions (see [A run nobody is watching](commands.md#a-run-nobody-is-watching)) | `corner`, `studio` |
 | `lock_dir` | the folder of the lock that lets one game, CK or xEdit run at a time (default `%USERPROFILE%\.mpm-devkit\lock`; every clone of the kit on the PC must use the same one, and not one in AppData: the Claude app sees its own copy of that) | `lock`, `xedit` |
 | `kit_repo` | your clone of mpm-devkit, when the kit runs from a copy: `ready` then says whether the copy matches GitHub | `ready` |
 

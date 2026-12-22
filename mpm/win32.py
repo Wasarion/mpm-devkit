@@ -15,7 +15,8 @@ https://github.com/IronAdamant/AgentCreationKit):
     permission notice shall be included in all copies or substantial portions of the Software.
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
-Changes from theirs: no file-version reader, and process lists come from Windows' own `tasklist`.
+Changes from theirs: no file-version reader, process lists come from Windows' own `tasklist`, and
+hung() is ours.
 """
 import csv
 import ctypes
@@ -46,6 +47,7 @@ user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.GetWindowDC.argtypes = [wintypes.HWND]
 user32.GetWindowDC.restype = wintypes.HDC
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.IsHungAppWindow.argtypes = [wintypes.HWND]
 user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, ctypes.c_uint]
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -69,6 +71,7 @@ WM_CLOSE = 0x0010
 WM_GETTEXT, WM_GETTEXTLENGTH = 0x000D, 0x000E
 PW_RENDERFULLCONTENT = 0x2
 SYNCHRONIZE, PROCESS_TERMINATE = 0x00100000, 0x0001
+TASKLIST_SECONDS = 15       # tasklist answers in a tenth of a second; one this slow never will
 
 
 @dataclass
@@ -146,6 +149,20 @@ def process_windows(pid: int) -> list:
     return found
 
 
+def hung(pids: list) -> bool:
+    """Does Windows call a visible window of one of these processes "Not responding"? Asking Windows, not
+    the window: a program that hangs can't hold us up."""
+    found = []
+
+    def each(h, _):
+        if user32.IsWindowVisible(h) and _pid_of_window(h) in pids and user32.IsHungAppWindow(h):
+            found.append(h)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(each), 0)
+    return bool(found)
+
+
 def click(control: Control) -> None:
     """Press a button by sending it a message: no mouse, no focus needed."""
     user32.SendMessageW(control.hwnd, BM_CLICK, 0, 0)
@@ -218,9 +235,15 @@ def kill(pid: int) -> bool:
 
 
 def pids_of(exe_name: str) -> list:
-    """The process IDs of every running program with this exe name (e.g. 'SSEEdit.exe')."""
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
-                         capture_output=True, text=True,
-                         creationflags=subprocess.CREATE_NO_WINDOW).stdout   # no window flashing up
-    return [int(row[1]) for row in csv.reader(out.splitlines())
+    """The process IDs of every running program with this exe name (e.g. 'SSEEdit.exe').
+    OSError when Windows' tasklist fails or hangs: "can't tell" must never look like "not running"."""
+    try:
+        done = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
+                              capture_output=True, text=True, errors="replace", timeout=TASKLIST_SECONDS,
+                              creationflags=subprocess.CREATE_NO_WINDOW)     # no window flashing up
+    except subprocess.TimeoutExpired:
+        raise OSError(f"can't tell if {exe_name} is running: tasklist didn't answer in {TASKLIST_SECONDS} s") from None
+    if done.returncode:
+        raise OSError(f"can't tell if {exe_name} is running: tasklist said {(done.stderr or '').strip() or done.returncode}")
+    return [int(row[1]) for row in csv.reader(done.stdout.splitlines())
             if len(row) > 1 and row[0].lower() == exe_name.lower()]

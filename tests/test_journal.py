@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -98,6 +99,54 @@ class Recording(unittest.TestCase):
         write(os.path.join(folder, "runs", "broken.running"), "{not json")
         self.assertEqual([r["id"] for r in journal.running(folder, now=1060.0)], ["new"])
 
+    def test_a_run_that_was_killed_isnt_running(self):
+        # its process is gone, so it never took its mark away
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        for name, pid in (("killed", 111), ("going", 222)):
+            write(os.path.join(folder, "runs", name + ".running"),
+                  json.dumps({"id": name, "command": "ck", "args": {}, "started_at": 1000.0,
+                              "pid": pid, "pid_started": "5"}))
+        def alive(pid, started):
+            return (pid, started) == (222, "5")
+        self.assertEqual([r["id"] for r in journal.running(folder, now=1060.0, alive=alive)], ["going"])
+        # a run whose process still goes is shown however long it takes
+        self.assertEqual([r["id"] for r in journal.running(folder, now=1000.0 + 20 * 3600, alive=alive)], ["going"])
+
+    def test_the_mark_says_which_process_runs_it(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        seen = []
+
+        def look(args, cfg):
+            seen.extend(journal.running(folder))        # with the real check: this process, which runs
+            return 0
+        run_cli(folder, ["check", "a"], types.SimpleNamespace(
+            NAME="check", HELP="", add_arguments=lambda p: p.add_argument("mod"), run=look))
+        self.assertEqual([m["pid"] for m in seen], [os.getpid()])
+        self.assertNotIn("pid", entries(folder)[0])
+
+    def test_marks_that_make_no_sense_are_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        for name, text in (("a", "[]"), ("b", "7"), ("c", '{"started_at": "soon", "id": "c"}'), ("d", b"\xc3\n"),
+                           ("e", '{"started_at": 1000.0}')):
+            write(os.path.join(folder, "runs", name + ".running"), text)
+        self.assertEqual(journal.running(folder, now=1060.0), [])
+
+    def test_a_mark_someone_is_reading_is_taken_away_a_moment_later(self):
+        # On Windows a file that is open can't be removed, and the Moth window reads the marks.
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        real, tries = os.remove, []
+
+        def remove(path, *args, **kwargs):
+            tries.append(path)
+            if len(tries) < 3:
+                raise PermissionError(13, "in use", path)
+            real(path, *args, **kwargs)
+        with mock.patch.object(journal.os, "remove", side_effect=remove), mock.patch.object(journal, "MARK_WAITS", (0, 0, 0)):
+            _, _, err = run_cli(folder, ["check", "a"])
+        self.assertEqual(len(tries), 3)
+        self.assertEqual(err, "")
+        self.assertEqual(os.listdir(os.path.join(folder, "runs")), [entries(folder)[0]["id"] + ".txt"])
+
     def test_two_runs_in_the_same_second_get_their_own_ids(self):
         folder = tempfile.mkdtemp(prefix="mpm-journal-")
         run_cli(folder, ["check", "a"])
@@ -164,8 +213,64 @@ class Reading(unittest.TestCase):
             f.write("{not json\n")
         self.assertEqual(len(journal.read(folder)), 1)
 
+    def test_a_damaged_line_never_hides_the_rest(self):
+        # what a power cut leaves: half a letter, or JSON that isn't an entry
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        with open(os.path.join(folder, "journal.jsonl"), "ab") as f:
+            f.write(b'{"id": "x", "summary": "caf\xc3\n7\n["a"]\n')
+        run_cli(folder, ["check", "b"])
+        self.assertEqual([e["args"]["mod"] for e in journal.read(folder)], ["b", "a"])
+        self.assertEqual(journal.what_ran({"command": "check", "args": None}), "check")
+
+    def test_a_line_with_the_wrong_kind_of_values_is_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        [good] = journal.read(folder)
+        with open(os.path.join(folder, "journal.jsonl"), "a", encoding="utf-8") as f:
+            for wrong in ({"command": None}, {"command": 7}, {"exit": [1]}, {"exit": {}}, {"id": ["x"]}, {"summary": {"a": 1}}):
+                f.write(json.dumps(dict(good, **wrong)) + "\n")
+            f.write(json.dumps(dict(good, args={"mod": [1, None], "x": {"y": 2}})) + "\n")
+        self.assertEqual([journal.what_ran(e) for e in journal.read(folder)], ["check 1 None", "check a"])
+        self.assertEqual(journal.what_ran({"command": None, "args": {"m": [1]}}), "? 1")
+
+    def test_a_mark_with_the_wrong_kind_of_values_is_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        os.makedirs(os.path.join(folder, "runs"))
+        for n, mark in enumerate(({"id": "a", "command": 7}, {"id": ["b"], "command": "check"}, {"id": "c", "command": "check"})):
+            with open(os.path.join(folder, "runs", f"{n}.running"), "w", encoding="utf-8") as f:
+                json.dump(dict(mark, started_at=time.time()), f)
+        self.assertEqual([m["id"] for m in journal.running(folder)], ["c"])
+
     def test_no_journal_yet(self):
         self.assertEqual(journal.read(tempfile.mkdtemp(prefix="mpm-journal-")), [])
+
+
+class Words(unittest.TestCase):
+    NOW = time.mktime((2026, 12, 23, 14, 0, 0, 0, 0, -1))
+
+    def test_a_time_of_another_day_says_the_day(self):
+        for text, said in (("2026-12-23 14:02:11", "14:02"), ("2026-12-20 14:02:11", "20 Dec 14:02"),
+                           ("2026-12-14 14:30", "14 Dec 14:30"), ("", "?"), (None, "?"), ("soon", "?")):
+            self.assertEqual(journal.clock(journal.moment(text), self.NOW), said, text)
+
+    def test_which_runs_crashed(self):
+        # a command that crashes, or meets a file it can't use: the kit catches both and ends with exit code 1
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+
+        def no_file(args, cfg):
+            raise PermissionError(13, "Access denied", "x.esp")
+        run_cli(folder, ["check", "a"], fake_command(crash=True))
+        run_cli(folder, ["check", "a"], types.SimpleNamespace(
+            NAME="check", HELP="", add_arguments=lambda p: p.add_argument("mod"), run=no_file))
+        run_cli(folder, ["check", "a"], fake_command(code=1))
+        self.assertEqual([journal.crashed(e) for e in entries(folder)], [True, True, False])
+        self.assertTrue(journal.crashed({"exit": "crash", "summary": "OSError"}))
+        self.assertFalse(journal.crashed({"exit": 1, "summary": "mpm find stopped: Broken pipe"}))   # | head
+        # the file for the details couldn't be written: then this is the last line
+        self.assertTrue(journal.crashed(
+            {"exit": 1, "summary": "mpm test stopped on an error the kit doesn't expect: ValueError: odd"}))
+        self.assertFalse(journal.crashed({"exit": 1, "summary": "mpm test stopped on the first failure"}))
 
 
 class Command(unittest.TestCase):

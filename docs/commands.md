@@ -75,23 +75,73 @@ py mpm.py corner --shortcut            # "Moth window" shortcuts on the Desktop 
 
 A small dark window, with the Moth Priest moth in its title bar, that stays on top in a corner of the screen, beside MO2, the CK and the browser, and shows at a glance:
 - a coloured dot and a headline: green "Ready to mod", yellow "Ready, with N thing(s) to look at", red "Not ready", purple "Running: ..." with the run's latest line;
+- in large letters, how a Claude session does that works on its own for hours or days ("Work log: last line 6 min ago"), and the questions it has for you: see [A run nobody is watching](#a-run-nobody-is-watching);
+- what could stop such a run: the game, the Creation Kit or xEdit not answering for 3 minutes ("Not responding"); a lock held for 10 minutes while its program is closed; less than 10 GB left on a drive the kit, the mods repo, MO2's mods, the game or your Windows user folder is on;
 - the `ready` checks that need a look, worst first;
-- the last run in the journal and what came of it;
+- the last run in the journal and what came of it, and the last 24 hours in one line: "Last 24 h: 214 runs · mpm test 12 ok, 5 failed · 1 crash (ck 11:52)", yellow when a run crashed;
 - the newest `test` run: "Tests: lamp-book 2/2 passed (21:30)", and the first test that failed with why. While `mpm test` runs, the line under the headline says which test and step it's on ("Test 1/2 'opens' · step 3/6: talk to {jonna}");
-- our Papyrus errors and warnings, with the latest one;
+- our Papyrus errors and warnings, with the latest one. A log from more than a day ago is only named ("an old one, 15 Dec 20:09"): its errors aren't counted;
 - which of our programs are open;
-- who has the [lock](#lock) for the game, the Creation Kit or xEdit: "Lock: free", or "Lock: dusk-wing session, for the game since 14:02" (purple). A lock its owner forgot says "(stale)" in yellow, and "· 1 waiting" when a session waits for its turn. The window only asks, as `lock status` does: it never takes or releases the lock;
+- who has the [lock](#lock) for the game, the Creation Kit or xEdit: "Lock: free", or "Lock: dusk-wing session, for the game since 14:02" (purple). A lock its owner forgot says "(stale)" in yellow (nothing else warns about it: the next `lock take` releases it by itself), and "· 1 waiting" when a session waits for its turn. The window only asks, as `lock status` does: it never takes or releases the lock;
 - a line you can click, "Quest doctor, snapshots ›": it opens the studio page at that part (`http://127.0.0.1:8471/#tools-box`), where you ask the [quest doctor](#quest-doctor) about a mod. When [snapshots](#snapshot) were taken, it says how many and the newest: "Quest doctor, snapshots (2, newest 'after' 14:30) ›".
 
-It asks for news every 2 seconds (the lock: every 5) and runs the `ready` checks every 2 minutes ("Check again" runs them at once). "Open studio" opens the full studio page (it starts one if none is open); "Journal" opens it at its journal (`http://127.0.0.1:8471/#journal-box`). "On top" can be switched off. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+Times from another day show the day ("20 Dec 14:02").
 
-It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead). It's never taller than the screen. Drag its bottom edge to make it shorter and it keeps that height (also in `builds\corner.json`). When what it shows doesn't fit, a scrollbar shows on the right (the mouse wheel scrolls too), and the buttons stay at the bottom, always in sight.
+It asks for news every 2 seconds (the lock and the open programs: every 5) and runs the `ready` checks every 2 minutes ("Check again" runs them at once). At the bottom it says when the last news came ("updated 14:02:11"). When none came for 30 seconds the headline turns red, "No news since 14:02": what's below it is from then. "Open studio" opens the full studio page (it starts one if none is open); "Journal" opens it at its journal (`http://127.0.0.1:8471/#journal-box`). "On top" can be switched off. "Check again" then only changes the line about the checks. It only reads, like `studio`, and isn't written in the journal. It's Python's own Tkinter: nothing to install.
+
+It opens in the top-left corner. To have another corner every time, put `"corner": "bottom-right"` (or `top-right`, `bottom-left`) in `mpm.local.json`. Drag it anywhere and it stays there, and opens there next time (the place is kept in `builds\corner.json`; if that place is off the screen now, say on a monitor that's unplugged, it opens in its corner instead). It's never taller than the screen. Drag its bottom edge to make it shorter and it keeps that height (also in `builds\corner.json`); while questions wait for you it grows as far as it needs to show them, and then goes back. A size Windows gives it, because you look through remote desktop or on another screen, isn't kept. When what it shows doesn't fit, a scrollbar shows on the right (the mouse wheel scrolls too), and the buttons stay at the bottom, always in sight.
 
 Only one is open at a time, for the whole session: starting it again (say, Claude runs `pyw mpm.py corner` when it's already open, or it's minimized) brings the open one to the front instead of opening a second. The open window listens on 127.0.0.1:8472 for that, on this PC only.
 
 `--shortcut` makes a **Moth window** shortcut, with the moth icon, on your Desktop and in the Start menu (right-click it there to pin it to the taskbar). The shortcut opens the window (or brings it forward) without a console; `--shortcut` itself doesn't open the window. The shortcuts start this kit's `mpm.py` with Python's `pythonw.exe`; the icon is `builds\moth.ico`, made from the moth pictures. Windows makes the shortcuts, through PowerShell (nothing to install). It makes the missing shortcuts and keeps the ones there as they are (it says which); `--force` replaces those too. Run it from the kit you use, the copy with your `mpm.local.json`: the shortcuts start the copy they were made from (from a copy that isn't set up, it says so). Windows only.
 
 Started without a console (`pyw`, or the shortcut), the kit can't print anything you'd see. So when a command refuses or fails then, it shows why in a message box ("mpm corner: didn't work"). Only a wrong path to `mpm.py` stays silent, because then Python stops before the kit runs. Use the full path (e.g. `pyw X:\Modding\Tools\mpm\mpm.py corner`) or the shortcut.
+
+### A run nobody is watching
+
+When a Claude session works on its own for hours or days, it writes what it does in a Markdown file, its work log. Say where that file is in `mpm.local.json`:
+
+```json
+"work_log": "X:/Plans/work log.md"
+```
+
+Start the Moth window (and the studio) again after that. Both then show the log's last line, how long ago that line was written, and the questions in it. They only read it. The file has these two headings (capitals or not):
+
+```
+## QUESTIONS for the author
+
+- May the bar be bronze?
+
+## Log
+
+- 23 Dec 11:02: START. Hall 4 first.
+- 23 Dec 11:40: Hall 4 is placed. Next: its lights.
+```
+
+- **Log**: one list item per line, the newest last. One of these words, in capitals, as the first word after the date and time (with or without a colon) says how the run goes:
+
+  | Word | What it says |
+  |---|---|
+  | `START` | a run begins |
+  | `HANDOVER` | a session ends, but the run goes on: the clock keeps counting until the next line |
+  | `TAKEOVER` | another session goes on with it |
+  | `END` or `FINISHED` | the run is over |
+
+- **QUESTIONS**: one list item per question; text outside the list isn't shown. "(none yet)", "N/A" and the like aren't questions. Tick a question (`- [x]`) or cross it out (`~~...~~`) and it's gone from the windows.
+
+HTML comments (`<!-- ... -->`) and blocks of code between two ` ``` ` lines are skipped.
+
+| The window says | Colour | When |
+|---|---|---|
+| Work log: last line 6 min ago | green | a run is going on, and its last line is at most 45 minutes old |
+| Work log: quiet for 52 min | yellow | no new line for more than 45 minutes: it may be stuck |
+| Work log: quiet for 1 h 40 min | red | no new line for more than 90 minutes: it probably is |
+| No run going on (last line 22 Dec 16:03) | grey, small | the log has no `START`, or an `END` after it, or no new line for 24 hours |
+| Work log: it can't be read | yellow | the file isn't there, or can't be opened |
+
+Only a new last line counts, not any change of the file: when you tick a question, a run that died stays red. (Just after the window was started, only the file's date is known.) A log that isn't in use never turns red. But a run that died also turns grey after 24 hours: the time of the last line shows it. **Without a `START` line (or `TAKEOVER`, `HANDOVER`) there's no warning at all**, so whoever starts a run writes one first. Questions are always yellow, also when no run is going on.
+
+Without `"work_log"`, these lines aren't there.
 
 ## `studio`
 
@@ -102,6 +152,7 @@ py mpm.py studio --port 8480
 ```
 
 A page that shows what's going on while we make a mod, updated every 2 seconds:
+- at the top, [a run nobody is watching](#a-run-nobody-is-watching): the work log's last line, all its questions, what could stop the run, and the last 24 hours in one line;
 - which of our programs are open (the game, MO2, the Creation Kit, xEdit) and whether Papyrus logging is on;
 - who has the [lock](#lock) for the game, the Creation Kit or xEdit, at the top next to the programs: "lock: free", or "lock: dusk-wing session, for the game since 14:02" (the day too when that wasn't today). Hold the mouse over it for more: when it was last active, why it isn't stale, who waits. A lock its owner forgot turns yellow and says "(stale)", and the hint gives the command that releases it (`py mpm.py lock release-stale`). The page only asks, as `lock status` does, every 5 seconds: it never takes or releases the lock;
 - a run that's going right now (a long xEdit or voice run), with its output as it's printed;
@@ -115,7 +166,7 @@ A page that shows what's going on while we make a mod, updated every 2 seconds:
   - **Snapshots**: the [snapshots](#snapshot) you took with `snapshot take` (the files in `builds\snapshots`), newest first, each with when it was taken, and the two commands (take one, compare two). Taking one stays a command: it needs a name and the quests to read.
 - **Setup**: what `mpm doctor` finds on this PC (every 5 minutes): the things missing first, each with what it's for and the fix, which commands can run, and everything doctor looked at.
 
-It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). If the port is in use (another studio open), it says so and stops.
+It's served by Python itself (no installs, no internet), only on this PC (`127.0.0.1`: nothing on the network can open it), and it only reads: it never changes a file or starts a program, and refuses anything but reading. It isn't written in the journal (it runs for hours and only watches). It answers only to its own address (`127.0.0.1` or `localhost`), so a website open in your browser can't read it. When it stops answering, a red bar at the top says since when, and the page dims; a part that can't be updated says so itself. If the port is in use (another studio open), it says so and stops.
 
 ## `journal`
 
@@ -125,7 +176,7 @@ py mpm.py journal -n 50
 py mpm.py journal --run <id>     # everything that run printed
 ```
 
-Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, with what, its exit code, how long, the last line it printed) and its whole output in `journal\runs\<id>.txt`. So you, I and a Claude session that wasn't there can all see what ran and what came of it, without the chat. While a run is going, its output is already in its file, and a mark `journal\runs\<id>.running` says it's going (taken away when it ends), so `mpm studio` can show it live.
+Every mpm run is written down: one line in `journal\journal.jsonl` (what ran, with what, its exit code, how long, the last line it printed) and its whole output in `journal\runs\<id>.txt`. So you, I and a Claude session that wasn't there can all see what ran and what came of it, without the chat. While a run is going, its output is already in its file, and a mark `journal\runs\<id>.running` says it's going (taken away when it ends), so `mpm studio` can show it live. A run that was killed can't take its mark away, so the mark also names the run's process: once that has gone, the run no longer shows as running.
 
 The journal is on where the kit is set up on a PC (it has `mpm.local.json`): in a `journal` folder next to `mpm.py`. `"journal"` in `mpm.local.json` puts it elsewhere, and `"journal": ""` turns it off. It's never in the repo (git ignores it), so the paths in it stay on your PC. Reading the journal isn't written in it, and a journal that can't be written never stops a command.
 

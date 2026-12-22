@@ -45,6 +45,12 @@ class Alerts(unittest.TestCase):
         w.alerts(0, pc(ck=True, hung=["ck"]), None)
         self.assertEqual(w.alerts(3600, pc(ck=True, hung=["ck"]), None), [])
 
+    def test_a_page_in_a_hidden_tab_asks_once_a_minute(self):
+        w = a_watch()
+        for minute in range(5):
+            found = w.alerts(minute * 61, pc(ck=True, hung=["ck"]), None)
+        self.assertEqual([a["text"] for a in found], ["The Creation Kit hasn't answered for 4 min"])
+
     def test_a_lock_held_with_its_program_closed(self):
         w = a_watch()
         self.assertEqual(after(w, 5, pc(), HELD), [])               # it was taken just now, the game comes next
@@ -53,6 +59,11 @@ class Alerts(unittest.TestCase):
         self.assertEqual(alert["level"], "warn")
         self.assertEqual(alert["text"], "hall session has had the lock for the game for 11 min with the game closed")
         self.assertEqual(w.alerts(670, pc(), {"state": "free"}), [])
+
+    def test_a_stale_lock_stops_nobody(self):
+        w = a_watch()
+        after(w, 11, pc(), HELD)
+        self.assertEqual(w.alerts(670, pc(), dict(HELD, state="stale")), [])    # the next `lock take` releases it
 
     def test_another_owner_starts_the_count_again(self):
         w = a_watch()

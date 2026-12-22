@@ -84,7 +84,7 @@ def crashed(entry: dict) -> bool:
     exit code is 1 and the last line says so. ("Broken pipe" is only `mpm ... | head`.)"""
     summary = str(entry.get("summary") or "")
     return entry.get("exit") == "crash" or summary.startswith("the details (send them with a bug report)") or (
-        re.match(r"mpm \S+ stopped: ", summary) is not None and not summary.endswith("Broken pipe"))
+        re.match(r"mpm \S+ stopped( on an error the kit doesn't expect)?: ", summary) is not None and not summary.endswith("Broken pipe"))
 
 
 def moment(text):
@@ -127,7 +127,8 @@ def _short(value: str) -> str:
 def what_ran(entry: dict) -> str:
     """e.g. "release duskwing-moth --check": the command, its text values (a folder by its name)
     and its switches that were on. The full values stay in the entry's "args"."""
-    words = [entry.get("command", "?")]
+    command = entry.get("command")
+    words = [command if isinstance(command, str) else "?"]
     args = entry.get("args")
     for key, value in args.items() if isinstance(args, dict) else ():
         if value is True:
@@ -135,7 +136,7 @@ def what_ran(entry: dict) -> str:
         elif isinstance(value, str):
             words.append(_short(value))
         elif isinstance(value, list):
-            words += value
+            words += map(str, value)
     return " ".join(words)
 
 
@@ -216,6 +217,13 @@ def recorded(folder: str, command: str, args, run):
             _warn(folder, e)
 
 
+def _sound(entry) -> bool:
+    """Is this an entry (or a mark) as the kit writes them? One odd line must not stop all news."""
+    plain = ("id", "started", "seconds", "exit", "summary")
+    return (isinstance(entry, dict) and isinstance(entry.get("command"), str)
+            and not any(isinstance(entry.get(key), (list, dict)) for key in plain))
+
+
 def read(folder: str, limit=None) -> list:
     """The journal's entries, newest first. Damaged lines (a power cut leaves them) are skipped."""
     path = os.path.join(folder, INDEX)
@@ -228,7 +236,7 @@ def read(folder: str, limit=None) -> list:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(entry, dict):
+            if _sound(entry):
                 found.append(entry)
     found.reverse()
     return found[:limit] if limit else found
@@ -251,7 +259,7 @@ def running(folder: str, now=None, alive=None) -> list:
                     mark = json.load(f)
             except (OSError, ValueError):
                 continue
-            if not isinstance(mark, dict) or not mark.get("id") or not isinstance(mark.get("started_at"), (int, float)):
+            if not _sound(mark) or not mark.get("id") or not isinstance(mark.get("started_at"), (int, float)):
                 continue
             if isinstance(mark.get("pid"), int):
                 going = alive(mark["pid"], mark.get("pid_started"))

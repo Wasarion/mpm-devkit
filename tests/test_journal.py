@@ -223,6 +223,25 @@ class Reading(unittest.TestCase):
         self.assertEqual([e["args"]["mod"] for e in journal.read(folder)], ["b", "a"])
         self.assertEqual(journal.what_ran({"command": "check", "args": None}), "check")
 
+    def test_a_line_with_the_wrong_kind_of_values_is_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        run_cli(folder, ["check", "a"])
+        [good] = journal.read(folder)
+        with open(os.path.join(folder, "journal.jsonl"), "a", encoding="utf-8") as f:
+            for wrong in ({"command": None}, {"command": 7}, {"exit": [1]}, {"exit": {}}, {"id": ["x"]}, {"summary": {"a": 1}}):
+                f.write(json.dumps(dict(good, **wrong)) + "\n")
+            f.write(json.dumps(dict(good, args={"mod": [1, None], "x": {"y": 2}})) + "\n")
+        self.assertEqual([journal.what_ran(e) for e in journal.read(folder)], ["check 1 None", "check a"])
+        self.assertEqual(journal.what_ran({"command": None, "args": {"m": [1]}}), "? 1")
+
+    def test_a_mark_with_the_wrong_kind_of_values_is_skipped(self):
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+        os.makedirs(os.path.join(folder, "runs"))
+        for n, mark in enumerate(({"id": "a", "command": 7}, {"id": ["b"], "command": "check"}, {"id": "c", "command": "check"})):
+            with open(os.path.join(folder, "runs", f"{n}.running"), "w", encoding="utf-8") as f:
+                json.dump(dict(mark, started_at=time.time()), f)
+        self.assertEqual([m["id"] for m in journal.running(folder)], ["c"])
+
     def test_no_journal_yet(self):
         self.assertEqual(journal.read(tempfile.mkdtemp(prefix="mpm-journal-")), [])
 
@@ -248,6 +267,10 @@ class Words(unittest.TestCase):
         self.assertEqual([journal.crashed(e) for e in entries(folder)], [True, True, False])
         self.assertTrue(journal.crashed({"exit": "crash", "summary": "OSError"}))
         self.assertFalse(journal.crashed({"exit": 1, "summary": "mpm find stopped: Broken pipe"}))   # | head
+        # the file for the details couldn't be written: then this is the last line
+        self.assertTrue(journal.crashed(
+            {"exit": 1, "summary": "mpm test stopped on an error the kit doesn't expect: ValueError: odd"}))
+        self.assertFalse(journal.crashed({"exit": 1, "summary": "mpm test stopped on the first failure"}))
 
 
 class Command(unittest.TestCase):

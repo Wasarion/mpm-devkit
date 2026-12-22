@@ -13,7 +13,8 @@ import shutil
 
 HUNG_MINUTES = 3
 LOCK_MINUTES = 10
-GAP_SECONDS = 60            # nobody looked for this long (the page was closed, the PC slept): count from the start
+GAP_SECONDS = 150           # nobody looked for this long (the page was closed, the PC slept): count from the
+                            # start. More than two minutes, since a page in a hidden tab asks once a minute
 LOW_GB, OUT_GB = 10, 2      # worth a look; about to go wrong
 NAMES = {"game": "The game", "ck": "The Creation Kit", "xedit": "xEdit"}
 
@@ -43,6 +44,7 @@ class Watch:
             minutes = self._minutes(("hung", kind), kind in pc.get("hung", ()), now)
             if minutes >= HUNG_MINUTES:
                 found.append({"level": "warn", "text": f"{name} hasn't answered for {minutes:.0f} min"})
+        # a stale lock isn't warned about: the next `lock take` releases it by itself, so it stops nobody
         held = lock if lock and lock.get("state") == "held" else {}
         kind = held.get("runs")
         unused = ("unused", held.get("owner"), kind)

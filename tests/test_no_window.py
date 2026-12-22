@@ -4,6 +4,7 @@ And none may hang it, or say "not running" when it couldn't tell."""
 import os
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -33,6 +34,17 @@ class NoWindow(unittest.TestCase):
         with mock.patch.object(release.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)) as run:
             self.assertIsNone(release.run_git(".", "fetch"))
         self.assertEqual(run.call_args.kwargs["timeout"], release.GIT_SECONDS)
+
+    def test_also_when_it_started_a_program_that_goes_on(self):
+        # git's own child keeps git's output open after git was stopped: waiting for its end took as long as the child
+        started = time.monotonic()
+        with mock.patch.object(release, "GIT_SECONDS", 0.5):
+            self.assertIsNone(release.run_git(".", "-c", "alias.wait=!sleep 5", "wait"))
+        self.assertLess(time.monotonic() - started, 4)
+
+    def test_gits_answer(self):
+        self.assertTrue(release.run_git(".", "--version").startswith(b"git version"))
+        self.assertIsNone(release.run_git(".", "no-such-command"))
 
     @unittest.skipUnless(os.name == "nt", "tasklist is Windows only")
     def test_tasklist_starts_without_a_window(self):

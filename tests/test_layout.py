@@ -321,6 +321,19 @@ class CheckAndPictureCommands(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("line 4", said)
 
+    def test_place_counts_only_the_numbers_the_ck_can_give(self):
+        """It numbers from the newest record on; layout write fills the gaps too."""
+        write(os.path.join(self.repo, "test", "mod", "Moth Priest - Test.esp"),
+              plugin(light=True, own_ids=(0x001, 0xFFF), next_id=0x1000, version=1.71))
+        piece = "entry DweHallBg1way01 at 0, 0, 0\n"
+        code, said = self.run_layout(piece, "check")
+        self.assertEqual(code, 0, said)
+        self.assertIn("4093 new records fit", said)      # 0x002 to 0xFFE; 0x000 is never used
+        code, said = self.run_layout(piece, "place")
+        self.assertEqual(code, 2, said)
+        self.assertIn("only 0 new records fit", said)
+        self.assertIn("layout write", said)
+
     def test_a_broken_plugin_is_refused_not_a_crash(self):
         write(os.path.join(self.repo, "test", "mod", "Moth Priest - Test.esp"), b"not a plugin")
         code, said = self.run_layout("entry DweHallBg1way01 at 0, 0, 0\n", "check")

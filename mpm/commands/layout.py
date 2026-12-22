@@ -144,7 +144,8 @@ def room_of(cfg, name: str):
     if not info.light:
         return None, f"{name} isn't a light plugin: no limit but the budget"
     used, most, fit, free = plugin.light_room(info)
-    return fit, f"{name}: {used} of {most} records used, {fit} new records fit"
+    return free, (f"{name}: {used} of {most} records used, {free} new records fit"
+                  + (f" ({fit} from the CK before its compact() is needed)" if fit < free else ""))
 
 
 def _read_layout(path: str):

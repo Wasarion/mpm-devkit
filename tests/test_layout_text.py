@@ -83,7 +83,7 @@ class Reading(unittest.TestCase):
 
 class Writing(unittest.TestCase):
     def changed(self, *steps, forms=None):
-        return layout_text.changed(CELL, NAME, steps, forms or {"DweHallBg1way01": HALL, "Lamp": "0879AC:Skyrim.esm"}, 0x806)
+        return layout_text.changed(CELL, NAME, steps, forms or {"DweHallBg1way01": HALL, "Lamp": "0879AC:Skyrim.esm"}, range(0x806, 0x1000))
 
     def test_a_new_piece_is_added_after_the_others(self):
         text, added = self.changed(Step("place", "MPM_T_new", "DweHallBg1way01", (10, -20.5, 0), 90))
@@ -130,6 +130,11 @@ MajorFlags:
         lamp = by_name(text)["MPM_T_lamp"]
         self.assertEqual((lamp.base, lamp.light, lamp.form), (HALL, None, f"000804:{NAME}"))    # the lamp's light goes with it
 
+    def test_no_number_left(self):
+        with self.assertRaisesRegex(layout_text.CantWrite, "MPM_T_b: a light plugin has at most 4096"):
+            layout_text.changed(CELL, NAME, [Step("place", f"MPM_T_{n}", "Lamp", (0, 0, 0), 0) for n in "ab"],
+                                {"Lamp": HALL}, [0xFFF])
+
     def test_a_piece_moved_to_the_middle(self):
         text, _ = self.changed(Step("move", "MPM_T_hall", "DweHallBg1way01", (0, 0, 0), 0))
         hall = by_name(text)["MPM_T_hall"]
@@ -138,7 +143,7 @@ MajorFlags:
     def test_a_cell_with_nothing_in_it_is_refused(self):
         with self.assertRaises(layout_text.CantWrite):
             layout_text.changed("FormKey: 000801:x.esp\nEditorID: TestCell\n", NAME,
-                                [Step("place", "a", "Lamp", (0, 0, 0), 0)], {"Lamp": HALL}, 0x800)
+                                [Step("place", "a", "Lamp", (0, 0, 0), 0)], {"Lamp": HALL}, [0x800])
 
 
 class Lines(unittest.TestCase):
@@ -285,7 +290,7 @@ class Command(unittest.TestCase):
         code, said = self.run_write("--apply")
         self.assertEqual(code, 0, said)
         info = plugin_file.read(self.bytes(self.plugin))
-        self.assertEqual((sorted(info.own_ids), info.next_id), ([0x801, 0x802, 0x803, 0x804, 0x805, 0x806], 0x807))
+        self.assertEqual((sorted(info.own_ids), info.next_id), ([0x001, 0x801, 0x802, 0x803, 0x804, 0x805], 0x806))      # the lowest free number
         self.assertEqual(self.bytes(self.wip), self.bytes(self.plugin))
         with open(self.cell, encoding="utf-8") as f:
             self.assertAlmostEqual(by_name(f.read())["MPM_T_more"].tilt[0], 5, 3)

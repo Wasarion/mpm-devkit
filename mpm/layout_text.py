@@ -128,17 +128,20 @@ def _moved(block: list, step, forms: dict) -> list:
     return block[:at] + light + _own_lines(step) + block[after:]
 
 
-def changed(text: str, plugin: str, steps, forms: dict, first_id: int) -> tuple:
+def changed(text: str, plugin: str, steps, forms: dict, free_ids) -> tuple:
     """(the cell's new text, [object ID of each new piece]). steps: layout_place.Step, their light the difference
-    from the base light; forms: base editor ID -> form ID; first_id: the first free object ID."""
-    lines, added, new = text.splitlines(), [], []
+    from the base light; forms: base editor ID -> form ID; free_ids: free object IDs, one after the other."""
+    lines, added, new, free_ids = text.splitlines(), [], [], iter(free_ids)
     where = {}
     for a, b in _blocks(lines):
         where.setdefault(records._value(lines[a:b], "EditorID").lower(), (a, b))
     moves = []
     for step in steps:
         if step.do == "place":
-            added.append(f"{first_id + len(added):06X}")
+            number_of_it = next(free_ids, None)
+            if number_of_it is None:
+                raise CantWrite(f"no number is left for {step.edid}: a light plugin has at most 4096 records")
+            added.append(f"{number_of_it:06X}")
             new += ["- MutagenObjectType: PlacedObject", f"  FormKey: {added[-1]}:{plugin}", f"  EditorID: {step.edid}",
                     f"  Base: {forms[step.base]}", *(_light_lines(step.light) if step.light is not None else []), *_own_lines(step)]
         elif step.do in ("move", "swap"):

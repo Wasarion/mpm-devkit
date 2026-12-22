@@ -47,7 +47,7 @@ def build(exe: str, path: str, cell: str, prefix: str, spots: list, forms: dict,
     todo = [s for s in layout_place.steps(spots, prefix, layout_text.standing(text), lights, forms)[0] if s.do != "keep"]
     if not todo:
         return "", before, []
-    new, added = layout_text.changed(text.replace("\r\n", "\n"), name, todo, forms, plugin.wanted_next_id(old))
+    new, added = layout_text.changed(text.replace("\r\n", "\n"), name, todo, forms, plugin.free_ids(old))
     with open(file, "w", encoding="utf-8", newline="") as f:
         f.write(new.replace("\n", "\r\n") if "\r\n" in text else new)
     os.makedirs(os.path.dirname(made), exist_ok=True)

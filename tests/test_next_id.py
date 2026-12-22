@@ -44,6 +44,16 @@ class SetTheBytes(unittest.TestCase):
         old = plugin(own_ids=(0x800,), next_id=0x0100350B)
         self.assertEqual(plugin_reader.read(plugin_reader.with_next_id(old, 0x801)).next_id, 0x01000801)
 
+    def test_free_numbers_as_compact_gives_them(self):
+        """In the CK, 22 Dec: two new records got 0x443 and 0x444, the lowest free ones; those inside the range stayed."""
+        info = plugin_reader.read(plugin(light=True, own_ids=(0x001, 0x002, 0x005, 0xFFF), next_id=0x1000, version=1.71))
+        free = list(plugin_reader.free_ids(info))
+        self.assertEqual((free[:3], len(free)), ([0x003, 0x004, 0x006], 4091))      # all but 0 and the four used
+        old = plugin_reader.read(plugin(light=True, own_ids=(0x801,), next_id=0x802))
+        self.assertEqual(next(plugin_reader.free_ids(old)), 0x800)
+        full = plugin_reader.read(plugin(own_ids=(0x800, 0xFFF), next_id=0x1000))       # not light: after the newest
+        self.assertEqual(next(plugin_reader.free_ids(full)), 0x1000)
+
     def test_how_much_room_a_light_plugin_has_left(self):
         # Part H builds a whole ruin: each placed piece is a record, and a light plugin holds 4096 at most
         room = plugin_reader.light_room

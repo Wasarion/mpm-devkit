@@ -453,7 +453,7 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 - It refuses things from a plugin that isn't a master of ours (a Dawnguard thing needs Dawnguard.esm as master).
 - It never writes people or creatures: place those in the CK. The first thing in an empty cell must come from the CK too.
 - Afterwards open the cell in the CK, look at it, and make the navmesh there: a navmesh doesn't know about things written after it.
-- A light plugin runs out of record numbers quickly: `check` counts them. *Compact Active File Form IDs* in the CK frees the gaps.
+- New records get the lowest free numbers of a light plugin, as the CK's own *Compact Active File Form IDs* gives them. So the numbers after the newest record stay free for the CK, which hands out only those. (Compact moves records from outside the light range into the gaps; it doesn't move one that is inside.)
 
 `furnish` copies the things of a vanilla room. The room is the layout's pieces with one name and a number (`--room no`: no1, no2 ...). Without `--from` it lists the vanilla rooms built like it, best first: how many pieces are the same kind and stand alike, how many places are filled by any piece of the same set, and how many things stand there. A room in `Tamriel` is one outside, like a ruin's tower. With `--from N` it shows the layout lines for the things of the Nth room, moved and turned to ours, with tilt, scale and each light's own radius and fade; `--apply` adds them to the layout file, named `no_01`, `no_02` ... Then `check` and `write` (or `place`).
 

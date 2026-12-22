@@ -99,11 +99,13 @@ def _own_lines(step) -> list:
     return lines + (["  Placement:"] + place if place else ["  Placement: {}"])
 
 
-def _light_lines(light) -> list:
-    lines = [f"  Radius: {number(light[0])}", "  LightData:"]
-    if number(light[1]) != "0":
-        lines.append(f"    FadeOffset: {number(light[1])}")
-    return lines + ["    ShadowDepthBias: 1"]
+def _light_lines(light, old=()) -> list:
+    """The lines of a light's own radius and fade. old: the lines inside its LightData so far, whose rest is kept."""
+    fade = [f"    FadeOffset: {number(light[1])}"] if number(light[1]) != "0" else []
+    rest = [line for line in old if not line.startswith("    FadeOffset:")]
+    at = next((i for i, line in enumerate(rest) if line.startswith("    ShadowDepthBias:")), len(rest))
+    bias = [] if at < len(rest) else ["    ShadowDepthBias: 1"]
+    return [f"  Radius: {number(light[0])}", "  LightData:", *rest[:at], *fade, *rest[at:], *bias]
 
 
 def _without(block: list, key: str) -> list:
@@ -111,21 +113,19 @@ def _without(block: list, key: str) -> list:
     return block if at is None else block[:at] + block[records._block_end(block, at):]
 
 
-def _moved(block: list, step) -> list:
+def _moved(block: list, step, forms: dict) -> list:
+    light = []
+    if step.do == "swap":       # another object under the same name: the old one's light goes with it
+        block = [f"  Base: {forms[step.base]}" if line.startswith("  Base:") else line for line in block]
+        block = _without(_without(block, "Radius"), "LightData")
     if step.light is not None:
         old = next((i for i, line in enumerate(block) if line.startswith("  LightData:")), None)
-        kept = [line for line in block[old + 1:records._block_end(block, old)]
-                if not line.startswith(("    FadeOffset:", "    ShadowDepthBias:"))] if old is not None else []
-        head, tail = _light_lines(step.light)[:2], _light_lines(step.light)[2:]
+        light = _light_lines(step.light, block[old + 1:records._block_end(block, old)] if old is not None else ())
         block = _without(_without(block, "Radius"), "LightData")
+    block = _without(block, "Scale")
     at = next((i for i, line in enumerate(block) if line.startswith("  Placement:")), len(block))
-    scale = next((i for i, line in enumerate(block) if line.startswith("  Scale:")), at)
-    new = (head + kept + tail if step.light is not None else []) + _own_lines(step)
-    if at < len(block):
-        block = block[:at] + new + block[records._block_end(block, at):]
-    else:
-        block = block + new
-    return block[:scale] + block[scale + 1:] if scale < at else block
+    after = records._block_end(block, at) if at < len(block) else at
+    return block[:at] + light + _own_lines(step) + block[after:]
 
 
 def changed(text: str, plugin: str, steps, forms: dict, first_id: int) -> tuple:
@@ -141,14 +141,14 @@ def changed(text: str, plugin: str, steps, forms: dict, first_id: int) -> tuple:
             added.append(f"{first_id + len(added):06X}")
             new += ["- MutagenObjectType: PlacedObject", f"  FormKey: {added[-1]}:{plugin}", f"  EditorID: {step.edid}",
                     f"  Base: {forms[step.base]}", *(_light_lines(step.light) if step.light is not None else []), *_own_lines(step)]
-        elif step.do == "move":
+        elif step.do in ("move", "swap"):
             moves.append((*where[step.edid.lower()], step))
     at = next((i for i, line in enumerate(lines) if line.rstrip() == "Temporary:"), None)
     if new and at is None:
         raise CantWrite("nothing stands in the cell yet: have the CK place its first piece (layout place)")
     end = records._block_end(lines, at) if at is not None else len(lines)
     for a, b, step in sorted(moves, key=lambda m: -m[0]):
-        block = _moved(lines[a:b], step)
+        block = _moved(lines[a:b], step, forms)
         end += (len(block) - (b - a)) if a < end else 0
         lines[a:b] = block
     lines[end:end] = new

@@ -35,7 +35,7 @@ import time
 from collections import namedtuple
 
 from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
-                records, spriggit)
+                records)
 from . import find
 
 NAME = "layout"
@@ -159,18 +159,18 @@ def _known(cfg, spots, with_bounds=False) -> Known:
         folders = {s.plugin: s.folder for s in sources}
         known = Known({}, {}, {}, set())
         for base in sorted({s.base for s in spots}):
-            found = index.by_edid(base)
-            known.forms[base] = found[0].form if found else ""
+            found = max(index.by_edid(base), key=lambda r: records.load_rank(r.plugin), default=None)    # as the game has it
+            known.forms[base] = found.form if found else ""
             if not found:
                 continue
-            if found[0].type in PEOPLE:
+            if found.type in PEOPLE:
                 known.people.add(base)
-            if with_bounds or found[0].type == "Lights":
-                lines = records.text_of(folders[found[0].plugin], found[0])
+            if with_bounds or found.type == "Lights":
+                lines = records.text_of(folders[found.plugin], found)
                 box = _bounds(lines)
                 if box:
                     known.bounds[base] = box
-                if found[0].type == "Lights":
+                if found.type == "Lights":
                     known.lights[base] = _light(lines)
         return known
     finally:
@@ -267,10 +267,10 @@ def _text_is_fresh(cfg, args, lay) -> None:
                               "first, so it knows what the CK placed (else every piece would be placed again)")
 
 
-def _to_do(lay, spots, standing, apply: bool, how: str, lights=None) -> tuple:
+def _to_do(lay, spots, standing, apply: bool, how: str, forms: dict, lights=None) -> tuple:
     """(the steps, those that change something). Says what is in the cell but not in the layout, and without --apply
     what each step would do."""
-    todo, extra = layout_place.steps(spots, lay.prefix, standing, lights)
+    todo, extra = layout_place.steps(spots, lay.prefix, standing, lights, forms)
     changes = [s for s in todo if s.do != "keep"]
     for name in extra:
         print(f"  {name} is in the cell but no longer in the layout: delete it by hand in the CK if it should go")
@@ -283,10 +283,13 @@ def _to_do(lay, spots, standing, apply: bool, how: str, lights=None) -> tuple:
 
 
 def _place(args, cfg) -> int:
-    lay, spots, _ = _checked(args, cfg)
+    lay, spots, known = _checked(args, cfg)
     if args.apply:
         _text_is_fresh(cfg, args, lay)
-    todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply has the Creation Kit do it.")
+    todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply has the Creation Kit do it.", known.forms)
+    for s in [s for s in changes if s.do == "swap"]:
+        print(f"  {s.edid} is made from another object than {s.base}: layout write changes that, or delete it in the CK first")
+        changes.remove(s)
     if any(s.light for s in spots):
         print("  note: the CK isn't told the lights' radius and fade here: layout write sets them, with the CK closed")
     if not args.apply:
@@ -329,57 +332,73 @@ def _write(args, cfg) -> int:
     path = _plugin_path(cfg, lay.plugin)
     if not path:
         raise mo2sync.Refused(f"{lay.plugin} isn't in the mods repo")
-    todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply writes it into the plugin.", known.lights)
+    with open(path, "rb") as f:
+        ours = {m.lower() for m in plugin.read(f.read()).masters} | {lay.plugin.lower()}
+    strange = sorted({s.base for s in spots if known.forms[s.base].split(":", 1)[1].lower() not in ours})
+    if strange:
+        raise mo2sync.Refused("these come from plugins that aren't masters of ours: "
+                              + ", ".join(f"{b} ({known.forms[b].split(':', 1)[1]})" for b in strange)
+                              + ". Take their lines out of the layout: a new master is a decision of its own.")
     if not args.apply:
+        _to_do(lay, spots, _standing(cfg, lay), False, "--apply writes it into the plugin.", known.forms, known.lights)
         return 0
-    if not changes:
-        print(f"All {len(todo)} pieces are in place. Nothing to do.")
-        return 0
-    why = mo2sync.blocker(mo2sync.GAME_OR_CK)
-    if why:
-        raise mo2sync.Refused(why)
     if not cfg.spriggit or not os.path.isfile(cfg.spriggit):
         raise mo2sync.Refused("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
     m = mo2sync.instance_mo2(cfg)
     folder = os.path.dirname(os.path.dirname(path))
     wip = os.path.join(m.mod_dir(mo2sync.pick_target(m, [lay.plugin], cfg.mo2_mods.get(os.path.basename(folder)))), lay.plugin)
-    if not os.path.isfile(wip) or mo2sync.content_of(wip) != mo2sync.content_of(path):
-        raise mo2sync.Refused(f"the {lay.plugin} in MO2 isn't the one in the repo: run ck-done (the CK's is newer) or "
-                              "deploy (the repo's is newer) first")
+    _may_replace(path, wip)
+    text = os.path.join(folder, "source", "spriggit", lay.plugin)
+    backups = os.path.join(cfg.backups or os.path.join(tempfile.gettempdir(), "mpm-backups"),
+                           time.strftime("%Y%m%d-%H%M%S") + "-layout-write")
     work = tempfile.mkdtemp(prefix="mpm-layout-write-")
     try:
-        made, text = layout_write.build(cfg.spriggit, path, lay.cell, changes, known.forms, work)
-        backups = os.path.join(cfg.backups or os.path.join(tempfile.gettempdir(), "mpm-backups"),
-                               time.strftime("%Y%m%d-%H%M%S") + "-layout-write")
-        os.makedirs(backups, exist_ok=True)
-        shutil.copy2(path, os.path.join(backups, lay.plugin))
-        for target in (path, wip):
-            shutil.copy2(made, target + ".mpm-new")
-            os.replace(target + ".mpm-new", target)
-        spriggit.to_text(cfg.spriggit, path, os.path.join(folder, "source", "spriggit", lay.plugin), force=True)
+        made, new_text, changes = layout_write.build(cfg.spriggit, path, lay.cell, lay.prefix, spots, known.forms, known.lights, work)
+        if made:
+            _may_replace(path, wip)         # again: a minute has passed
+            layout_write.replace_both(made, [wip, path], backups)
+        layout_write.keep_text(new_text, text)
     except (layout_write.Failed, layout_text.CantWrite, RuntimeError) as e:
         print(f"Stopped: {e}")
         return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    if not changes:
+        print(f"All {len(spots)} pieces are in place. Nothing to do.")
+        return 0
     print(f"{len(changes)} written into {lay.plugin}, in the repo (with its text) and in MO2. The plugin as it was is in {backups}")
     print("Nothing is committed. Open the cell in the CK before it goes into a release: the navmesh is its work.")
     return 0
+
+
+def _may_replace(path: str, wip: str) -> None:
+    """Refuses while the game or the CK is open, or when MO2 has another plugin than the repo."""
+    why = mo2sync.blocker(mo2sync.GAME_OR_CK)
+    if why:
+        raise mo2sync.Refused(why)
+    if not os.path.isfile(wip) or mo2sync.content_of(wip) != mo2sync.content_of(path):
+        raise mo2sync.Refused(f"the {os.path.basename(path)} in MO2 isn't the one in the repo: run ck-done (the CK's is newer) "
+                              "or deploy (the repo's is newer) first")
 
 
 def _compare(args, cfg) -> int:
     lay, spots, known = _checked(args, cfg)
     _text_is_fresh(cfg, args, lay)
     name = os.path.splitext(os.path.basename(args.layout))[0]
-    code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg), known.lights)
+    code, lines, _ = layout_place.compare(name, spots, lay.prefix, _standing(cfg, lay), build.builds_dir(cfg), known.lights,
+                                          known.forms)
     print("\n".join(lines))
     return code
 
 
 def _furnish(args, cfg) -> int:
     lay = _read_layout(args.layout)
-    spots, _ = layout.resolve(lay, vanilla_joins(cfg, args.kit))
-    room = [s for s in spots if re.fullmatch(re.escape(args.room) + r"\d+", s.name)]
+    spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
+    called = re.compile(re.escape(args.room) + r"\d+")
+    bad = [f"line {n}: {t}" for n, t in problems if any(p.line == n and called.fullmatch(p.name) for p in lay.pieces)]
+    if bad:
+        raise mo2sync.Refused(f"pieces of {args.room} have problems (py mpm.py layout check): " + "; ".join(bad))
+    room = [s for s in spots if called.fullmatch(s.name)]
     if not room:
         raise mo2sync.Refused(f"the layout has no room {args.room}: no piece is called {args.room}1, {args.room}2 ...")
     try:

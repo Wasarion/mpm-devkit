@@ -244,6 +244,12 @@ class Compare(unittest.TestCase):
         self.assertIn("  moved: MPM_T_c", lines)
         self.assertIn("  not in the layout: MPM_T_old", lines)
 
+    def test_another_thing_under_the_name_is_not_in_place(self):
+        code, lines, counts = layout_place.compare("ruin", self.spots[:1], "MPM_T_", self.standing[:1], self.builds,
+                                                   forms={"DweHallBg1way01": "04C564:Skyrim.esm"})
+        self.assertEqual((code, counts["moved"]), (1, 1))
+        self.assertIn("  another thing: MPM_T_a", lines)
+
     def test_compare_all_in_place(self):
         code, lines, _ = layout_place.compare("ruin", self.spots[:2], "MPM_T_", self.standing[:2], self.builds)
         self.assertEqual(code, 0)

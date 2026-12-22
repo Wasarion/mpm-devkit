@@ -436,7 +436,7 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 `picture` draws the layout from above (north up): each piece the outline of its record's Object Bounds, turned as it stands, with its name; one drawing per level (heights rounded to 128 units), side by side. It writes `builds\layout\<layout>.svg`, or `--out FILE`; a file already there is only replaced with `--force`. Open it in a web browser. A piece whose `next to` can't be worked out, or whose name is given twice, is left out; an unknown piece is drawn as a small square.
 
-`place` brings the cell in line with the layout, through the open Creation Kit: **the layout file is the master**. Each piece gets the editor ID `prefix` + its name (`MPM_KB_hall2`), and that is how the pieces in the cell are matched to the layout. A piece that isn't in the cell is placed (dragged in from the Object Window, then its position and turn typed into its Reference window); one that stands elsewhere or is turned otherwise (more than 2 units or half a degree) is moved back, so a nudge by hand in the CK is undone unless it is written into the layout; one in its place is left alone. A piece with the prefix that the layout no longer has is only named: delete it by hand in the CK. Where the pieces stand is read from the plugin's Spriggit text, so run `ck-done` after every CK session.
+`place` brings the cell in line with the layout, through the open Creation Kit: **the layout file is the master**. Each piece gets the editor ID `prefix` + its name (`MPM_KB_hall2`), and that is how the pieces in the cell are matched to the layout. A piece that isn't in the cell is placed (dragged in from the Object Window, then its position and turn typed into its Reference window); one that stands elsewhere or is turned otherwise (more than 2 units or half a degree) is moved back, so a nudge by hand in the CK is undone unless it is written into the layout; one in its place is left alone. One that is made from another object than the layout says (a name used again) is only named: `write` changes it. A piece with the prefix that the layout no longer has is only named: delete it by hand in the CK. Where the pieces stand is read from the plugin's Spriggit text, so run `ck-done` after every CK session.
 
 - Without `--apply` it only says what it would do.
 - It refuses a layout that doesn't pass `check`, with or without `--apply`.
@@ -448,6 +448,9 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 - Without `--apply` it only says what it would do.
 - `--apply` refuses while the game or the CK is open, and when the plugin in MO2 isn't the one in the repo (run `ck-done` or `deploy` first).
+- It works out what to do from the plugin itself, not from the repo's text, so an old text can't make it place things twice.
+- A name used again for another object (after furnishing a room anew) gets the new object, in the same record.
+- It refuses things from a plugin that isn't a master of ours (a Dawnguard thing needs Dawnguard.esm as master).
 - It never writes people or creatures: place those in the CK. The first thing in an empty cell must come from the CK too.
 - Afterwards open the cell in the CK, look at it, and make the navmesh there: a navmesh doesn't know about things written after it.
 - A light plugin runs out of record numbers quickly: `check` counts them. *Compact Active File Form IDs* in the CK frees the gaps.

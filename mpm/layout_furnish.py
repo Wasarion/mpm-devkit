@@ -4,8 +4,8 @@ A room of a layout is the pieces with one name and a number (no1, no2 ... of the
 like it when the same kinds of pieces stand the same way to each other, the whole turned by 0, 90, 180 or 270
 degrees. What stands inside the same box there becomes layout lines, moved and turned with the room: position, turn,
 tilt, scale and a light's own radius and fade.
-Left out: walls and doors (the layout's own), containers and anything with a script or a trap (their loot and
-their quests are ours to choose), markers, enemies, and what only appears later in the game's own quests.
+Left out: walls and doors (the layout's own), containers and activators (their loot, traps and quests are ours to
+choose), markers, enemies, and what only appears later in the game's own quests.
 
 Only the layout file is written, and only with --apply.
 """

@@ -152,7 +152,7 @@ def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0, lights: 
                  for s in spots if s.light and bases.get(s.base) and s.base not in (lights or {})]
     for i, s in enumerate(spots):
         for t in spots[:i]:
-            if (s.base == t.base and _same_turn(s.turn, t.turn)
+            if (s.base == t.base and _same_turn(s.turn, t.turn) and s.tilt == t.tilt and s.scale == t.scale
                     and all(abs(a - b) < near for a, b, near in zip((s.x, s.y, s.z), (t.x, t.y, t.z), SAME_PLACE))):
                 problems.append((lines[s.name], f"{s.name} stands where {t.name} (line {lines[t.name]}) stands"))
                 break

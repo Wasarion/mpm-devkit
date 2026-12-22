@@ -5,6 +5,8 @@ name, so the pieces in the cell are matched to the layout by editor ID:
 - a piece of the layout that isn't in the cell is placed (the CK's Object Window, dragged in, then its
   Reference window: mpm/ck.py's place);
 - one that stands elsewhere, or is turned otherwise, is moved back (its Reference window: move);
+- one that is made from another object than the layout says (a name used again) is only reported: `layout write`
+  gives it the right one, or delete it by hand in the CK;
 - one that stands where it should is kept, so a run can go on after a stop;
 - a piece with our prefix that the layout no longer has is only reported: the tool never deletes.
 Where the pieces stand now is read from our plugin's Spriggit text (after the CK saved and `ck-done` ran).
@@ -50,10 +52,11 @@ def as_it_should(there, step) -> bool:
             and (step.light is None or all(abs(a - b) <= most for a, b, most in zip(light, step.light, LIGHT_LEEWAY))))
 
 
-def steps(spots: list, prefix: str, standing: list, lights: dict = None) -> tuple:
+def steps(spots: list, prefix: str, standing: list, lights: dict = None, forms: dict = None) -> tuple:
     """([Step] in the layout's order, [editor IDs with our prefix the layout no longer has]).
     standing: the references in the cell now (layout_text.Standing); lights: base editor ID -> its (radius, fade),
-    None when the lights' own settings aren't looked at."""
+    None when the lights' own settings aren't looked at; forms: base editor ID -> form ID, to find the pieces
+    made from another object ("swap")."""
     now = {p.edid.lower(): p for p in standing if p.edid and p.edid.lower().startswith(prefix.lower())}
     out, wanted = [], set()
     for s in spots:
@@ -62,7 +65,10 @@ def steps(spots: list, prefix: str, standing: list, lights: dict = None) -> tupl
         there = now.get(edid.lower())
         light = tuple(a - b for a, b in zip(s.light, lights[s.base])) if s.light and lights else None
         step = Step("place", edid, s.base, (s.x, s.y, s.z), s.turn, s.tilt, s.scale, light)
-        out.append(step if there is None else step._replace(do="keep" if as_it_should(there, step) else "move"))
+        if there is not None:
+            other = forms and forms.get(s.base, "").lower() != there.base.lower()
+            step = step._replace(do="swap" if other else "keep" if as_it_should(there, step) else "move")
+        out.append(step)
     extra = sorted(p.edid for key, p in now.items() if key not in wanted)
     return out, extra
 
@@ -108,15 +114,17 @@ def _at(at: tuple) -> str:
     return ", ".join(f"{n:g}" for n in at)
 
 
-def compare(name: str, spots: list, prefix: str, standing: list, builds: str, lights: dict = None) -> tuple:
+def compare(name: str, spots: list, prefix: str, standing: list, builds: str, lights: dict = None,
+            forms: dict = None) -> tuple:
     """(exit code, lines to show, counts) of how the cell stands against the layout: 0 when every piece is in
     place. The counts are kept in <builds>/layout/<name>.compare.json for `mpm ready`, the studio and the corner window."""
-    todo, extra = steps(spots, prefix, standing, lights)
+    todo, extra = steps(spots, prefix, standing, lights, forms)
     missing = [s.edid for s in todo if s.do == "place"]
-    moved = [s.edid for s in todo if s.do == "move"]
+    moved = [s.edid for s in todo if s.do in ("move", "swap")]
+    other = {s.edid for s in todo if s.do == "swap"}
     counts = {"layout": name, "when": time.strftime("%Y-%m-%d %H:%M"), "in_place": len(todo) - len(missing) - len(moved),
               "missing": len(missing), "moved": len(moved), "extra": len(extra)}
-    lines = ([f"  missing: {e}" for e in missing] + [f"  moved: {e}" for e in moved]
+    lines = ([f"  missing: {e}" for e in missing] + [f"  {'another thing' if e in other else 'moved'}: {e}" for e in moved]
              + [f"  not in the layout: {e}" for e in extra])
     lines.append(f"{counts['in_place']} in place, {len(missing)} missing, {len(moved)} moved, "
                  f"{len(extra)} not in the layout.")

@@ -42,7 +42,7 @@ Temporary:
   Radius: 204
   LightData:
     FadeOffset: 0.5
-    ShadowDepthBias: 1
+    ShadowDepthBias: 4
   Scale: 0.7
   Placement:
     Position: 5, 6, 7
@@ -118,12 +118,17 @@ MajorFlags:
   Radius: 100
   LightData:
     FadeOffset: 0.5
-    ShadowDepthBias: 1
+    ShadowDepthBias: 4
   Placement:
     Position: 50, 60, 70
     Rotation: 0, 0, 3.1415927
 - MutagenObjectType: PlacedObject
   FormKey: 000805""", text)
+
+    def test_another_thing_under_the_same_name(self):
+        text, _ = self.changed(Step("swap", "MPM_T_lamp", "DweHallBg1way01", (5, 6, 7), 0))
+        lamp = by_name(text)["MPM_T_lamp"]
+        self.assertEqual((lamp.base, lamp.light, lamp.form), (HALL, None, f"000804:{NAME}"))    # the lamp's light goes with it
 
     def test_a_piece_moved_to_the_middle(self):
         text, _ = self.changed(Step("move", "MPM_T_hall", "DweHallBg1way01", (0, 0, 0), 0))
@@ -153,6 +158,11 @@ class Lines(unittest.TestCase):
         self.assertIn("isn't a light", found[0][1])
 
 
+    def test_the_same_place_but_leaning_or_larger_is_no_double(self):
+        lay = layout.read(HEAD + "a X at 0, 9, 0\nb X at 0, 9, 0 tilt 90, 0\nc X at 0, 9, 0 scale 2\n")
+        spots, _ = layout.resolve(lay, None)
+        self.assertEqual(layout.check(lay, spots, {"X": "1"}, None), [])
+
     def test_a_pile_is_no_double(self):
         """Two books on top of each other (Mzulft03 has them 4 units apart)."""
         lay = layout.read(HEAD + "a Book at 1, 2, 3\nb Book at 1, 2, 7\nc Book at 1, 2, 7\n")
@@ -179,6 +189,13 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.one(self.spot(tilt=(10, 0), scale=0.7, light=(460, 1.5)), lamp, base).do, "keep")
         other = self.one(self.spot(tilt=(10, 0), scale=0.7, light=(400, 1.5)), lamp, base)
         self.assertEqual((other.do, other.light), ("move", (144, 0.5)))      # what the plugin keeps: the difference from the base
+
+
+    def test_the_same_name_on_another_thing_is_a_swap(self):
+        lamp = by_name(CELL)["MPM_T_lamp"]
+        spot = self.spot(tilt=(10, 0), scale=0.7)
+        self.assertEqual(layout_place.steps([spot], "MPM_T_", [lamp], None, {"Lamp": lamp.base})[0][0].do, "keep")
+        self.assertEqual(layout_place.steps([spot], "MPM_T_", [lamp], None, {"Lamp": HALL})[0][0].do, "swap")
 
 
 class FakeSpriggit:
@@ -299,6 +316,79 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("RecordData.yaml", said)
         self.assertEqual((self.bytes(self.plugin), self.bytes(self.wip)), (before, before))
+
+    def names(self):
+        with open(self.cell, encoding="utf-8") as f:
+            return [s.edid for s in layout_text.standing(f.read()) if s.edid]
+
+    def test_another_thing_under_the_same_name(self):
+        self.assertEqual(self.run_write("--apply")[0], 0)
+        code, said = self.run_write("--apply", text=self.LAYOUT.replace("more DweHallBg1way01", "more DweHallBg2way01"))
+        self.assertEqual(code, 0, said)
+        with open(self.cell, encoding="utf-8") as f:
+            self.assertEqual(by_name(f.read())["MPM_T_more"].base, "04C564:Skyrim.esm")
+
+    def test_text_older_than_the_plugin_places_nothing_twice(self):
+        with open(self.cell, encoding="utf-8") as f:
+            old = f.read()
+        self.assertEqual(self.run_write("--apply")[0], 0)
+        write(self.cell, old.encode())
+        code, said = self.run_write("--apply")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.names().count("MPM_T_more"), 1)        # and the text is right again
+        self.assertEqual(len(plugin_file.read(self.bytes(self.plugin)).own_ids), 6)
+
+    def test_text_newer_than_the_plugin_is_no_crash(self):
+        before = self.bytes(self.plugin)
+        self.assertEqual(self.run_write("--apply")[0], 0)
+        write(self.plugin, before)
+        write(self.wip, before)
+        code, said = self.run_write("--apply", text=self.LAYOUT.replace("1536", "1600"))
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.names().count("MPM_T_more"), 1)
+
+    def test_a_locked_plugin_in_mo2_changes_nothing(self):
+        before, real = self.bytes(self.plugin), os.replace
+
+        def locked(src, dst):
+            if dst == self.wip:
+                raise PermissionError(5, "Access is denied", dst)
+            real(src, dst)
+        with mock.patch.object(os, "replace", locked):
+            code, said = self.run_write("--apply")
+        self.assertEqual(code, 1, said)
+        self.assertIn("Nothing was replaced", said)
+        self.assertEqual((self.bytes(self.plugin), self.bytes(self.wip)), (before, before))
+        self.assertEqual(os.listdir(os.path.dirname(self.wip)), [NAME])
+        self.assertEqual(os.listdir(os.path.dirname(self.plugin)), [NAME])
+
+    def test_a_locked_plugin_in_the_repo_puts_mo2s_back(self):
+        before, real = self.bytes(self.plugin), os.replace
+
+        def locked(src, dst):
+            if dst == self.plugin:
+                raise PermissionError(5, "Access is denied", dst)
+            real(src, dst)
+        with mock.patch.object(os, "replace", locked):
+            code, said = self.run_write("--apply")
+        self.assertEqual(code, 1, said)
+        self.assertEqual((self.bytes(self.plugin), self.bytes(self.wip)), (before, before))
+
+    def test_a_ck_that_saved_meanwhile_is_not_overwritten(self):
+        def save(folder):
+            write(self.wip, b"the CK's work")
+        self.fake.spoil = save
+        code, said = self.run_write("--apply")
+        self.assertEqual(code, 2, said)
+        self.assertEqual(self.bytes(self.wip), b"the CK's work")
+
+    def test_a_thing_from_a_plugin_that_is_no_master_of_ours(self):
+        guard = os.path.join(self.top, "builds", "vanilla-reference", "spriggit", "Dawnguard.esm")
+        write(os.path.join(guard, "Statics", "Coffin - 0000BB_Dawnguard.esm.yaml"), b"FormKey: 0000BB:Dawnguard.esm\nEditorID: Coffin\n")
+        for argv in ((), ("--apply",)):
+            code, said = self.run_write(*argv, text="g Coffin at 1, 2, 3\n")
+            self.assertEqual(code, 2, said)
+            self.assertIn("Coffin (Dawnguard.esm)", said)
 
     def test_people_are_left_to_the_ck(self):
         sky = os.path.join(self.top, "builds", "vanilla-reference", "spriggit", "Skyrim.esm")

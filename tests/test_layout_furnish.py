@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, layout, layout_furnish, records  # noqa: E402
+from mpm.commands import layout as layout_command  # noqa: E402
 from helpers import run_mpm, write  # noqa: E402
 from test_layout import BEND, HALL, HEAD, cell, make_vanilla, piece  # noqa: E402
 
@@ -113,6 +114,22 @@ class Command(unittest.TestCase):
         n = self.pick()
         self.assertNotIn("Table  ", self.furnish("--room", "no", "--from", n, "--skip", "^Table")[1])
         self.assertRegex(self.furnish("--room", "no", "--from", n, "--take", "^Chest")[1], r"no_0\d +Chest +at")
+
+    def test_a_light_a_later_plugin_changed(self):
+        """Both furnish (which adds the base light's own) and check know it as the last plugin has it."""
+        update = os.path.join(self.top, "builds", "vanilla-reference", "spriggit", "Update.esm")
+        write(os.path.join(update, "Lights", "Lamp - 0879AC_Skyrim.esm.yaml"),
+              f"FormKey: {LAMP}\nEditorID: Lamp\nRadius: 512\nFadeValue: 2\n".encode())
+        self.assertIn("light 612, 2.5", self.furnish("--room", "no", "--from", self.pick())[1])
+        known = layout_command._known(self.cfg, [layout.Spot("a", "Lamp", 0, 0, 0, 0)])
+        self.assertEqual(known.lights, {"Lamp": (512, 2)})
+
+    def test_a_piece_of_the_room_with_a_problem(self):
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write("no3 DweHallBg1way01 next to nobody, north\n")
+        code, said = self.furnish("--room", "no")
+        self.assertEqual(code, 2, said)
+        self.assertIn("nobody", said)
 
     def test_no_such_room(self):
         code, said = self.furnish("--room", "zz")

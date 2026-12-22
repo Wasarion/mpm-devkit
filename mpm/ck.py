@@ -44,6 +44,7 @@ BM_CLICK = 0x00F5               # the message that clicks a button
 TOOL_WINDOWS = ("Cell View", "Object Window", "Log Window", "Layers", "Warnings")     # always open: no dialogs
 COMPACT = "Compact Active File Form IDs"
 CRASH = "Crash Report"          # the window of a crashed CK: until somebody closes it, its process runs on
+GONE_SECONDS = 10.0     # how long a Creation Kit without any window may take to end
 GONE = ("{what}: all work since the last save() is lost. "
         "Release its lock with py mpm.py ck --stop{owner}, open it again with --start, and look what the plugin has.")
 
@@ -322,7 +323,13 @@ class Ck:
         return next((w.hwnd for w in self._kit.windows() if w.title == CRASH), 0)
 
     def gone(self) -> str:
-        """What happened to a Creation Kit that can't go on: it ended, or shows its Crash Report. "" when it's fine."""
+        """What happened to a Creation Kit that can't go on: it ended, or shows its Crash Report. "" when it's fine.
+        One that ends loses its windows a moment before its process, so without any it gets that moment."""
+        end = time.monotonic() + GONE_SECONDS
+        while self.alive() and not self._kit.windows():
+            if time.monotonic() > end:
+                return "the Creation Kit has no window left (it crashed, or is still closing)"
+            time.sleep(0.25)
         if not self.alive():
             return "the Creation Kit isn't running any more (it crashed, or was closed)"
         return f"the Creation Kit crashed (its window '{CRASH}' is open)" if self.crashed() else ""

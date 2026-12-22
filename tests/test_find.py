@@ -253,6 +253,15 @@ class TurnsAndEditorIDs(unittest.TestCase):
         door = {p.form: p for p in self.index.placed_in("TurnHall")}["016781:Skyrim.esm"]
         self.assertEqual((door.x, door.y, door.z, door.turn), (-5, 6, 7, 0))
 
+    def test_a_piece_at_the_cells_middle_stands_at_zero(self):
+        """Spriggit leaves out a position of 0, 0, 0; with no turn either it writes "Placement: {}" (the first
+        piece of a layout stood there on 22 Dec 2026, and layout place stopped on it)."""
+        head = ["MutagenObjectType: PlacedObject", "  FormKey: 00030A:Ours.esp", "  Base: 04C568:Skyrim.esm"]
+        self.assertEqual(records._placement(head + ["  Placement: {}"]), ([0, 0, 0], 0))
+        xyz, turn = records._placement(head + ["  Placement:", "    Rotation: 0, 0, 1.5707964"])
+        self.assertEqual((xyz, round(turn)), ([0, 0, 0], 90))
+        self.assertEqual(records._placement(head)[0], [None] * 3)      # no Placement: it stands nowhere
+
     def test_by_edid_is_exact(self):
         self.assertEqual([r.form for r in self.index.by_edid("maledocks")], ["013AEE:Skyrim.esm"])
         self.assertEqual(self.index.by_edid("Male"), [])

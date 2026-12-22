@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 FORM = re.compile(r"\b([0-9A-Fa-f]{6}):([^\n:'\"]+?\.es[mpl])\b")
 ITEM = re.compile(r"^( *)- (?:MutagenObjectType: \w+|FormKey: .*)$")
-VERSION = 3         # of the database's own layout: another number means it is made again
+VERSION = 4         # of the database's own layout: another number means it is made again
 CHUNK = 400         # files per piece of work
 NOISE = {"FormVersion", "VersionControl", "Version2", "MajorRecordFlagsRaw", "IsCompressed", "SkyrimMajorRecordFlags",
          "Fluff", "FaceMorph", "FaceParts", "TintLayers", "TextureLighting", "HeadTexture", "ObjectBounds",
@@ -114,11 +114,12 @@ def _value(lines: list, key: str) -> str:
 
 def _placement(ref: list) -> tuple:
     """([x, y, z], turn about Z in degrees) from a reference's Placement block. A door's TeleportDestination
-    has a Position and Rotation too: those say where it leads, not where it stands."""
-    at = next((i for i, line in enumerate(ref) if line.strip() == "Placement:"), None)
+    has a Position and Rotation too: those say where it leads, not where it stands. Spriggit leaves out what is
+    0, 0, 0 (and writes "Placement: {}" when both are); a reference without a Placement stands nowhere."""
+    at = next((i for i, line in enumerate(ref) if line.strip() in ("Placement:", "Placement: {}")), None)
     block = ref[at + 1:_block_end(ref, at)] if at is not None else []
     position, rotation = _value(block, "Position"), _value(block, "Rotation")
-    xyz = [float(n) for n in position.split(",")] if position else [None] * 3
+    xyz = [float(n) for n in position.split(",")] if position else [None if at is None else 0.0] * 3
     turn = math.degrees(float(rotation.split(",")[2])) % 360 if rotation else 0.0
     return xyz, round(turn, 4) % 360
 

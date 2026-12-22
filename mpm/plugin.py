@@ -12,6 +12,7 @@ for Skyrim SE. Skyrim's NAVI layout is from xEdit 4.1.5's wbDefinitionsTES5.pas:
 NVMI (linked doors, pathing cell) and the navmesh geometry NVNM (parent cell, door triangles) are
 read by the layouts in that same file (xEdit, MPL 2.0: only the layout is used, no code).
 """
+import itertools
 import struct
 import zlib
 
@@ -206,14 +207,23 @@ def light_max(info: PluginInfo) -> int:
 def light_room(info: PluginInfo) -> tuple:
     """(records used, the most it may have, new records that fit, free after compacting) for a light plugin.
     The CK hands out the header's next object ID, which `mpm next-id` sets to the newest record + 1 (0x800 when
-    there is none yet), so "fit" counts from there to the end of the range. Gaps lower down, and records
-    outside the range, are only sorted out by Compact Active File Form IDs: it numbers every record of the
-    plugin into the range, so after it the most minus all the records are free."""
+    there is none yet), so "fit" counts from there to the end of the range: so many the CK makes with a right number.
+    Gaps lower down are filled by Compact Active File Form IDs: it gives the records outside the range the lowest free
+    numbers, and leaves those inside it where they are (tried on 22 Dec 2026). So in the end every gap can be used."""
     first, last = light_range(info)
     used, most = len(info.own_ids), last - first + 1
     after_compact = max(0, most - used)
     fit = max(0, last - wanted_next_id(info) + 1)
     return used, most, min(fit, after_compact), after_compact
+
+
+def free_ids(info: PluginInfo):
+    """The free object IDs for new records, in the order Compact Active File Form IDs takes them: the lowest first in a
+    light plugin (0 is never used), which leaves those after the newest record for the CK. Else: after the newest."""
+    if not info.light:
+        yield from itertools.count(wanted_next_id(info))
+    used, (first, last) = set(info.own_ids), light_range(info)
+    yield from (i for i in range(max(first, 1), last + 1) if i not in used)
 
 
 FIX = "To set it to the newest record + 1: py mpm.py next-id <plugin> --apply"

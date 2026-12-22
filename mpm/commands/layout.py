@@ -32,11 +32,13 @@ import re
 import shutil
 import tempfile
 import time
+import types
 from collections import namedtuple
 
 from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
-                records)
+                records, watchdog)
 from . import find
+from .ck import WORD_SECONDS
 
 NAME = "layout"
 HELP = "build a ruin from a written layout: the joins vanilla uses, check it, draw it, have the CK place it or write it, compare, furnish"
@@ -129,8 +131,9 @@ def _plugin_path(cfg, name: str) -> str:
     return ""
 
 
-def room_of(cfg, name: str):
-    """(how many new records fit in this plugin, or None when it has no such limit, and a line saying so)."""
+def room_of(cfg, name: str, by_ck=False):
+    """(how many new records fit in this plugin, or None when it has no such limit, and a line saying so). by_ck: made
+    by the Creation Kit, which only gives numbers after the newest record; layout write takes the gaps too."""
     path = _plugin_path(cfg, name)
     if not path:
         return None, f"{name} isn't in the mods repo: its free records weren't counted"
@@ -141,8 +144,10 @@ def room_of(cfg, name: str):
         raise mo2sync.Refused(f"{path} can't be read as a plugin: {e}")
     if not info.light:
         return None, f"{name} isn't a light plugin: no limit but the budget"
-    used, most, fit, free = plugin.light_room(info)
-    return fit, f"{name}: {used} of {most} records used, {fit} new records fit"
+    used, most, fit, _ = plugin.light_room(info)
+    free = sum(1 for _ in plugin.free_ids(info))
+    return fit if by_ck else free, (f"{name}: {used} of {most} records used, {free} new records fit"
+                  + (f" ({fit} from the CK before its compact() is needed)" if fit < free else ""))
 
 
 def _read_layout(path: str):
@@ -218,16 +223,17 @@ def _picture(args, cfg) -> int:
     return 0
 
 
-def _checked(args, cfg):
+def _checked(args, cfg, by_ck=False):
     """(layout, spots, what is known of its bases) of a layout that check finds fine; Refused with its problems otherwise."""
     lay = _read_layout(args.layout)
     spots, problems = layout.resolve(lay, vanilla_joins(cfg, args.kit))
     known = _known(cfg, spots)
-    room, _ = room_of(cfg, lay.plugin)
+    room, said = room_of(cfg, lay.plugin, by_ck)
     problems = sorted(problems + layout.check(lay, spots, known.forms, room, _placed_count(cfg, lay), known.lights))
     if problems:
         raise mo2sync.Refused("the layout has problems (py mpm.py layout check):\n"
-                              + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems))
+                              + "\n".join(f"  line {n}: {t}" if n else f"  {t}" for n, t in problems)
+                              + (f"\n  ({said}: layout write uses them all)" if by_ck and room is not None else ""))
     return lay, spots, known
 
 
@@ -283,7 +289,7 @@ def _to_do(lay, spots, standing, apply: bool, how: str, forms: dict, lights=None
 
 
 def _place(args, cfg) -> int:
-    lay, spots, known = _checked(args, cfg)
+    lay, spots, known = _checked(args, cfg, by_ck=True)
     if args.apply:
         _text_is_fresh(cfg, args, lay)
     todo, changes = _to_do(lay, spots, _standing(cfg, lay), args.apply, "--apply has the Creation Kit do it.", known.forms)
@@ -313,7 +319,11 @@ def _place(args, cfg) -> int:
     with open(stamp, "w", encoding="utf-8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
     try:
-        done = layout_place.run(kit, lay.cell, changes)
+        with watchdog.time_limit(1800 + 60 * len(changes), "layout place", quiet=WORD_SECONDS,
+                                 looks=[lambda: f"the last word: {kit.last_word}",
+                                        lambda: "open windows: " + ", ".join(kit.windows())]) as watch:
+            kit._beat = watch.beat
+            done = layout_place.run(types.SimpleNamespace(**kit.words()), lay.cell, changes)
     except layout_place.Stopped as e:
         print(f"Stopped: {e}")
         print(f"  {e.done} done; the CK saved after every {layout_place.EVERY}. Look at the CK, save if it is right, "

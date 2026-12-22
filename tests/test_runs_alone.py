@@ -102,7 +102,7 @@ class Base(unittest.TestCase):
         self.db = ingame.DevBench(self.game.url, timeout=5,
                                   gate=gate.Gate(wait=0.3, poll=0.05, gap=0.02, say=self.said.append))
         self.out = tempfile.mkdtemp()
-        for name, value in (("LOOK_AGAIN", 0.6), ("WAIT_POLL", 0.05), ("CLOCK_SETTLE", 0.0), ("FROZEN_LOOK", 0.02)):
+        for name, value in (("LOOK_AGAIN", 0.6), ("WAIT_POLL", 0.05), ("CLOCK_SETTLE", 0.0), ("FROZEN_LOOK", 0.2)):
             patcher = mock.patch.object(ingame, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)

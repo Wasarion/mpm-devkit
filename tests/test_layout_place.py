@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import ck, config, layout, layout_place, layout_text, lock  # noqa: E402
+from mpm import ck, config, layout, layout_place, layout_text, lock, watchdog  # noqa: E402
 from helpers import plugin, run_mpm, write  # noqa: E402
 from test_layout import HEAD, make_vanilla  # noqa: E402
 
@@ -25,6 +25,14 @@ class StandIn:
 
     def __init__(self, fail_at=None, active="Moth Priest - Test.esp", save_fails=False):
         self.calls, self.fail_at, self.done, self.active, self.save_fails = [], fail_at, 0, active, save_fails
+
+    last_word = ""
+
+    def words(self):
+        """As mpm.ck.Ck: each word says that it runs (the time limit hears that)."""
+        def told(word):
+            return lambda *args, **more: (self._beat(), word(*args, **more))[1]
+        return {n: told(getattr(self, n)) for n in ("cell", "place", "move", "save")}
 
     def title(self):
         return f"Creation Kit - [{self.active}]"
@@ -174,6 +182,15 @@ class Command(CommandBase):
                                           ("place", "DweHallBg1way01", "MPM_T_hall2", (0, 768, 0), (0, 0, 0)),
                                           ("save",)])
         self.assertIn("ck-done", said)
+
+    def test_apply_has_a_time_limit_that_hears_each_word(self):
+        lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())
+        beats = []
+        with mock.patch.object(watchdog.Watch, "beat", lambda watch: beats.append(1)), \
+                mock.patch.object(watchdog, "time_limit", wraps=watchdog.time_limit) as limit:
+            self.assertEqual(self.run_place(self.LAYOUT, "--apply")[0], 0)
+        self.assertGreater(limit.call_args.kwargs["quiet"], 0)
+        self.assertEqual(len(beats), 4)
 
     def test_refused_when_the_ck_has_another_plugin_open(self):
         lock.Ledger(self.lock_dir).take("tester", "ck", pid=os.getpid())

@@ -492,7 +492,7 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 - Without `--apply` it only says what it would do.
 - It refuses a layout that doesn't pass `check`, with or without `--apply`.
-- `--apply` refuses unless the CK is open under the lock with the layout's plugin as its active file (`py mpm.py ck --start "<plugin>"`), and until `ck-done` has written the plugin's text again since the last `place --apply` (else it couldn't know what the CK placed, and would place it twice). It moves the mouse: nobody should use the PC meanwhile.
+- `--apply` refuses unless the CK is open under the lock with the layout's plugin as its active file (`py mpm.py ck --start "<plugin>"`), and until `ck-done` has written the plugin's text again since the last `place --apply` (else it couldn't know what the CK placed, and would place it twice). It moves the mouse: nobody should use the PC meanwhile. A piece takes about 14 seconds, so run a large layout in the background; when one step takes longer than 15 minutes, it is ended as a hanging `ck` script is.
 - Turn, tilt and scale are compared and set. A light's radius and fade are not (a note says so): `write` sets those.
 - The CK saves every 25 changes and at the end. When a step, opening the cell or a save fails, it stops there, says how many changes it made, and saves nothing more; look at the CK, save if it is right, run `ck-done`, and `place` again goes on where it stopped.
 
@@ -505,7 +505,7 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 - It refuses things from a plugin that isn't a master of ours (a Dawnguard thing needs Dawnguard.esm as master).
 - It never writes people or creatures: place those in the CK. The first thing in an empty cell must come from the CK too.
 - Afterwards open the cell in the CK, look at it, and make the navmesh there: a navmesh doesn't know about things written after it.
-- A light plugin runs out of record numbers quickly: `check` counts them. *Compact Active File Form IDs* in the CK frees the gaps.
+- New records get the lowest free numbers of a light plugin, as the CK's own *Compact Active File Form IDs* gives them. So the numbers after the newest record stay free for the CK, which hands out only those. (Compact moves records from outside the light range into the gaps; it doesn't move one that is inside.)
 
 `furnish` copies the things of a vanilla room. The room is the layout's pieces with one name and a number (`--room no`: no1, no2 ...). Without `--from` it lists the vanilla rooms built like it, best first: how many pieces are the same kind and stand alike, how many places are filled by any piece of the same set, and how many things stand there. A room in `Tamriel` is one outside, like a ruin's tower. With `--from N` it shows the layout lines for the things of the Nth room, moved and turned to ours, with tilt, scale and each light's own radius and fade; `--apply` adds them to the layout file, named `no_01`, `no_02` ... Then `check` and `write` (or `place`).
 
@@ -570,8 +570,13 @@ py mpm.py ck --stop --owner "G1 song"
 - `--words` lists what a script can use: stages, aliases, branches, topics, answers with conditions, links and end scripts; cells, references, trigger boxes, scripts on references; `save()`, and `controls("window title")` for a window there's no word for yet.
 - `info()` and `stage()` read back what the CK holds after typing it, so a wrong or lost text is noticed at once.
 - **Before every click it looks what lies there.** When another window covers the place it brings the right one forward, and else stops without clicking.
-- `save()` saves our plugins only, and waits until the file is written.
-- When a word fails, the script stops, names the line and the open windows, and leaves a picture in `<builds>/ck/<time>/`.
+- `--stop`: give the `--owner` you gave `--start`. Without it, a session's own CK is still recognised when Windows can tell which session took the lock; else the refusal names the owner, and so the exact command. It never touches a lock that is for the game or xEdit, and it closes a crashed CK (one with its *Crash Report* open) without asking about unsaved work: that is lost already.
+- `save()` saves our plugins only, and waits until the file is written. When the CK shows a message box instead ("You must close all open Dialog Boxes before saving."), it stops at once, quotes it and closes it. A question is quoted and left open.
+- `place()`, `move()`, `copy()` `info()` and `ok()` fail when their window is still open after OK, or when a message box comes up ("Form Editor ID Error"), and quote the box. `boxes()` lists the open message boxes; `answer("Form Editor ID Error")` presses OK, and `answer("Reference", "Cancel")` another button.
+- `cancel()` closes the open quest with its X, and **the CK keeps what was changed in it**. To drop changes: `ck --stop --discard`.
+- `compact()` does *File > Compact Active File Form IDs*, closes its Done box (the CK writes the file itself; it saves only when that didn't happen), and looks in the file that every new record is inside the light range. Make it the last thing before `ck-done`, and do it before exporting FaceGen. It refuses while work isn't saved or a window is open, and answers No to any other question. **Not tried in the real CK yet:** it is written from what the CK's boxes said when sessions did these steps by hand.
+- When a word fails, the script stops, names the line, the open windows and what the message boxes say, and leaves a picture in `<builds>/ck/<time>/`. When the CK is gone, or its *Crash Report* is open, it says so: the work since the last `save()` is lost.
+- **A script that hangs is ended**: after an hour (`--timeout SECONDS`; `0` is never), or when one word takes longer than 15 minutes (`--word-timeout SECONDS`: give it for the navmesh of a large cell, or for a script with a long loop of its own that uses no words). It says the line, the last word and the open windows, and exits with code 1. The CK stays open and the lock stays yours. So give a script that does many things a longer `--timeout`, or split it.
 
 It moves the real mouse, so nobody should use the PC meanwhile. After the last `save()`: the usual steps that bring the work back into the repo.
 

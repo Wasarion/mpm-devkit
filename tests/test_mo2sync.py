@@ -160,7 +160,7 @@ class Deploy(unittest.TestCase):
         with self.assertRaises(mo2sync.Refused):
             mo2sync.deploy(repo, "book", m.mod_dir(WIP), tempfile.mkdtemp())
         self.assertEqual(read(os.path.join(m.mod_dir(WIP), ESP)), files[ESP])     # untouched
-        mo2sync.deploy(repo, "book", m.mod_dir(WIP), tempfile.mkdtemp(), force=True)
+        mo2sync.deploy(repo, "book", m.mod_dir(WIP), tempfile.mkdtemp(), force=True, force_plugin=True)
         self.assertEqual(read(os.path.join(m.mod_dir(WIP), ESP)), read(os.path.join(repo, "book", "mod", ESP)))
 
     def test_files_only_in_mo2_are_listed_never_deleted(self):

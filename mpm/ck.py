@@ -76,10 +76,14 @@ def wait_for(test, seconds: float, what: str, every: float = 0.5):
 
 
 # --- starting and stopping ------------------------------------------------------------------------------
-def start(cfg, plugin: str, owner: str, say=print) -> None:
-    """Starts the CK through the open MO2 (Mod Dev), under the lock, and loads one of our plugins as the active file."""
+def start(cfg, plugin: str, owner: str, say=print, as_is: bool = False) -> None:
+    """Starts the CK through the open MO2 (Mod Dev), under the lock, and loads one of our plugins as the active file.
+    Refuses when the repo has a newer plugin than MO2, whose plugin it opens (as_is: opens it all the same)."""
     if not is_ours(cfg, plugin):
         raise Refused(f"'{plugin}' isn't one of our plugins (own_plugins: {', '.join(cfg.own_plugins)}).")
+    note = "" if as_is else mo2sync.before_the_ck(cfg, plugin)
+    if note:
+        say(note)
     agent_kit(cfg)
     link, _ = game.check_start(cfg)
     entry = next((e for e in link.executables() if str(e.get("binary", "")).replace("\\", "/").rsplit("/", 1)[-1].lower()

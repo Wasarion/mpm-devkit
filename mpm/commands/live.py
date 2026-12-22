@@ -9,8 +9,9 @@ command with one answer. "-" reads the script from the keyboard or a pipe:
     END
 
 --words lists what a script can use (mpm/live.py). Every call that acts passes the safety gate, as in mpm test;
-nothing can save the game. Pictures go to <builds>/live/<time>/. It runs only with MO2 on Mod Dev, and it doesn't
-take the lock: start the game with mpm game start, which does.
+nothing can save the game. Pictures go to <builds>/live/<time>/. It runs only with MO2 on Mod Dev. It doesn't take
+the PC's lock (mpm game start does), but refuses while another session holds it, and marks your own as in use
+(--owner NAME, default as for mpm game).
 Exit codes: 0 done, 1 the script failed, 2 refused (also: the game isn't running), 3 the game stayed busy.
 """
 import inspect
@@ -19,7 +20,7 @@ import sys
 import time
 import traceback
 
-from .. import build, gate, ingame, live, mo2live, mo2sync
+from .. import build, game, gate, ingame, live, mo2live, mo2sync
 
 NAME = "live"
 HELP = "run a short script against the running game: load, go, look, ask, take pictures, all in one command"
@@ -27,6 +28,7 @@ HELP = "run a short script against the running game: load, go, look, ask, take p
 
 def add_arguments(p):
     p.add_argument("script", nargs="?", help="a Python file, or - to read it from a pipe")
+    p.add_argument("--owner", help="your name for the PC's lock (as for py mpm.py game start)")
     p.add_argument("--words", action="store_true", help="list the words a script can use")
 
 
@@ -45,7 +47,7 @@ def run(args, cfg) -> int:
     if args.words:
         print(words())
         return 0
-    game = None
+    look = None
     try:
         if not args.script:
             raise mo2sync.Refused("name a script, or - to read it from a pipe (--words: what it can use)")
@@ -61,17 +63,18 @@ def run(args, cfg) -> int:
             code = compile(text, name, "exec")
         except SyntaxError as e:
             raise mo2sync.Refused(f"the script has a mistake in line {e.lineno}: {e.msg}")
+        game.use_lock(cfg, args.owner or "")
         m = mo2sync.instance_mo2(cfg)
         db = ingame.DevBench(cfg.devbench, gate=gate.Gate())
         ingame.check_live_profile(mo2live.find(cfg.mo2))
         ingame.ready(db, m, needs_loaded=False)
         out = os.path.join(build.builds_dir(cfg), "live", time.strftime("%Y%m%d-%H%M%S"))
-        game = live.Live(db, out, ingame.screenshot_dir(cfg, m))
+        look = live.Live(db, out, ingame.screenshot_dir(cfg, m))
         with ingame.keep_running(db):
             try:
-                exec(code, {"__name__": "__main__", **game.words()})
+                exec(code, {"__name__": "__main__", **look.words()})
             finally:
-                game._finish()
+                look._finish()
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
@@ -83,6 +86,6 @@ def run(args, cfg) -> int:
         print(f"Stopped in line {lines[-1] if lines else '?'}: {type(e).__name__}: {e}")
         return 1
     finally:
-        if game and game._made:
-            print(f"{len(game._made)} picture(s) in {game._out}")
+        if look and look._made:
+            print(f"{len(look._made)} picture(s) in {look._out}")
     return 0

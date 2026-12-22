@@ -33,8 +33,12 @@ A mod's tests are in its mod.json, next to its build steps:
 A failed step ends its test; the next test still runs. When a test ends, passed or failed, the menus
 it left open are closed (close_menus: a book, a container, a conversation; never the main menu, a
 loading screen or a message box), so the next test doesn't start behind one. If the game stops
-answering during a test (a crash), that test fails, the tests after it aren't tried, and the run ends
-with its summary as usual (DevBench.tool, Gone).
+answering during a test (a crash), or its frames stand still (frozen: DevBench still answers), that test
+fails, and the tests after it aren't tried (DevBench.tool, _give_up_if_frozen, Gone) unless mpm test may start the game again
+(started_again). A game that stays busy (the safety gate's Busy) only fails its test: the next one that
+loads a save of its own goes on. A call that only reads is asked again on DevBench's 504 (DevBench.tool).
+A test save counts as loaded only when the game has loaded it (_Load), and after it the game's own
+autosaves are off (NO_AUTOSAVES).
 
 Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
 - {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
@@ -128,7 +132,7 @@ either too short or too long):
   and what was said meanwhile: that is how B5's stall (Luna sitting, 8 Dec) was found.
 - {"listen": true} starts writing down every subtitle shown, from then to the end of the test (also
   while other steps run: Luna and Solvig say their lines while the player walks up, B6, 8 Dec). They
-  are kept as heard.txt with the test's results.
+  are kept as heard.txt with the test's results. A second "listen" starts anew for the "heard" after it.
 - {"heard": "Mother wrote down", "wait": 30} passes once that was said since "listen" (case and spaces
   don't count); it waits up to "wait" seconds (default 15) for it. "said": false: it mustn't be said
   within "wait" (default: what was heard so far).
@@ -146,7 +150,8 @@ The player dying, and the clock going back (18 Dec, Watch): after each step the 
 (GameDaysPassed) and whether the player is dead. When the player died, or the clock went back (the game
 quietly loaded an older autosave after a death, as in E3's night test), the test stops and fails with
 "the player died; the game loaded an older autosave (at day 6.88; ...)", never with what a step read from
-the older game. A save the test loads on purpose (its test save, or a "game" "load" step) is not that.
+the older game. A save the test loads on purpose (its test save, or a "game" "load" step) is not that, nor
+a step that sets the clock itself ("set gamehour to 17.5": sets_clock).
 
 Safety: it runs only when MO2 has the Mod Dev profile open and a save is loaded. It never
 saves the game or deletes a save (recipes that would are refused), and changes no files except
@@ -154,6 +159,7 @@ its own results; the files a mod's "test_files" lists are put back afterwards (m
 the errors from our mods.
 """
 import contextlib
+import http.client
 import json
 import math
 import ntpath
@@ -171,6 +177,13 @@ from .build import RECIPE      # mod.json: the tests are in it too
 DEFAULT_URL = config.DEFAULT_DEVBENCH
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
 SAVE_LOAD_SECONDS = 120.0   # how long a test save may take to load
+LOAD_BEGIN_SECONDS = 60.0   # how long the game may take to begin loading it, after it was asked
+LOAD_POLL = 0.5             # seconds between two looks at a save that loads
+FROZEN_LOOK = 20.0          # seconds the frame counter must stand still for a game to count as frozen (a long
+                            # loading screen may hold it for some seconds)
+# After each load: no autosave of the game's own during a test. Someone who dies then can't bring back an
+# older game quietly, and nothing is written in the middle of a step. Live only: Skyrim.ini isn't changed.
+NO_AUTOSAVES = ('setini "bDisableAutoSave:SaveGame" 1', 'setini "bAllowScriptedAutosave:SaveGame" 0')
 SAVE_WRITE_WAIT = 60.0      # how long a new test save may take to appear on disk
 SAVE_NAME = re.compile(r"^MPM_[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 SAVE_RECIPE_KEYS = {"from", "note", "steps"}
@@ -237,6 +250,8 @@ WAIT_SECONDS = 20.0         # seconds a wait may take, plus WAIT_SECONDS_PER_HOU
 WAIT_SECONDS_PER_HOUR = 5.0
 READY_WAIT = 60.0           # seconds the readiness check asks again while DevBench answers 504 (the game hasn't drawn a frame yet)
 READY_POLL = 2.0
+LOOK_AGAIN = 15.0           # seconds a call that only reads is asked again while DevBench answers 504 ("busy just now")
+NOT_ASKED_AGAIN = {"wait", "capture"}       # of those: one has a time limit of its own, the other may have taken its picture
 WAKE_KEYS_WAIT = 5.0        # seconds for the Dialogue Menu to open, and to close, when wake_keys wakes the keys
 WHERE_WAIT = 30.0           # seconds a "where" step waits, by default, for someone to get there
 WHERE_POLL = 1.0
@@ -278,6 +293,13 @@ class Reloaded(Failed):
     """The player died, or the game clock went back (the game loaded an older autosave): the test stops (Watch)."""
 
 
+class Busy(Exception):
+    """The game stayed busy for the safety gate's whole wait, so the call wasn't sent (mpm/gate.py). In a test
+    it fails that test (run_test); anywhere else it ends the command with exit code 3.
+    frozen: its frames stood still all that time, so waiting longer won't help."""
+    frozen = False
+
+
 def timed_out(error) -> bool:
     """Did this call run out of time (somebody is there, but didn't answer: a frozen game), rather than
     find nobody at DevBench's address (a game that has closed)? urllib wraps some errors: then it's the
@@ -290,32 +312,41 @@ class DevBench:
     """gate: a gate.Gate that each call which acts on the game passes first (mpm test, test-save).
     answered: True once the game has answered a call of this run. From then on, a call that gets no
     answer means the game stopped (Gone, a failed test), not that it was never started (a refused run).
-    gone: why, once the game has stopped answering; after that no call is sent any more."""
+    gone: why, once the game has stopped answering, or froze; after that no call is sent any more.
+    busy: why the last test ended, when the game was too busy to go on with it (run_test).
+    did: how many saves were loaded and steps done in this run's tests (run_test).
+    again: how many seconds a call that only reads is asked again while DevBench answers 504 (default
+    LOOK_AGAIN; 0 for a client that asks again by itself, or must be quick)."""
 
-    def __init__(self, url: str, timeout: float = 120, gate=None):
-        self.url, self.timeout, self.gate = url.rstrip("/"), timeout, gate
+    def __init__(self, url: str, timeout: float = 120, gate=None, again: float = None):
+        self.url, self.timeout, self.gate, self.again = url.rstrip("/"), timeout, gate, again
         self.answered = False
-        self.gone = ""
+        self.gone = self.busy = ""
+        self.did = 0
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.url + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                self.answered = True
-                return r.status, json.loads(r.read() or b"{}")
-        except urllib.error.HTTPError as e:
-            self.answered = True        # an error is an answer too: DevBench is there
             try:
-                text = e.read().decode("utf-8", "replace")
-            finally:
-                e.close()
-            try:
-                answer = json.loads(text)
-            except ValueError:
-                answer = {"error": text}
-            return e.code, answer
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    self.answered = True
+                    return r.status, json.loads(r.read() or b"{}")
+            except urllib.error.HTTPError as e:
+                self.answered = True        # an error is an answer too: DevBench is there
+                try:
+                    text = e.read().decode("utf-8", "replace")
+                finally:
+                    e.close()
+                try:
+                    answer = json.loads(text)
+                except ValueError:
+                    answer = {"error": text}
+                return e.code, answer
+        except (http.client.HTTPException, ValueError) as e:
+            # half an answer: the game crashed while DevBench was sending it. The same as no answer.
+            raise ConnectionError(f"the answer was cut off ({type(e).__name__})") from None
 
     def health(self) -> dict:
         try:
@@ -326,6 +357,21 @@ class DevBench:
             raise Refused(f"the game isn't running with DevBench ({self.url} doesn't answer). "
                           "Start the game from MO2 (Mod Dev profile) and load a save.")
         return answer
+
+    def events(self, since: int = 0):
+        """(the newest event's number, the events after number `since`) from DevBench's list of what happened in
+        the game (GET /api/events: each {"seq", "topic", "data"}; seen on 5 Dec), or None when it can't say (an
+        older DevBench). Like /api/health it needs no turn of the game's own main thread."""
+        try:
+            code, answer = self._ask("GET", f"/api/events?since={since}")
+        except OSError:
+            return None
+        listed = answer.get("events") if code == 200 and isinstance(answer, dict) else None
+        if not isinstance(listed, list):
+            return None
+        new = [e for e in listed if isinstance(e, dict) and isinstance(e.get("seq"), int) and e["seq"] > since]
+        head = answer.get("headSeq")
+        return max([since, *(e["seq"] for e in new), *([head] if isinstance(head, int) else [])]), new
 
     def _alive(self) -> bool:
         """One quick look: does DevBench still answer at all? (/api/health needs no turn of the game's
@@ -351,6 +397,21 @@ class DevBench:
         return Gone(self.gone)
 
     def tool(self, name: str, options: dict) -> dict:
+        """One of DevBench's tools: its answer. Failed when it answers with an error. A call that only reads is
+        asked again when the game's main thread was busy just now (504: a loading screen, a stutter); one that
+        acts is never sent twice, as it may still be carried out after its 504."""
+        from .gate import acts      # here, not at the top: gate.py itself needs this module
+        again = 0 if name in NOT_ASKED_AGAIN or acts(name, options) else LOOK_AGAIN if self.again is None else self.again
+        end = time.monotonic() + again
+        while True:
+            try:
+                return self._tool(name, options)
+            except Failed as e:
+                if e.code != 504 or time.monotonic() >= end:
+                    raise
+            time.sleep(WAIT_POLL)
+
+    def _tool(self, name: str, options: dict) -> dict:
         if self.gone:               # it stopped answering earlier in this run: don't wait for it again
             raise Gone(self.gone)
         if self.gate is not None:
@@ -865,7 +926,7 @@ def _menus(names: list) -> str:
 def close_menus(db: DevBench) -> str:
     """Closes the menus a test left open (a book, a container, a shop, a conversation...), so the next
     test doesn't start behind one: its first call that acts would wait there for the safety gate's whole
-    60 s and end the run. Each is asked up to LEFT_OPEN_TRIES times. Returns what to say; "" when none was open.
+    60 s and fail it. Each is asked up to LEFT_OPEN_TRIES times. Returns what to say; "" when none was open.
     It never closes the main menu or a loading screen. A message box is one of the game's questions, and
     closing it could answer it: while one is open nothing is closed, it and what is under it are left
     (load_save answers the questions it knows when the next test loads its save)."""
@@ -1099,6 +1160,20 @@ def pass_time(db: DevBench, when: str) -> str:
     return f"time {_clock(now)} -> {_clock(hour)} (waited {hours} hours" + \
         "".join(f"; {n}" for n in notes) + ")"
 
+
+def _look(ask, seconds: float = 0):
+    """ask()'s answer, asked again on a 504 for up to `seconds` (LOOK_AGAIN at least): for a step that has longer
+    than the LOOK_AGAIN seconds DevBench.tool gives each call that only reads."""
+    end = time.monotonic() + max(seconds, LOOK_AGAIN)
+    while True:
+        try:
+            return ask()
+        except Failed as e:
+            if e.code != 504 or time.monotonic() >= end:
+                raise
+        time.sleep(WAIT_POLL)
+
+
 def _member(db: DevBench, script: str, function: str, ref: str, *args):
     call = {"action": "call", "script": script, "function": function, "self": {"form": ref}}
     if args:
@@ -1150,7 +1225,7 @@ def _arrived(db: DevBench, options: dict, loading: bool):
 
 def _call(db: DevBench, tool: str, options: dict):
     """(the answer, a note or "") of a step's call to DevBench. A MoveTo of the player through a slow loading
-    screen isn't a failure when they did arrive (_arrived); the call is never sent twice."""
+    screen isn't a failure when they did arrive (_arrived)."""
     try:
         return db.tool(tool, options), ""
     except Failed as e:
@@ -1216,7 +1291,7 @@ def where(db: DevBench, step: dict, forms: dict) -> str:
     deadline = time.time() + step.get("wait", WHERE_WAIT)
     while True:
         try:
-            ok, seen = _where_now(db, ref, step, forms)
+            ok, seen = _look(lambda: _where_now(db, ref, step, forms), deadline - time.time())
         except Failed as e:
             raise Failed(f"couldn't see where {ref} is: {e}")
         if ok:
@@ -1229,11 +1304,13 @@ def where(db: DevBench, step: dict, forms: dict) -> str:
 # --- waiting for the game --------------------------------------------------------------------------------
 class Listener:
     """Writes down every subtitle shown, from "listen" to the end of the test, in a thread of its own
-    with its own DevBench client (a second client polling alongside a test run worked on 8 Dec)."""
+    with its own DevBench client (a second client polling alongside a test run worked on 8 Dec).
+    heard() gives what was said since the last "listen" (again); heard.txt keeps all of it."""
 
     def __init__(self, url: str):
-        self.db = DevBench(url, timeout=10)
-        self.lines = []             # (seconds since listen, text)
+        self.db = DevBench(url, timeout=10, again=0)       # it looks again by itself, all the time
+        self.lines = []             # (seconds since the first listen, text)
+        self._from = 0              # how many of them came before the last listen
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._t0 = time.monotonic()
@@ -1253,9 +1330,14 @@ class Listener:
             last = text
             self._stop.wait(LISTEN_POLL)
 
+    def again(self) -> None:
+        """A new "listen": heard() forgets what was said until now."""
+        with self._lock:
+            self._from = len(self.lines)
+
     def heard(self) -> list:
         with self._lock:
-            return [t for _, t in self.lines]
+            return [t for _, t in self.lines[self._from:]]
 
     def stop(self, out_dir: str = "") -> None:
         self._stop.set()
@@ -1290,7 +1372,7 @@ def wait_stage(db: DevBench, step: dict, forms: dict) -> str:
     deadline = time.time() + step.get("wait", STAGE_WAIT if want else 0)
     seen = []
     while True:
-        done = _stage_done(db, quest, stage)
+        done = _look(lambda: _stage_done(db, quest, stage), deadline - time.time())
         if want and done:
             return f"{quest} stage {stage} is done  ok"
         if not want and done:
@@ -1310,10 +1392,13 @@ def wait_scene(db: DevBench, step: dict, forms: dict) -> str:
     acts = step.get("actions", [])
     deadline = time.time() + step.get("wait", 0)
     seen, ever = [], False
+
+    def look():
+        return (_member(db, "Scene", "IsPlaying", scene) is True,
+                [a for a in acts if _member(db, "Scene", "IsActionComplete", scene, a) is True])
     while True:
-        playing = _member(db, "Scene", "IsPlaying", scene) is True
+        playing, done = _look(look, deadline - time.time())
         ever |= playing
-        done = [a for a in acts if _member(db, "Scene", "IsActionComplete", scene, a) is True]
         if ("plays" not in step or playing == step["plays"]) and len(done) == len(acts):
             what = [] if "plays" not in step else ["playing" if playing else "not playing"]
             if acts:
@@ -1407,8 +1492,33 @@ def _first_state(db: DevBench) -> dict:
                 raise
             if time.monotonic() >= deadline:
                 raise Failed(f"the game didn't take DevBench's look at it for {READY_WAIT:g} s ({e}): "
-                             "it may still be starting, or be stuck. Try again in a moment.") from None
+                             "it may still be starting, or be stuck. Try again in a moment; if it is stuck: "
+                             "py mpm.py game stop --kill (nothing is saved), then start it again.") from None
             time.sleep(READY_POLL)
+
+
+def _stay_active(db: DevBench):
+    """Switches the game's pause in the background off; returns how it was (None: it can't be switched)."""
+    try:
+        was = db.tool("game", {"action": "getAlwaysActive"}).get("alwaysActive")
+        if was is False:
+            db.tool("game", {"action": "setAlwaysActive", "enabled": True})
+            print("The game keeps running in the background during the tests (put back afterwards).")
+        return was
+    except Failed:
+        print("This DevBench can't keep the game running in the background: keep the game's window in front.")
+        return None
+
+
+def started_again(db: DevBench) -> None:
+    """The game was started again in the middle of a run (game.ForTests.restart): the run goes on with it.
+    When it doesn't answer after all, db.gone says so, as after a crash."""
+    db.gone = db.busy = ""
+    try:
+        _first_state(db)
+        _stay_active(db)
+    except Failed as e:
+        db.gone = db.gone or str(e)
 
 
 @contextlib.contextmanager
@@ -1417,14 +1527,7 @@ def keep_running(db: DevBench):
     setAlwaysActive, the game's [General] bAlwaysActive, set live: Skyrim.ini isn't changed). Without it the
     game pauses whenever another window is in front, and lines and waits stall. Put back afterwards, even
     when a test fails. A DevBench without it (before 1.39) still runs the tests, with a note."""
-    try:
-        was = db.tool("game", {"action": "getAlwaysActive"}).get("alwaysActive")
-        if was is False:
-            db.tool("game", {"action": "setAlwaysActive", "enabled": True})
-            print("The game keeps running in the background during the tests (put back afterwards).")
-    except Failed:
-        was = None
-        print("This DevBench can't keep the game running in the background: keep the game's window in front.")
+    was = _stay_active(db)
     try:
         yield
     finally:
@@ -1497,9 +1600,15 @@ def is_achievements_question(text: str) -> bool:
             and "missing" not in low)
 
 
-def _close_menus_before_load(db: DevBench, name: str) -> list:
+def is_load_question(text: str) -> bool:
+    """Is this message box one the game asks while it loads a save?"""
+    return is_achievements_question(text) or "missing content" in " ".join(text.lower().split())
+
+
+def _close_menus_before_load(db: DevBench, name: str) -> tuple:
     """Closes an open conversation (and a Tutorial Menu popup) just before the test save `name` loads.
-    Returns the menus it closed; the caller sends the load right after.
+    Returns the menus it closed, and its last look at the open ones (menu list's answer); the caller sends
+    the load right after.
 
     Why (9 Dec, Main Quest): a test ended with someone's conversation open, the next test loaded its save
     on top of the open Dialogue Menu, and from then on every force-greet in that game session was broken
@@ -1511,9 +1620,12 @@ def _close_menus_before_load(db: DevBench, name: str) -> list:
 
     None of its calls waits at the safety gate (mpm/gate.py): the menu list only reads, and closing a
     menu is in the gate's ALLOWED list. At the main menu neither menu is open, so nothing is closed."""
+    answer = {}
+
     def still_open():
-        menus = db.tool("menu", {"action": "list"}).get("openMenus") or []
-        return [m for m in CLOSE_BEFORE_LOAD if m in menus]
+        nonlocal answer
+        answer = db.tool("menu", {"action": "list"})
+        return [m for m in CLOSE_BEFORE_LOAD if m in (answer.get("openMenus") or [])]
 
     closed = []
     menus = still_open()            # always the latest look
@@ -1529,7 +1641,7 @@ def _close_menus_before_load(db: DevBench, name: str) -> list:
             time.sleep(MENU_POLL)
             menus = still_open()
     if not menus:
-        return closed
+        return closed, answer
     if DIALOGUE in menus:
         raise Failed(f"a conversation keeps opening: the kit closed the {DIALOGUE} {LOAD_CLOSE_TRIES} times and "
                      f"it was open again each time, so the test save {name} was not loaded (a save loaded on "
@@ -1539,36 +1651,126 @@ def _close_menus_before_load(db: DevBench, name: str) -> list:
                  f"{name} was not loaded. Close it in the game, then run this again.")
 
 
+def _open_box(db: DevBench) -> tuple:
+    """(what the open message box says, its buttons)."""
+    box = db.tool("menu", {"action": "describe"})
+    return " ".join((box.get("bodyText") or "a question").split()), box.get("buttons") or []
+
+
+class _Load:
+    """Tells whether a load the kit asked for has really happened. DevBench only passes the wish on to the game
+    ("fire-and-forget"), and until the game begins, the old game still stands there, player and all: a look at
+    that alone would take a load the game never did for one that was very quick. What tells, from sure to less so:
+    - DevBench's list of events: the game's own "postLoadGame" after the load was asked for. However quick the
+      load was, it is in the list;
+    - /api/health's "lastLifecycle", when it wasn't "postLoadGame" before (a first load, from the main menu);
+    - a loading screen that opened since, or a main menu that has gone.
+    began, done: what was seen so far. can_tell: False with a DevBench that has no list of events: then a load
+    of which nothing was seen still counts, as before."""
+
+    def __init__(self, db: DevBench):
+        """Just before the load is asked for. menus: the ones open as it is asked for, set by load_save."""
+        self.db, self.menus = db, []
+        self.number, _ = db.events() or (None, None)
+        self.before = self._lifecycle()
+        self.can_tell = self.number is not None
+        self.screen = self.began = self.done = False
+
+    def _lifecycle(self):
+        try:
+            return self.db.health().get("lastLifecycle")
+        except mo2sync.Refused:         # no answer to this one look: the next call says what is wrong
+            return None
+
+    def look(self, menus: list) -> None:
+        now = self._lifecycle()
+        news = self.db.events(self.number) if self.can_tell else None
+        self.number, happened = news or (self.number, [])
+        happened = [(e.get("topic"), e["data"]) for e in happened if isinstance(e.get("data"), dict)]
+        said = {data.get("event") for topic, data in happened if topic == "lifecycle"}
+        self.screen |= (LOADING_MENU in menus and LOADING_MENU not in self.menus) or any(
+            topic == "menu" and data.get("name") == LOADING_MENU and data.get("opening") for topic, data in happened)
+        self.screen |= "Main Menu" in self.menus and "Main Menu" not in menus
+        if now == "preLoadGame":
+            said.add(now)
+        elif now == "postLoadGame" and self.before not in (None, now):      # None: it couldn't be asked before
+            said.add(now)
+        self.before = now or self.before
+        self.began |= self.screen or bool(said & {"preLoadGame", "postLoadGame"})
+        # a loading screen that has been and gone says so too, unless the game says it is still at it
+        self.done |= "postLoadGame" in said or (
+            self.screen and LOADING_MENU not in menus and now != "preLoadGame")
+
+
+def _give_up_if_frozen(db: DevBench) -> None:
+    """Raises Gone when the game's frames stand still for FROZEN_LOOK seconds: DevBench answers, but the game
+    itself is stuck, and no test after this one can work in it. Returns as soon as they move."""
+    first, end = None, time.monotonic() + FROZEN_LOOK
+    while True:
+        try:
+            frame = db.health().get("frame")
+        except mo2sync.Refused:         # it doesn't answer at all: the next call says so
+            return
+        first = frame if first is None else first
+        if not isinstance(frame, int) or frame != first:
+            return
+        if time.monotonic() >= end:
+            break
+        time.sleep(min(0.5, FROZEN_LOOK / 2))
+    db.gone = f"the game is frozen: its frames stood still for {FROZEN_LOOK:g} s (frame {first})"
+    raise Gone(f"{db.gone}. Quit it with py mpm.py game stop --kill (nothing is saved), then start it again")
+
+
 def load_save(db: DevBench, name: str) -> str:
     """Loads a test save and waits until the player stands in the world with controls on.
     An open conversation or Tutorial Menu popup is closed first (_close_menus_before_load).
-    Fails when the game stops at a question (a plugin the save needs is off) or stays at its main menu."""
-    closed = _close_menus_before_load(db, name)
-    db.tool("game", {"action": "load", "name": name})
-    end = time.monotonic() + SAVE_LOAD_SECONDS
-    menus = []
+    Fails when the game never began to load it (_Load), stops at a question (a plugin the save needs is off) or
+    stays at its main menu. A look that finds the game busy just now (504) is done again."""
+    load = _Load(db)
+    closed, answer = _look(lambda: _close_menus_before_load(db, name))  # it acts, but closing twice does no harm
+    menus = load.menus = answer.get("openMenus") or []
+    left_open = _open_box(db)[0] if answer.get("messageBoxOpen") else ""
+    if is_load_question(left_open):         # one the load before this one stopped at: answered like this one's own
+        left_open = ""
+    asked = time.monotonic()
+    try:
+        db.tool("game", {"action": "load", "name": name})
+    except Failed as e:
+        if e.code != 504:       # 504: the game may still take it, and asking twice could load it twice
+            raise
     while True:
-        time.sleep(min(2.0, SAVE_LOAD_SECONDS / 4))
-        answer = db.tool("menu", {"action": "list"})
-        menus = answer.get("openMenus") or []
-        if answer.get("messageBoxOpen"):
-            box = db.tool("menu", {"action": "describe"})
-            text = " ".join((box.get("bodyText") or "a question").split())
-            buttons = box.get("buttons") or []
-            if is_achievements_question(text) and "Yes" in buttons:
-                db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
-                continue
-            if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
-                db.tool("menu", {"action": "accept", "index": buttons.index("No")})
-            raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
-                         f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
-        if "Loading Menu" not in menus and "Main Menu" not in menus                 and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):
-            break
-        if time.monotonic() > end:
-            where = "at its main menu" if "Main Menu" in menus else "still loading"
-            raise Failed(f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s (the game is {where}: "
-                         f"is it a save of the {mo2sync.PROFILE} profile?)")
-    db.tool("console", {"command": "epc", "capture": True})
+        time.sleep(min(LOAD_POLL, SAVE_LOAD_SECONDS / 4))
+        waited = time.monotonic() - asked
+        try:
+            answer = db.tool("menu", {"action": "list"})
+            menus = answer.get("openMenus") or []
+            load.look(menus)
+            text, buttons = _open_box(db) if answer.get("messageBoxOpen") else ("", [])
+            if text and text != left_open:
+                if is_achievements_question(text) and "Yes" in buttons:
+                    db.tool("menu", {"action": "accept", "index": buttons.index("Yes")})    # go on loading
+                    continue
+                if "No" in buttons:     # never Yes: it opens the game's mod shop (Creations), which we never use
+                    db.tool("menu", {"action": "accept", "index": buttons.index("No")})
+                raise Failed(f"loading the test save {name} stopped at the game's question: '{text}'. "
+                             f"Turn the plugin it names back on in {mo2sync.PROFILE}, or make a new test save.")
+            sure = load.done or (not load.can_tell and waited >= min(2.0, SAVE_LOAD_SECONDS / 4))
+            if sure and LOADING_MENU not in menus and "Main Menu" not in menus \
+                    and db.tool("inspect", {"kind": "state"}).get("playerLoaded"):
+                break
+        except Failed as e:
+            if e.code != 504:
+                raise
+        never = load.can_tell and not load.began and waited > min(LOAD_BEGIN_SECONDS, SAVE_LOAD_SECONDS)
+        if never or waited > SAVE_LOAD_SECONDS:
+            _give_up_if_frozen(db)
+            where = ("at its main menu" if "Main Menu" in menus else "still loading" if load.began or not load.can_tell
+                     else "where it was before") + (f"; a message box is open: '{left_open}'" if left_open else "")
+            raise Failed((f"the load of the test save {name} never began in {waited:.0f} s" if never else
+                          f"the test save {name} didn't load within {SAVE_LOAD_SECONDS:.0f} s") +
+                         f" (the game is {where}). Is it a save of the {mo2sync.PROFILE} profile?")
+    for command in ("epc", *NO_AUTOSAVES):
+        db.tool("console", {"command": command, "capture": True})
     return f"loaded the test save {name}" + (f" (closed first: {', '.join(closed)})" if closed else "")
 
 
@@ -1585,6 +1787,8 @@ def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir:
         raise Refused(f"{name} is a save already ({save_file(saves_folder, name)}): an old save is never written over")
     test = {"name": f"make {name}", "save": recipe["from"], "steps": recipe["steps"]}
     if not run_test(db, test, out_dir, shots):
+        if db.busy:
+            raise Busy(db.busy)
         raise Failed(f"a step failed, so {name} was not saved")
     if os.path.exists(save_file(saves_folder, name)):      # looked at again, just before saving
         raise Refused(f"{name} appeared while the steps ran: not saved over it")
@@ -1637,6 +1841,23 @@ def god_mode_off(db: DevBench) -> str:
 
 PLAYER = "0x14"
 CLOCK_SLACK = 0.0001        # in days (under 9 game seconds): a reading this much lower isn't the clock going back
+CLOCK_SETTLE = 0.5          # seconds after a step set the clock, for the game to count the new time (a frame or two)
+CLOCK_GLOBALS = {"gamehour", "gameday", "gamemonth", "gameyear", "gamedayspassed"}      # the game's own clock
+
+
+def sets_clock(tool: str, options: dict) -> bool:
+    """Does this step set the game's clock itself ("set gamehour to 10", DevBench's advanceTime, or Papyrus
+    setting a global variable: the clock is some of those)? Then a clock that goes back is the step's own doing."""
+    if tool == "game":
+        return options.get("action") == "advanceTime"
+    if tool == "papyrus":
+        return str(options.get("script")).lower() == "globalvariable" and \
+            str(options.get("function")).lower().startswith(("setvalue", "mod"))
+    command = options.get("command")
+    if tool != "console" or not isinstance(command, str):
+        return False
+    words = [part.lower().split() for part in command.split(";")]
+    return any(len(w) > 1 and w[0] == "set" and w[1] in CLOCK_GLOBALS for w in words)
 
 
 def _day_text(days: float) -> str:
@@ -1652,7 +1873,9 @@ class Watch:
     the player is dead (Actor.IsDead). A clock lower than the last look means an older save was loaded. Then
     the test stops and fails with that, never with a reading from the older game, and never passes.
     The clock only moves forward in a test (waits, scenes); a test save loaded by the kit or by a step
-    ("game" "load") starts the watch again (start). A DevBench that can't tell the clock: no watch, as before."""
+    ("game" "load") starts the watch again (start). A step that sets the clock itself (sets_clock) isn't watched
+    while it does, only asked about a death afterwards (clock_was_set). A DevBench that can't tell the clock: no
+    watch, as before."""
 
     def __init__(self, db: DevBench):
         self.db = db
@@ -1679,6 +1902,22 @@ class Watch:
         """Watches from now on (as a test starts, and after a save was loaded)."""
         self.days = self._clock()
 
+    def pause(self) -> None:
+        """The next step sets the clock: whatever it reads until clock_was_set says nothing about a death."""
+        self.days = None
+
+    def clock_was_set(self) -> str:
+        """After that step: "" and watching again from the new time, or that the player died."""
+        time.sleep(CLOCK_SETTLE)
+        dead = self._dead()
+        self.start()
+        return self._died(self.days) if dead else ""
+
+    @staticmethod
+    def _died(days) -> str:
+        at = f" (at {_day_text(days)})" if days is not None else ""
+        return f"the player died{at}: the game will load an older autosave, so the test can't go on"
+
     def trouble(self) -> str:
         """Why the test can't go on (the player died, or an older save was loaded), or "" when all is well."""
         if self.days is None:
@@ -1692,8 +1931,7 @@ class Watch:
             return (f"the game clock went back: {older}. Most likely the player died (killed, or a fall) and "
                     "the game loaded its newest autosave: the test can't go on in that older game")
         if dead:
-            return (f"the player died (at {_day_text(days if days is not None else self.days)}): the game will "
-                    "load an older autosave, so the test can't go on")
+            return self._died(days if days is not None else self.days)
         if days is not None:
             self.days = days
         return ""
@@ -1743,6 +1981,16 @@ def _stop_if_died(watch: Watch) -> None:
         raise Reloaded(why)
 
 
+def why_not_run(db: DevBench, test: dict) -> str:
+    """Why this test can't be run after what an earlier one left behind, or ""."""
+    if getattr(db, "gone", ""):     # said there, not tried again
+        return "not run: the game stopped answering in an earlier test"
+    if getattr(db, "busy", "") and not test.get("save"):
+        return ("not run: the game was left busy by an earlier test, and this one has no save of its own to load "
+                f"({db.busy})")
+    return ""
+
+
 def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, doctor=None) -> bool:
     """Runs one test, printing each step. True when every step and expectation passed.
     record (a testrun.Record) gets each step as it goes, for the studio and the corner window.
@@ -1752,11 +2000,12 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
     fixed = {name: form for name, form in test.get("forms", {}).items() if name not in by_alias}
     record.start_test(test["name"], steps=len(test["steps"]) + (1 if fixed else 0) + (1 if test.get("save") else 0)
                       + sum(1 for step in test["steps"] if any(name in by_alias for name in _names_used(step))))
-    if getattr(db, "gone", ""):     # the game stopped answering in an earlier test: said there, not tried again
-        why = "not run: the game stopped answering in an earlier test"
+    why = why_not_run(db, test)
+    if why:
         print(f"  FAILED: {why}")
         record.fail(why)
         return False
+    db.busy = ""
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
@@ -1767,6 +2016,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             shown = load_save(db, test["save"])
             print(f"  0. {shown}")
             record.ok(shown)
+            db.did = getattr(db, "did", 0) + 1
         if switches_god_mode(test):     # its own tgm must switch god mode on, not off (see god_mode_off)
             said = god_mode_off(db)
             if said:
@@ -1786,6 +2036,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             record.ok("found " + ", ".join(f"{a} = {f}" for a, f in forms.items()))
         for number, step in enumerate(test["steps"], 1):
             if number > 1:
+                db.did = getattr(db, "did", 0) + 1
                 _stop_if_died(watch)    # after the step before
             _who_fills(db, number, step, by_alias, forms, out_dir, record)
             record.step(_what(step, forms))
@@ -1807,6 +2058,8 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 if "listen" in step:
                     if listener is None:
                         listener = Listener(db.url)
+                    else:
+                        listener.again()
                     shown = "listening: what is said is written down from now on"
                 elif "heard" in step:
                     shown = wait_heard(step, listener)
@@ -1832,7 +2085,13 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 continue
             options = _options(step, forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
+            clock = sets_clock(step["tool"], options)
+            if clock:
+                watch.pause()
             answer, note = _call(db, step["tool"], options)
+            why = watch.clock_was_set() if clock else ""
+            if why:
+                raise Reloaded(why)
             if note:
                 print(f"       {note}")
             checked = []
@@ -1846,7 +2105,18 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             if step["tool"] == "game" and options.get("action") == "load":
                 watch.start()           # the test loaded a save itself: its clock is the one to watch now
         _stop_if_died(watch)            # after the last step
-    except Failed as e:
+        if listener is not None:        # it hears nothing in a frozen game either: that is no proof of silence
+            _give_up_if_frozen(db)
+    except (Failed, Busy) as e:
+        if isinstance(e, Busy):         # it fails this test; the next one that loads a save of its own goes on
+            db.busy = str(e)
+            if e.frozen:                # but none can in a game that stands still
+                db.gone = str(e)
+        elif not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
+            try:                        # whatever the step says: in a frozen game most of them only see no change
+                _give_up_if_frozen(db)
+            except Gone as frozen:
+                e = Gone(f"{e}: {frozen}")
         if not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
             # A step that failed on a reading from an older game (it loaded while the step waited) fails
             # for that reason, not for what it read.

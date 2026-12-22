@@ -53,13 +53,21 @@ def start_through(launch, wait: float = 120):
     """launch() gets xEdit started (it asks the open MO2, say) and may return the process id it was
     told. Returns the SSEEdit that started, or None if none shows up within wait seconds.
     Which SSEEdit: the one with that process id, if it is an SSEEdit that wasn't open before;
-    otherwise the first new SSEEdit (the id can be a launcher's, or missing)."""
+    otherwise the first new SSEEdit (the id can be a launcher's, or missing).
+    OSError when Windows couldn't say even once which programs run: then "none started" isn't known."""
     before = set(win32.pids_of(XEDIT_EXE))
     told = launch()
     end = time.time() + wait
+    looked, failed = False, None
     while time.time() < end:
-        new = [p for p in win32.pids_of(XEDIT_EXE) if p not in before]
+        try:
+            new = [p for p in win32.pids_of(XEDIT_EXE) if p not in before]
+            looked = True
+        except OSError as e:    # Windows couldn't say just now; xEdit is on its way, so look again
+            new, failed = [], e
         if new:
             return XEditProcess(told if told in new else new[0])
         time.sleep(0.5)
+    if failed and not looked:
+        raise failed
     return None

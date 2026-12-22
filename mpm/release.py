@@ -6,6 +6,7 @@ import os
 import re
 import struct
 import subprocess
+import tempfile
 import zipfile
 
 from . import pex, plugin
@@ -88,15 +89,26 @@ def last_release_tag(tags: list, mod: str, version: str):
     return max(found)[1] if found else None
 
 
+GIT_SECONDS = 120       # long enough for a fetch; a git that takes longer hangs (on a question nobody sees, say)
+
+
 def run_git(repo: str, *args):
-    """git's output as bytes, or None when git isn't there or says no (not a clone, no such file)."""
+    """git's output as bytes, or None when git isn't there, hangs or says no (not a clone, no such file).
+    GIT_OPTIONAL_LOCKS=0: `git status` would lock the repo for a moment to tidy its index, and a
+    commit made at that moment by someone else would fail.
+    Its output goes to a file, not a pipe: a program that git started can outlive it, and a pipe is
+    read until that one has ended too, so a git that hangs would never be given up on."""
     try:
-        # no window: from the corner window (pyw, no console) each git would flash one up
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except OSError:
+        with tempfile.TemporaryFile() as out:
+            # no window: from the corner window (pyw, no console) each git would flash one up
+            done = subprocess.run(["git", "-C", repo, *args], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.DEVNULL, timeout=GIT_SECONDS,
+                                  env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            out.seek(0)
+            return out.read() if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return done.stdout if done.returncode == 0 else None
 
 
 def _earlier_masters(repo: str, mod: str, where: str, rel: str, version: str):

@@ -23,10 +23,16 @@ If a step after 2 fails and no game is running, the lock is released again. Whil
 lock stays: `game stop` quits it.
 
 stop: sends the console's qqq through DevBench (the game ends within a few seconds, and never
-saves), waits until the game's process has gone, then releases the lock if this owner holds it. If
+saves), waits until the game's process has gone, then releases the lock if this owner holds it for the
+game (a lock for the Creation Kit or xEdit is left as it is). If
 DevBench doesn't answer, or the process stays, it says so and leaves the lock held. It stops a
 process only with --kill, and then only the game's own (SkyrimSE.exe). A game that another
 session holds the lock for is not quit.
+
+mpm test --start-game (ForTests) quits the game it started also when it is frozen (as --kill does), and
+starts it again when it crashes or freezes in the middle of the run, twice at most.
+
+use_lock: mpm test, live and test-save look at the lock before they use a game that runs already.
 
 Neither loads a save or changes a file. Both do something only when asked by name; `mpm test`
 without --start-game starts nothing.
@@ -82,15 +88,16 @@ def kill(pid: int) -> bool:
 
 # ---------------------------------------------------------------- who and where
 
-def default_owner() -> str:
+def default_owner(session=None) -> str:
     """The lock's owner name when --owner isn't given: MPM_LOCK_OWNER (a session's own name), else
     "mpm game (session N)". N is the process id of the session's own program (lock.session_process),
     the same for every command of one session: so `game stop` finds the lock `game start` took,
-    and two sessions never share a name."""
+    and two sessions never share a name. session: that process id, when the caller has it already. It can't be
+    found any more once the shell a run was started from has ended, so a run settles its name once (ForTests)."""
     named = os.environ.get("MPM_LOCK_OWNER")
     if named:
         return named
-    session = lock.session_process()
+    session = session or lock.session_process()
     return f"mpm game (session {session})" if session else "mpm game"
 
 
@@ -99,7 +106,7 @@ def look(url: str) -> tuple:
     health: what /api/health says ({"frame": 9301, "lastLifecycle": "dataLoaded", ...}), or None
             when DevBench doesn't answer (the game isn't running, or is only just starting);
     menus:  the names of the open menus, or None when DevBench gives no list (too busy to answer)."""
-    db = ingame.DevBench(url, timeout=LOOK_SECONDS)
+    db = ingame.DevBench(url, timeout=LOOK_SECONDS, again=0)
     try:
         health = db.health()
     except mo2sync.Refused:
@@ -134,7 +141,7 @@ def status_lines(cfg) -> list:
             where = "The game is running, at the main menu (no save is loaded)."
         else:
             try:
-                state = ingame.DevBench(cfg.devbench, timeout=LOOK_SECONDS).tool("inspect", {"kind": "state"})
+                state = ingame.DevBench(cfg.devbench, timeout=LOOK_SECONDS, again=0).tool("inspect", {"kind": "state"})
                 loaded = state.get("playerLoaded")
             except (mo2sync.Refused, ingame.Failed):
                 loaded = None
@@ -148,6 +155,35 @@ def status_lines(cfg) -> list:
     if not holder:
         return [where, "Lock: free."]
     return [where, f"Lock: {lock.describe(holder, time.time())}" + ("" if state["stale"] else " (stale)") + "."]
+
+
+def use_lock(cfg, owner: str = "") -> None:
+    """Before mpm test, live or test-save uses a game that runs already: refused while another session that
+    still runs holds the PC's lock, or two of them would play in one game. Our own lock is marked as in use.
+    Nobody holds it (a game started by hand), or it was forgotten: go on, and take nothing.
+    Ours: our name, or one the kit made up (lock.is_default_name: one session gets "mpm game", "mpm ck (session
+    N)"... for its different commands), unless it follows another process that still runs."""
+    ledger = lock.Ledger(lock.folder(cfg))
+    try:
+        state = ledger.status()
+        holder = state["holder"]
+        if not holder or not state["stale"]:
+            return
+        name, session = holder.get("owner"), lock.session_process()
+        ours = name == (owner or default_owner(session))
+        theirs = holder.get("pid")
+        if (ours or lock.is_default_name(name)) and (
+                not theirs or theirs == session or not ledger.alive(theirs, holder.get("pid_started"))
+                or (ours and session is None)):         # our name, and this command can't tell its own session
+            ledger.touch(name)
+            return
+        forgotten = ledger.if_forgotten(holder)
+    except lock.LedgerError as e:
+        raise Refused(str(e)) from None
+    who = lock.describe(holder, time.time())
+    raise Refused((f"{who}{lock.same_name(name)}." if ours else
+                   f"the game is another session's now: {who}. Wait until it is done with it. If that is you: "
+                   f"--owner \"{name}\".") + (f" {forgotten}" if forgotten else ""))
 
 
 # ---------------------------------------------------------------- start
@@ -249,17 +285,19 @@ def _wait_for_main_menu(cfg, link, started: dict) -> float:
         time.sleep(START_POLL)
 
 
-def start(cfg, owner: str = "", say=print) -> None:
+def start(cfg, owner: str = "", say=print, session=None) -> None:
     """Start the game through the open MO2 and wait for its main menu, holding the lock for owner
     (default: default_owner()). Refused: nothing was started. Failed: MO2 was asked, and it went
-    wrong; the lock is released again unless a game is running."""
-    owner = owner or default_owner()
+    wrong; the lock is released again unless a game is running.
+    session: the process the lock follows (default: lock.session_process())."""
+    session = session or lock.session_process()
+    owner = owner or default_owner(session)
     link, title = check_start(cfg)
     ledger = lock.Ledger(lock.folder(cfg))
     try:
         before = ledger.status()["holder"]
         had_it = bool(before) and before.get("owner") == owner      # taken by hand before: left to its owner
-        held = ledger.take(owner, "game", pid=lock.session_process())
+        held = ledger.take(owner, "game", pid=session)
     except (lock.Busy, lock.LedgerError) as e:
         raise Refused(str(e)) from None
     say(f"The lock is yours: {lock.describe(held, time.time())}.")
@@ -330,7 +368,14 @@ def stop(cfg, owner: str = "", force: bool = False, say=print) -> None:
             raise Refused(f"this game is another session's: {lock.describe(holder, time.time())}. Only its "
                           f"owner quits it (py mpm.py game stop --owner \"{holder['owner']}\", if that is you).")
         _quit(cfg.devbench, force, say)
-    if holder and holder.get("owner") == owner:
+    _give_back(ledger, holder, owner, say)
+
+
+def _give_back(ledger, holder, owner: str, say) -> None:
+    """Releases the lock if owner holds it for the game; else says whose it is."""
+    if holder and holder.get("owner") == owner and holder.get("runs") != "game":
+        say(f"Your lock isn't for the game, so it is left as it is: {lock.describe(holder, time.time())}.")
+    elif holder and holder.get("owner") == owner:
         try:
             ledger.release(owner)
             say("The lock is released.")
@@ -356,7 +401,12 @@ def _quit(url: str, force: bool, say) -> None:
     if not gone and not why:
         why = f"the game is still running {STOP_SECONDS:.0f} s after it was asked to quit"
     if not gone and force:
-        for pid in game_pids():
+        try:
+            pids = game_pids()
+        except OSError as e:
+            raise Failed(f"{why}, and its process can't be stopped ({e}). The lock stays held. "
+                         "Try again, or close the game by hand.") from None
+        for pid in pids:
             kill(pid)
         say(f"{why[0].upper()}{why[1:]}: stopped {GAME_EXE} (--kill). A stopped game saves nothing.")
         gone = _wait_until_gone(STOP_SECONDS)
@@ -370,18 +420,29 @@ def _quit(url: str, force: bool, say) -> None:
 # ---------------------------------------------------------------- mpm test --start-game
 
 class ForTests:
-    """What `mpm test --start-game` needs: start the game for a test run when it isn't running,
-    and quit it when the run ends, however it ends. wanted False (no --start-game): does nothing."""
+    """What `mpm test --start-game` needs: start the game for a test run when it isn't running, start it
+    again when it crashes or freezes, and quit it when the run ends, however it ends. A game that runs
+    already (or wanted False: no --start-game) isn't this run's to start or quit: then it only looks at the
+    PC's lock (use_lock)."""
+    RESTARTS = 2                    # in one run: a game that keeps crashing has something wrong with it
 
     def __init__(self, cfg, wanted: bool, owner: str = ""):
         self.cfg, self.wanted, self.owner = cfg, wanted, owner
+        self.session = None         # the process the lock follows
+        if wanted:                  # both settled now, for the whole run: see default_owner
+            self.session = lock.session_process()
+            self.owner = owner or default_owner(self.session)
         self.started = False        # did this run start the game (so it is this run's to quit)?
+        self.pids = None            # the process ids of the game this run started (None: can't be told)
+        self.restarts = 0
 
     def start(self, needs_loaded: bool) -> None:
         """needs_loaded: a test has no save of its own to load, so it needs a save loaded already."""
         if not self.wanted:
+            use_lock(self.cfg, self.owner)
             return
         if is_open("game"):
+            use_lock(self.cfg, self.owner)
             print("--start-game: the game is already running, so the tests run in it, and it is left "
                   "running afterwards.")
             return
@@ -389,18 +450,59 @@ class ForTests:
             raise Refused("--start-game starts the game at its main menu and loads no save, so each test must "
                           "load a save of its own (\"save\" on the test, or \"test_save\" in mod.json).")
         try:
-            start(self.cfg, self.owner)
+            self._start()
             self.started = True
         except Failed:
             self.started = is_open("game")      # started, but stuck: quit it when the run ends
             raise
 
+    def _start(self) -> None:
+        try:
+            start(self.cfg, self.owner, session=self.session)
+        finally:
+            self.pids = (set(game_pids()) or None) if is_open("game") else set()
+
+    def _another(self) -> bool:
+        """Does a game run now that this run didn't start (opened by hand after the run's own had gone)?"""
+        now = set(game_pids()) if self.pids is not None and is_open("game") else set()
+        if not now or now & self.pids:
+            return False
+        print("A game is running that this run didn't start: it is left alone.")
+        return True
+
+    def restart(self) -> bool:
+        """The game crashed or froze in the middle of the run: start it again, with the lock held all along.
+        False when it isn't this run's game, was started again often enough, or doesn't come back."""
+        if not self.started:
+            return False
+        if self.restarts >= self.RESTARTS:
+            print(f"The game was started again {self.RESTARTS} times in this run already: not again.")
+            return False
+        if self._another():
+            return False
+        self.restarts += 1
+        print(f"The game crashed or froze: starting it again ({self.restarts} of at most {self.RESTARTS} times in a run).")
+        try:
+            if is_open("game"):
+                _quit(self.cfg.devbench, True, print)
+            self._start()
+        except (Refused, Failed) as e:
+            print(f"The game couldn't be started again: {e}")
+            return False
+        return True
+
     def stop(self) -> None:
-        """Quit the game if this run started it (once: asking again does nothing)."""
+        """Quit the game if this run started it (once: asking again does nothing). A game that is frozen, and
+        doesn't go when asked, is stopped (--kill): left there, it would hold the lock and block every run after
+        this one. It is only ever the game this run started, and nothing is saved either way."""
         if not self.started:
             return
         self.started = False
         try:
-            stop(self.cfg, self.owner)
-        except (Refused, Failed) as e:
+            if self._another():         # only the lock is this run's
+                ledger = lock.Ledger(lock.folder(self.cfg))
+                _give_back(ledger, ledger.status()["holder"], self.owner, print)
+            else:
+                stop(self.cfg, self.owner, force=True)
+        except (Refused, Failed, lock.LedgerError) as e:
             print(f"The game wasn't quit: {e}")

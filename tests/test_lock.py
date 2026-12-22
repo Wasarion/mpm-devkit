@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, lock  # noqa: E402
 from helpers import run_mpm  # noqa: E402
 
+ORIGINAL_INIT = lock.Ledger.__init__
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -367,6 +368,33 @@ class Stale(unittest.TestCase):
         self.assertEqual(self.l.take("B", "ck", notes=notes)["owner"], "B")
         self.assertIn("stale", notes[0])
 
+    def test_a_quiet_lock_says_how_it_is_released_when_its_session_has_ended(self):
+        # one app may be the process of many sessions: it still runs when the one that took the lock has ended
+        self.clock.t += 31 * 60
+        way = 'py mpm.py lock release --owner "A"'
+        with self.assertRaises(lock.Busy) as refused:
+            self.l.take("B", "game")
+        self.assertIn(way, str(refused.exception))
+        self.assertIn("If you know that session has ended", str(refused.exception))
+        self.assertIn(way, self.l.if_forgotten(self.l.status()["holder"]))
+        self.assertEqual(self.l.status()["holder"]["owner"], "A")       # the rule itself is as it was
+
+    def test_not_said_while_it_is_used_or_its_program_is_open(self):
+        self.assertEqual(self.l.if_forgotten(self.l.status()["holder"]), "")
+        self.clock.t += 31 * 60
+        self.open_programs.add("game")
+        self.assertEqual(self.l.if_forgotten(self.l.status()["holder"]), "")
+        with self.assertRaises(lock.Busy) as refused:
+            self.l.take("B", "game")
+        self.assertNotIn("release --owner", str(refused.exception))
+
+    def test_touch_marks_it_active_whatever_process_took_it(self):
+        self.clock.t += 600
+        self.assertTrue(self.l.touch("A"))
+        self.assertEqual(self.l.status()["holder"]["active"], self.clock.t)
+        self.assertEqual(self.l.status()["holder"]["pid"], 111)
+        self.assertFalse(self.l.touch("B"))
+
     def test_a_new_process_with_the_same_number_doesnt_count(self):
         me = os.getpid()
         self.assertTrue(lock.process_alive(me, lock.process_started(me)))
@@ -550,6 +578,16 @@ class Command(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "Released."))
         code, out = run_mpm(["lock", "status"], self.cfg)
         self.assertIn("Free", out)
+
+    def test_a_quiet_lock_says_the_way_out_in_status_and_release_stale(self):
+        run_mpm(["lock", "take", "--owner", "H3", "--pid", str(os.getpid())], self.cfg)
+        with mock.patch.object(lock, "QUIET_MINUTES", 0), mock.patch.object(lock, "programs_running", return_value=False), \
+                mock.patch.object(lock.Ledger, "__init__", autospec=True,
+                                  side_effect=lambda me, where: ORIGINAL_INIT(me, where, quiet_minutes=0,
+                                                                              running=lambda runs: False)):
+            for argv in (["lock", "status"], ["lock", "release-stale"], ["lock", "take", "--owner", "B"]):
+                with self.subTest(argv):
+                    self.assertIn('py mpm.py lock release --owner "H3"', run_mpm(argv, self.cfg)[1])
 
     def test_take_again_without_for_keeps_the_creation_kit(self):
         run_mpm(["lock", "take", "--owner", "session A", "--for", "ck"], self.cfg)

@@ -39,6 +39,8 @@ class Start(unittest.TestCase):
             nonlocal last
             self.assertEqual(exe, "SSEEdit.exe")
             last = next(looks, last)
+            if isinstance(last, OSError):
+                raise last
             return last
         clock = Clock()
         with mock.patch.object(win32, "pids_of", side_effect=pids_of), \
@@ -56,6 +58,20 @@ class Start(unittest.TestCase):
         found, popen, _ = self.run_start([[7], [7], [7], [7, 42]])
         popen.assert_called_once_with(["ModOrganizer.exe", "run", "SSEEdit"])
         self.assertEqual(found.pid, 42)
+
+    def test_a_look_that_fails_while_it_waits_is_tried_again(self):
+        found, _, _ = self.run_start([[7], OSError("tasklist failed"), [7, 42]])
+        self.assertEqual(found.pid, 42)
+
+    def test_when_no_look_worked_it_doesnt_say_that_none_started(self):
+        with self.assertRaisesRegex(OSError, "tasklist failed"):
+            self.run_start([[7], OSError("tasklist failed")], wait=3)
+        found, _, _ = self.run_start([[7], [7], OSError("tasklist failed")], wait=3)     # one look worked: none there
+        self.assertIsNone(found)
+
+    def test_a_look_that_fails_before_the_start_starts_nothing(self):
+        with self.assertRaises(OSError):        # which SSEEdit is ours couldn't be told afterwards
+            self.run_start([OSError("tasklist failed")])
 
     def test_an_sseedit_open_before_is_not_ours(self):
         found, _, clock = self.run_start([[7]], wait=10)

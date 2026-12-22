@@ -71,6 +71,8 @@ class FakeGame:
             def do_GET(self):
                 if self._gone():
                     return
+                if self.path.startswith("/api/events"):
+                    return self._send(*fake.events_since(int(self.path.rsplit("=", 1)[-1])))
                 fake.health_looks += 1
                 if fake.health_code != 200:
                     return self._send(fake.health_code, {"code": fake.health_code, "error": "main-thread task did not start"})
@@ -90,6 +92,10 @@ class FakeGame:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         serve(self.server)
+
+    def events_since(self, number: int):
+        """What /api/events?since=N answers: this one is a DevBench without it (test_runs_alone.py has one with)."""
+        return 404, {"error": "no such page"}
 
     def frame_now(self) -> int:
         return self.frame if self.frame < 0 else self.frame + int(self.clock() * self.FPS)
@@ -595,7 +601,7 @@ class GateTests(unittest.TestCase):
             ingame.load_save(self.db, "MPM_C-Glade")
         accepted = [b for b in self.fake.sent("menu") if b.get("action") == "accept"]
         self.assertEqual(accepted, [{"action": "accept", "index": 0}])
-        self.assertEqual(len(self.fake.sent("console")), 1)      # epc, once the game is free
+        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["epc", *ingame.NO_AUTOSAVES])  # once it's free
 
     def loads_at_once(self, answer_more):
         """load_save with the gate on: the game is busy until the load is sent, then free."""

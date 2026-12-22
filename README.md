@@ -69,7 +69,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 ### 2. Every modding session
 
 1. Open MO2 with the **Mod Dev** profile.
-2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results, our Papyrus errors and who has the game/CK/xEdit lock.
+2. Click **Moth window** (Desktop or Start menu; if there's none, do step 1.7 first). The small window shows whether everything is ready, what's running, the last result, test results, our Papyrus errors and who has the game/CK/xEdit lock. While a Claude session works on its own, it also shows in large letters how long ago that session wrote in its work log, and its questions for you ([how to set that up](docs/commands.md#a-run-nobody-is-watching)).
 3. Click **Open studio** in it for the full page in your browser; it starts the studio if none is running. **Journal** opens the same page at its journal: the latest runs, and all one printed when you click it. (`py mpm.py studio` starts one by hand; its page is `http://127.0.0.1:8471/`.)
 4. Work. Every `mpm` run is written down, so the Moth window, the studio and `py mpm.py journal` show what happened.
 
@@ -82,7 +82,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 - **From another folder**, give the full path: `py X:\Modding\Tools\mpm\mpm.py ready`.
 - `py` shows what a command prints. `pyw` runs it without a console window (that's how the Moth window starts).
 - **`<mod>`** in a command is the mod's folder name in moth-priest-mods, such as `duskwing-moth` (this works once `mods_repo` is set; without it, give the folder's full path).
-- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`. `mpm test` and `mpm test-save` also have `3`: the game stayed busy (a save loading, a menu open...), so wait and run it again, with a line `Busy: <why>`; when the game isn't running at all they say `Refused` (`2`).
+- **Exit codes**, the same for every command: `0` done, `1` problems found (or a step failed), `2` refused, with nothing done and a line `Refused: <why>`. `mpm test`, `mpm test-save` and `mpm live` also have `3`: the game stayed busy (a save loading, a menu open...; `mpm test`: before a single step was done), so wait and run it again, with a line `Busy: <why>`; when the game isn't running at all they say `Refused` (`2`).
 
 ### 4. Where everything is
 
@@ -125,7 +125,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
-| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
+| test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you, and started again after a crash; `--match "(H4)"` for only the tests with that in their name). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
 | look at something in the running game | `py mpm.py live <script>`: a short script that loads a save, goes there, asks and takes pictures, all at once (`--words` lists what it can say) |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |

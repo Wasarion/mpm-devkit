@@ -124,6 +124,40 @@ class InGame(unittest.TestCase):
                                                    else {"messageBoxOpen": False, "openMenus": ["HUD Menu"]})
 
 
+class Match(InGame):
+    """--match TEXT: the tests of one piece, by a part of their names."""
+
+    def setUp(self):
+        super().setUp()
+        self.recipe([dict(BOOK, name=name) for name in ("The lamp opens (H4)", "The lamp burns (H4)", "The bridge (G5)")])
+
+    def test_it_runs_the_tests_whose_name_has_the_text(self):
+        code, text = self.run_cli("moth", "--match", "(h4)")
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 of the mod's 3 tests picked", text)
+        self.assertIn("2 passed, 0 failed", text)
+        self.assertNotIn("bridge", text)
+
+    def test_more_than_one_text_and_a_whole_name(self):
+        code, text = self.run_cli("moth", "--match", "burns", "--match", "g5")
+        self.assertIn("2 passed", text)
+        code, text = self.run_cli("moth", "--match", "burns", "--test", "The bridge (G5)")
+        self.assertIn("2 passed", text)
+
+    def test_a_text_no_name_has_is_refused(self):
+        code, text = self.run_cli("moth", "--match", "(H4)", "--match", "(H9)")
+        self.assertEqual(code, 2, text)
+        self.assertIn("no test of moth has '(H9)' in its name", text)
+        self.assertIn("--list", text)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_with_list_it_only_shows_them(self):
+        code, text = self.run_cli("moth", "--match", "(H4)", "--list", url="http://127.0.0.1:9")
+        self.assertEqual(code, 0, text)
+        self.assertIn("The lamp burns (H4)", text)
+        self.assertNotIn("bridge", text)
+
+
 class Tests(InGame):
     # --- listing and readiness ---------------------------------------------------------------------
     def test_list_needs_no_game(self):
@@ -805,7 +839,7 @@ class LoadWithAMenuOpen(unittest.TestCase):
         self.assertEqual(sent[:2], ["list", "load"], sent)      # one look, then the load
         self.assertNotIn("close", " ".join(sent))
         self.assertEqual(shown, "loaded the test save MPM_C-Glade")
-        self.assertEqual([b["command"] for n, b in self.fake.calls if n == "console"], ["epc"])
+        self.assertEqual([b["command"] for n, b in self.fake.calls if n == "console"], ["epc", *ingame.NO_AUTOSAVES])
 
     def test_a_tutorial_popup_is_closed_before_the_load_too(self):
         # 9 Dec: a Tutorial Menu popup paused the game, and a test with it

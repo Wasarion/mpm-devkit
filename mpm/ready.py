@@ -161,10 +161,13 @@ def _mods(cfg, m) -> list:
             continue
         try:
             target = mo2sync.pick_target(m, plugins, to)
+            actions = [i.action for i in mo2sync.deploy_plan(repo, name, m.mod_dir(target))]
         except mo2sync.Refused as e:
             out.append(Check("Mods", "warn", f"{name}: {e}"))
             continue
-        actions = [i.action for i in mo2sync.deploy_plan(repo, name, m.mod_dir(target))]
+        except OSError as e:        # a deploy or pull is moving files, or a program holds one
+            out.append(Check("Mods", "warn", f"{name}: can't be compared with MO2 just now ({e})"))
+            continue
         edited = actions.count("edited_in_mo2")
         to_deploy = actions.count("copy") + actions.count("replace")
         only = actions.count("only_in_mo2")
@@ -177,7 +180,10 @@ def _mods(cfg, m) -> list:
             out.append(Check("Mods", "info", f"{name}: {only} only in MO2 (pull them if they belong in the repo)"))
         if not (edited or to_deploy or only):
             out.append(Check("Mods", "ok", f"{name}: in sync with {target}"))
-    left = mo2sync.ours_in_overwrite(m, all_plugins, papyrus_log.script_names(repo))
+    try:
+        left = mo2sync.ours_in_overwrite(m, all_plugins, papyrus_log.script_names(repo))
+    except OSError as e:
+        return out + [Check("Mods", "warn", f"MO2's overwrite folder can't be read just now ({e})")]
     if left:
         out.append(Check("Mods", "warn", f"{len(left)} file(s) of ours in MO2's overwrite folder: move them into their [WIP] mod"))
     return out

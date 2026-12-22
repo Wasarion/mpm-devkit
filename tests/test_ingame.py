@@ -245,31 +245,36 @@ class Tests(InGame):
         self.assertTrue(kept[0].endswith("the moth.png"))
         self.assertIn(kept[0], text)
 
-    def slow_move(self, far, move=None, loading=2, script="ObjectReference"):
+    def slow_move(self, far, move=None, loading=2, script="ObjectReference", function="MoveTo", look=None):
         """A test that moves someone (the player) 2700 units from a marker, in a game where that takes a loading
         screen of more than 5 seconds: DevBench gives up on the call (504) while the Loading Menu is open.
-        far: how far from the marker they stand afterwards. loading: how many looks still see the loading screen."""
+        far: how far from the marker they stand afterwards (a list: one for each look).
+        loading: how many looks still see the loading screen. look: DevBench's answer to those looks, instead."""
         looks = {"left": loading}
+        fars = list(far) if isinstance(far, list) else [far]
 
         def papyrus(body):
             if body["function"] == "GetDistance":
-                return 200, {"called": True, "returned": far}
-            if body["function"] == "MoveTo":
+                return 200, {"called": True, "returned": fars.pop(0) if len(fars) > 1 else fars[0]}
+            if body["function"] == function:
                 return 504, {"error": "main-thread task did not start within 5000ms"}
             return 200, {"called": True, "returned": False}
 
         def menu(body):
-            if body.get("action") != "list" or "MoveTo" not in [b.get("function") for _, b in self.fake.calls]:
+            if body.get("action") != "list" or function not in [b.get("function") for _, b in self.fake.calls]:
                 return 200, {"queued": True, "openMenus": ["HUD Menu"]}
+            if look:
+                return look
             looks["left"] -= 1
             return 200, {"openMenus": ["HUD Menu"] + (["Loading Menu"] if looks["left"] >= 0 else [])}
         self.fake.answers.update(papyrus=papyrus, menu=menu)
         move = move or {"form": "0x14"}
         self.recipe([{"name": "to the bridge", "steps": [
-            {"tool": "papyrus", "args": {"action": "call", "script": script, "function": "MoveTo", "self": move,
+            {"tool": "papyrus", "args": {"action": "call", "script": script, "function": function, "self": move,
                                          "args": [{"form": "0x123"}, 0.0, 2700.0, 0.0, True]}},
             {"tool": "wait", "args": {"ms": 10}}]}])
-        with mock.patch.object(ingame, "MOVE_POLL", 0.01), mock.patch.object(ingame, "MOVE_WAIT", 0.3):
+        with mock.patch.object(ingame, "MOVE_POLL", 0.01), mock.patch.object(ingame, "MOVE_WAIT", 0.5), \
+                mock.patch.object(ingame, "MOVE_SETTLE", 0.1):
             return self.run_cli("moth")
 
     def test_a_player_moved_through_a_slow_loading_screen_has_arrived(self):
@@ -284,6 +289,22 @@ class Tests(InGame):
                 functions = [b.get("function") for _, b in self.fake.calls]
                 self.assertEqual(functions.count("MoveTo"), 1, "moved again")
                 self.assertIn("wait", self.fake.tools_called())
+                self.assertIn("slow loading screen", json.dumps(testrun.latest(self.builds)[0]))
+
+    def test_a_player_who_arrives_just_after_the_loading_screen(self):
+        code, text = self.slow_move(far=[None, 90000.0, 2700.0])
+        self.assertEqual(code, 0, text)
+
+    def test_no_loading_screen_means_the_move_never_happened(self):
+        # The player already stood about that far away: the distance alone proves nothing.
+        code, text = self.slow_move(far=2700.0, loading=0)
+        self.assertEqual(code, 1, text)
+        self.assertIn("did not start within 5000ms", text)
+
+    def test_another_error_while_looking_does_not_hide_the_first(self):
+        code, text = self.slow_move(far=2700.0, look=(400, {"error": "unknown action"}))
+        self.assertEqual(code, 1, text)
+        self.assertIn("did not start within 5000ms", text)
 
     def test_a_player_who_did_not_arrive_fails_with_devbench_own_words(self):
         for far in (90000.0, None):
@@ -298,8 +319,13 @@ class Tests(InGame):
         self.assertIn("did not start within 5000ms", text)
 
     def test_only_moving_the_player_is_forgiven(self):
-        code, text = self.slow_move(far=2700.0, move={"form": "0x456"})
-        self.assertEqual(code, 1, text)
+        for other in ({"move": {"form": "0x456"}}, {"function": "SetPosition"}):
+            with self.subTest(**other):
+                self.fake.calls.clear()
+                code, text = self.slow_move(far=2700.0, **other)
+                self.assertEqual(code, 1, text)
+                self.assertIn("did not start within 5000ms", text)
+                self.assertNotIn("GetDistance", [b.get("function") for _, b in self.fake.calls])
 
     def results(self):
         """The results.json of the newest test run (for the studio and the corner window)."""

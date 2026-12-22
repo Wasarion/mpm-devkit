@@ -252,7 +252,9 @@ SCENE_KEYS = {"scene", "plays", "actions", "wait"}
 HEARD_KEYS = {"heard", "said", "wait"}
 ACTIVATE_KEYS = {"activate", "go"}
 SITTING, ASLEEP = 3, 3      # Actor.GetSitState / GetSleepState: 3 = sitting / sleeping
+LOADING_MENU = "Loading Menu"
 MOVE_WAIT = 60.0            # seconds for the loading screen to end after a MoveTo of the player that DevBench gave up on
+MOVE_SETTLE = 5.0           # seconds without a loading screen in which the player must turn out to be there
 MOVE_POLL = 0.5
 MOVE_NEAR = 500             # units: how much the distance may differ from the asked one (the ground, a target that walks)
 ELSEWHERE = 1e30            # GetDistance to a reference in another cell: the largest float (3.4e38)
@@ -1116,41 +1118,49 @@ def _moves_player(tool: str, options: dict) -> bool:
             and str(options.get("function")).lower() == "moveto" and bool(options.get("args")))
 
 
-def _arrived(db: DevBench, options: dict):
+def _arrived(db: DevBench, options: dict, loading: bool):
     """After a MoveTo of the player that DevBench gave up on: how far they stand from the target once the
     loading screen has ended, when that is where MoveTo should have put them; else None.
     DevBench waits 5 seconds for the game's main thread. MoveTo to a place that isn't loaded opens a loading
     screen, and one that lasts longer than that gets the answer 504, though the player does arrive
-    (seen on 22 Dec 2026: the river by Windhelm, 5.7 s the first time, 4 s after that)."""
+    (seen on 22 Dec 2026: the river by Windhelm, 5.7 s the first time, 4 s after that).
+    loading: DevBench's answer named the loading screen. When it didn't, and none is seen here either, the
+    move never happened: the distance alone doesn't prove it (the player may have stood that far away already)."""
     target, *offset = options["args"]
     asked = math.hypot(*[n for n in offset[:3] if isinstance(n, (int, float))])
     deadline = time.monotonic() + MOVE_WAIT
-    while time.monotonic() < deadline:
+    settled = None                      # when the looks without a loading screen must have shown them there
+    while time.monotonic() < deadline and (settled is None or time.monotonic() < settled):
         try:
-            if "Loading Menu" not in (db.tool("menu", {"action": "list"}).get("openMenus") or []):
+            if LOADING_MENU in (db.tool("menu", {"action": "list"}).get("openMenus") or []):
+                loading, settled = True, None
+            else:
+                settled = settled or time.monotonic() + MOVE_SETTLE
                 far = _member(db, "ObjectReference", "GetDistance", PLAYER, target)
-                there = isinstance(far, (int, float)) and abs(far - asked) <= MOVE_NEAR
-                return far if there else None
+                if loading and isinstance(far, (int, float)) and abs(far - asked) <= MOVE_NEAR:
+                    return far
+        except Gone:
+            raise
         except Failed as e:
-            if e.code != 504:           # 504: still busy loading; ask again
-                raise
+            if e.code != 504:           # 504: still busy loading, ask again; else MoveTo's own error says more
+                return None
         time.sleep(MOVE_POLL)
     return None
 
 
-def _call(db: DevBench, tool: str, options: dict) -> dict:
-    """A step's call to DevBench. A MoveTo of the player through a slow loading screen isn't a failure
-    when they did arrive (_arrived); the call is never sent twice."""
+def _call(db: DevBench, tool: str, options: dict):
+    """(the answer, a note or "") of a step's call to DevBench. A MoveTo of the player through a slow loading
+    screen isn't a failure when they did arrive (_arrived); the call is never sent twice."""
     try:
-        return db.tool(tool, options)
+        return db.tool(tool, options), ""
     except Failed as e:
         if e.code != 504 or not _moves_player(tool, options):
             raise
-        far = _arrived(db, options)
+        far = _arrived(db, options, LOADING_MENU in str(e))
         if far is None:
             raise
-        print(f"       a slow loading screen: the player has arrived ({far:.0f} units from the target)")
-        return {"called": True, "returned": None}
+        return ({"called": True, "returned": None},
+                f"a slow loading screen: the player has arrived ({far:.0f} units from the target)")
 
 
 def _where_now(db: DevBench, ref: str, step: dict, forms: dict):
@@ -1822,7 +1832,9 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 continue
             options = _options(step, forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
-            answer = _call(db, step["tool"], options)
+            answer, note = _call(db, step["tool"], options)
+            if note:
+                print(f"       {note}")
             checked = []
             for path, want in step.get("expect", {}).items():
                 ok, shown = check(answer, path, want)
@@ -1830,7 +1842,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 if not ok:
                     raise Failed(f"{shown}")
                 checked.append(shown)
-            record.ok(_what(step, forms) + "".join(f"\n  ok {c}" for c in checked))
+            record.ok(_what(step, forms) + (f"\n  {note}" if note else "") + "".join(f"\n  ok {c}" for c in checked))
             if step["tool"] == "game" and options.get("action") == "load":
                 watch.start()           # the test loaded a save itself: its clock is the one to watch now
         _stop_if_died(watch)            # after the last step

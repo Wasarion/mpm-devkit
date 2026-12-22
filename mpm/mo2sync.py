@@ -431,8 +431,8 @@ def both_changed_plugin(repo: str, item: Item) -> str:
     """What stands against each other when the repo's plugin and MO2's both changed."""
     with open(item.dst, "rb") as old, open(item.src, "rb") as new:
         changes = plugin_changes(old.read(), new.read())
-    return (f"{item.rel} was changed both in MO2 and in the repo since they were last the same: the CK worked on an older "
-            f"plugin than the repo's ({repo}: is that the right worktree?). From the repo's to MO2's: {'; '.join(changes)}.")
+    return (f"{item.rel} was changed both in MO2 and in the repo since they were last the same: the CK didn't work on "
+            f"the plugin that the repo has now ({repo}: is that the right worktree?). From the repo's to MO2's: {'; '.join(changes)}.")
 
 
 def pull_stops(repo: str, mod: str, items: list) -> str:

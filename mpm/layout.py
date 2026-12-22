@@ -134,7 +134,8 @@ def _round(n: float):
     return int(round(n)) if abs(n - round(n)) < 0.01 else round(n, 2)
 
 
-SAME_PLACE = 8      # units: two pieces of one base closer than this on every axis, turned alike, are one too many
+SAME_PLACE = (8, 8, 2)      # units: two pieces of one base closer than this on every axis, turned alike, are one too
+                            # many (up and down less: vanilla stacks books 4 apart)
 
 
 def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0, lights: dict = None) -> list:
@@ -152,7 +153,7 @@ def check(lay: Layout, spots: list, bases: dict, room, placed: int = 0, lights: 
     for i, s in enumerate(spots):
         for t in spots[:i]:
             if (s.base == t.base and _same_turn(s.turn, t.turn)
-                    and all(abs(a - b) < SAME_PLACE for a, b in zip((s.x, s.y, s.z), (t.x, t.y, t.z)))):
+                    and all(abs(a - b) < near for a, b, near in zip((s.x, s.y, s.z), (t.x, t.y, t.z), SAME_PLACE))):
                 problems.append((lines[s.name], f"{s.name} stands where {t.name} (line {lines[t.name]}) stands"))
                 break
     count = len(lay.pieces)

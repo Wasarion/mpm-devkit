@@ -28,12 +28,13 @@ the backups folder, and replaces the plugin and its text in the repo and the plu
 Exit codes: 0 fine, 1 nothing found or problems, 2 refused.
 """
 import os
+import re
 import shutil
 import tempfile
 import time
 from collections import namedtuple
 
-from .. import (build, ck, joins, layout, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
+from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
                 records, spriggit)
 from . import find
 
@@ -74,6 +75,15 @@ def add_arguments(p):
                         description="which pieces stand where the layout says, read from the plugin's text (after ck-done)")
     cm.add_argument("layout", help="the layout file")
     cm.add_argument("--kit", default="Dwe", help="the kit whose joins `next to` uses (default: Dwe)")
+    fu = sub.add_parser("furnish", help="copy the things of a vanilla room built like one of ours, as layout lines",
+                        description="find the vanilla rooms built like a room of the layout, and copy what stands in one as layout lines")
+    fu.add_argument("layout", help="the layout file")
+    fu.add_argument("--room", required=True, metavar="NAME", help="the room: its pieces are called NAME1, NAME2 ...")
+    fu.add_argument("--from", dest="source", type=int, metavar="N", help="the vanilla room to copy: its number in the list shown without --from")
+    fu.add_argument("--skip", metavar="REGEX", help="leave out things whose editor ID matches")
+    fu.add_argument("--take", metavar="REGEX", help="also take things that are left out by themselves (containers, activators ...)")
+    fu.add_argument("--apply", action="store_true", help="with --from: add the lines to the layout file (without: only show them)")
+    fu.add_argument("--kit", default="Dwe", help="the letters the editor IDs of the kit's pieces start with (default: Dwe)")
 
 
 def vanilla_joins(cfg, kit: str, say=print) -> joins.Joins:
@@ -161,8 +171,7 @@ def _known(cfg, spots, with_bounds=False) -> Known:
                 if box:
                     known.bounds[base] = box
                 if found[0].type == "Lights":
-                    known.lights[base] = tuple(float(records._value([x for x in lines if x[:1] != " "], k) or 0)
-                                               for k in ("Radius", "FadeValue"))
+                    known.lights[base] = _light(lines)
         return known
     finally:
         index.close()
@@ -367,6 +376,100 @@ def _compare(args, cfg) -> int:
     return code
 
 
+def _furnish(args, cfg) -> int:
+    lay = _read_layout(args.layout)
+    spots, _ = layout.resolve(lay, vanilla_joins(cfg, args.kit))
+    room = [s for s in spots if re.fullmatch(re.escape(args.room) + r"\d+", s.name)]
+    if not room:
+        raise mo2sync.Refused(f"the layout has no room {args.room}: no piece is called {args.room}1, {args.room}2 ...")
+    try:
+        skip, take = (re.compile(p) if p else None for p in (args.skip, args.take))
+    except re.error as e:
+        raise mo2sync.Refused(f"--skip or --take isn't a pattern: {e}")
+    shell = layout_furnish.shell_of(layout_furnish.built(spots))
+    room_box = layout_furnish.box(room, _known(cfg, room, with_bounds=True).bounds)
+    index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}"))
+    try:
+        sources = records.sources_in(os.path.join(build.builds_dir(cfg), "vanilla-reference", "spriggit"))
+        index.refresh(sources)
+        found = layout_furnish.matches(room, index.kit_pieces(args.kit))
+        if not found:
+            print(f"No vanilla room is built like {args.room} ({len(room)} pieces).")
+            return 1
+        folders = {s.plugin: s.folder for s in sources}
+        base, blocks, texts = {}, {}, {}
+
+        def of(form):
+            if form not in base:
+                records_ = [r for r in index.by_form(form) if r.type != "ref"]
+                base[form] = max(records_, key=lambda r: records.load_rank(r.plugin), default=None)
+            return base[form]
+
+        def split(m):
+            """(what to copy, the names of what is left out, how many only appear later) of the things in this room."""
+            all_ = [(r, at, of(r.base)) for r, at in layout_furnish.inside(index.placed_in(m.place), m, room_box)]
+            keep = [i for i in all_ if i[2] and layout_furnish.wanted(i[2].edid, i[2].type, shell, skip, take)]
+            left = sorted({i[2].edid for i in all_ if i[2] and i[2].edid} - {i[2].edid for i in keep})
+            now = [i for i in keep if not layout_furnish.hidden(_block_of(index, folders, i[0], blocks))]
+            return now, left, len(keep) - len(now)
+        if args.source is None:
+            print(f"Vanilla rooms built like {args.room} ({len(room)} pieces), the best first:")
+            for n, m in enumerate(found, 1):
+                print(f"  {n}. {m.place}  {m.same} of {len(room)} pieces alike, {m.filled} filled, {len(split(m)[0])} things "
+                      f"(turned {m.turn}, moved {m.dx + 0:g}, {m.dy + 0:g}, {m.dz + 0:g})")
+            print("--from N shows the lines that furnish it as the Nth is.")
+            return 0
+        if not 1 <= args.source <= len(found):
+            raise mo2sync.Refused(f"--from {args.source}: there are {len(found)} rooms in the list")
+        m = found[args.source - 1]
+        keep, left, waiting = split(m)
+        things = []
+        for r, at, b in sorted(keep, key=lambda i: (i[2].edid.lower(), i[1])):
+            light = None
+            if b.type == "Lights":
+                if b.form not in texts:
+                    texts[b.form] = _light(records.text_of(folders[b.plugin], b))
+                light = texts[b.form]
+            things.append(layout_furnish.thing(b.edid, at, m, _block_of(index, folders, r, blocks), light))
+    finally:
+        index.close()
+    names = [f"{args.room}_{n:02d}" for n in range(1, len(things) + 1)]
+    lines = [layout_furnish.line_of(name, t) for name, t in zip(names, things)]
+    print("\n".join(lines))
+    print(f"{len(lines)} things from {m.place}." + (f" Left out: {', '.join(left)}." if left else "")
+          + (f" Also {waiting} that only appear later in the game." if waiting else ""))
+    if not args.apply:
+        print("Nothing was changed. --apply adds these lines to the layout.")
+        return 0
+    there = sorted({p.name for p in lay.pieces} & set(names))
+    if there:
+        raise mo2sync.Refused(f"the layout already has {', '.join(there[:5])}: delete the old lines of this room first")
+    with open(args.layout, encoding="utf-8", newline="") as f:
+        text = f.read()
+    end = "\r\n" if "\r\n" in text else "\n"
+    more = [f"# {args.room}: furnished as {m.place} (mpm layout furnish)", *lines]
+    with open(args.layout, "w", encoding="utf-8", newline="") as f:
+        f.write(text + ("" if text.endswith("\n") or not text else end) + end + end.join(more) + end)
+    print(f"Added to {args.layout}. Next: layout check, then layout write.")
+    return 0
+
+
+def _block_of(index, folders: dict, r, blocks: dict) -> list:
+    """The lines of a placed reference. blocks: those of each file read so far (a cell's file is read once)."""
+    rec = next(x for x in index.by_form(r.form) if x.type == "ref" and x.plugin == r.plugin)
+    key = (r.plugin, rec.path)
+    if key not in blocks:
+        with open(os.path.join(folders[r.plugin], *rec.path.split("/")), encoding="utf-8", errors="replace") as f:
+            blocks[key] = {records._value(b[:8], "FormKey"): b for b in layout_text.outdented(records._split(f.read())[1])}
+    return blocks[key][r.form]
+
+
+def _light(lines: list) -> tuple:
+    """A light record's own (radius, fade)."""
+    own = [line for line in lines if line[:1] != " "]
+    return tuple(float(records._value(own, k) or 0) for k in ("Radius", "FadeValue"))
+
+
 def _times(n: int) -> str:
     return f"{n} time" + ("" if n == 1 else "s")
 
@@ -383,6 +486,8 @@ def run(args, cfg) -> int:
             return _write(args, cfg)
         if args.action == "compare":
             return _compare(args, cfg)
+        if args.action == "furnish":
+            return _furnish(args, cfg)
         found = vanilla_joins(cfg, args.kit).around(args.piece)
     except mo2sync.Refused as e:
         print(f"Refused: {e}")

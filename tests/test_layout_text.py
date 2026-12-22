@@ -153,6 +153,13 @@ class Lines(unittest.TestCase):
         self.assertIn("isn't a light", found[0][1])
 
 
+    def test_a_pile_is_no_double(self):
+        """Two books on top of each other (Mzulft03 has them 4 units apart)."""
+        lay = layout.read(HEAD + "a Book at 1, 2, 3\nb Book at 1, 2, 7\nc Book at 1, 2, 7\n")
+        spots, _ = layout.resolve(lay, None)
+        self.assertEqual([line for line, _ in layout.check(lay, spots, {"Book": "1"}, None)], [6])
+
+
 class Steps(unittest.TestCase):
     def one(self, spot, stands, lights=None):
         return layout_place.steps([spot], "MPM_T_", [stands], lights)[0][0]

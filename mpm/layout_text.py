@@ -62,6 +62,12 @@ def read_block(block: list) -> Standing:
                     (float(radius or 0), float(fade or 0)) if radius or fade else None)
 
 
+def outdented(blocks: list) -> list:
+    """Reference blocks from deeper in a file (a world's cells), as they would stand in an interior cell's."""
+    deep = [len(b[0]) - len(b[0].lstrip()) for b in blocks]
+    return [[line[n:] for line in b] for n, b in zip(deep, blocks)]
+
+
 def standing(text: str) -> list:
     """Everything placed in the cell: [Standing]."""
     lines = text.splitlines()

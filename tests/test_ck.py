@@ -162,6 +162,23 @@ class Scripts(Base):
         self.assertIn('py mpm.py ck --stop --owner "tester"', said)
         self.assertNotIn("open windows", said)
 
+    def test_one_whose_windows_went_before_its_process_is_gone_too(self):
+        """22 Dec, killed in the middle of a script: its windows were away, its process not yet, and the script
+        said "no quest is open"."""
+        self.take()
+        for ends in (True, False):
+            self.kit.windows, looks = (lambda: []), []
+
+            def alive(pid):
+                looks.append(pid)
+                return not ends or len(looks) < 4
+            self.ck._win.process_alive = alive
+            with mock.patch.object(ck, "GONE_SECONDS", 0.2):
+                code, said = self.run_ck("-", script='tab("Quest Stages")')
+            self.assertEqual(code, 1)
+            self.assertIn("isn't running any more" if ends else "has no window left", said)
+            self.assertIn("since the last save() is lost", said)
+
     def test_a_script_can_reach_the_kit_behind_a_word(self):
         """`show.__self__` is how scripts drive a window there's no word for (CK knowledge base, lesson of G2)."""
         self.take()

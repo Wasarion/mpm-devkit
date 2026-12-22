@@ -4,6 +4,7 @@ import os
 import socket
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -13,7 +14,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, doctor, ingame, journal, lock, snapshot, studio, testrun  # noqa: E402
+from mpm import config, doctor, ingame, journal, lock, programs, snapshot, studio, testrun  # noqa: E402
 from mpm.commands import quest_doctor as doctor_command  # noqa: E402
 from mpm.commands import studio as studio_command  # noqa: E402
 from helpers import fake_repo, run_mpm, serve, write  # noqa: E402
@@ -176,6 +177,107 @@ class Live(unittest.TestCase):
         self.assertIn("0 error(s)", s.run_output(run_id))
         self.assertIsNone(s.run_output("../../mpm.local"))
         self.assertIsNone(s.run_output("nope"))
+
+
+    def test_a_run_in_the_journal_isnt_running_any_more(self):
+        # its mark couldn't be taken away
+        s, folder = make_studio()
+        a_run(folder)
+        done = journal.read(folder)[0]["id"]
+        for run_id in (done, "20261205-110000-xedit"):
+            write(os.path.join(folder, "runs", run_id + ".running"),
+                  json.dumps({"id": run_id, "command": "test", "args": {}, "started_at": 1000.0}))
+        self.assertEqual([r["id"] for r in s.live(now=1030.0)["running"]], ["20261205-110000-xedit"])
+
+    def test_the_journal_is_only_read_again_when_it_changed(self):
+        s, folder = make_studio()
+        a_run(folder)
+        with mock.patch.object(journal, "read", side_effect=journal.read) as read:
+            s.live()
+            self.assertEqual(len(s.live()["journal"]), 1)
+            self.assertEqual(read.call_count, 1)
+            a_run(folder)
+            self.assertEqual(len(s.live()["journal"]), 2)
+            self.assertEqual(read.call_count, 2)
+
+    def test_a_slow_answer_holds_up_nothing_else(self):
+        s, _ = make_studio()
+        slow = threading.Event()
+        going = threading.Event()
+
+        def make():
+            going.set()
+            slow.wait(10)
+        t = threading.Thread(target=s._cached, args=("setup", 300, make))
+        t.start()
+        self.addCleanup(t.join)
+        self.addCleanup(slow.set)
+        self.assertTrue(going.wait(5))
+        done = threading.Event()
+        threading.Thread(target=lambda: (s.live(), done.set()), daemon=True).start()
+        self.assertTrue(done.wait(5))
+
+    def test_open_programs_from_one_list(self):
+        s, _ = make_studio()
+        s.running = None
+        with mock.patch.object(programs, "open_now", return_value=lambda exe: exe == "ModOrganizer.exe") as listed:
+            pc = s.pc()
+        listed.assert_called_once()
+        self.assertEqual((pc["mo2"], pc["game"], pc["hung"]), (True, False, []))
+
+    def test_no_list_of_programs_is_unknown_not_closed(self):
+        s, _ = make_studio()
+        s.running = None
+        with mock.patch.object(programs, "open_now", side_effect=OSError("no list")):
+            pc = s.pc()
+        self.assertEqual([pc[k] for k in ("game", "mo2", "ck", "xedit")], [None] * 4)
+
+    def test_an_old_papyrus_log(self):
+        s, _ = make_studio(OURS)
+        now = time.time()
+        self.assertFalse(s.papyrus(now)["old"])
+        self.assertTrue(s.papyrus(now + 25 * 3600)["old"])      # not from this session: its errors are history
+
+
+class Unattended(unittest.TestCase):
+    """What the windows show of a run nobody is watching."""
+
+    def test_the_work_log(self):
+        s, _ = make_studio()
+        self.assertIsNone(s.live()["run"])              # none set
+        s.cfg.work_log = os.path.join(tempfile.mkdtemp(), "work log.md")
+        write(s.cfg.work_log, "## QUESTIONS\n- Which key?\n## Log\n- 23 Dec: START\n")
+        run = s.live()["run"]
+        self.assertEqual((run["state"], run["last"], run["questions"]), ("going", "23 Dec: START", ["Which key?"]))
+
+    def test_the_last_24_hours(self):
+        now = time.mktime((2026, 12, 23, 14, 0, 0, 0, 0, -1))
+
+        def entry(started, command, code, summary=""):
+            return {"started": started, "command": command, "exit": code, "summary": summary}
+        entries = [entry("2026-12-23 13:00:00", "test", 0), entry("2026-12-23 12:00:00", "test", 1),
+                   entry("2026-12-23 11:00:00", "test", 2), entry("2026-12-23 08:12:00", "ck", "crash"),
+                   entry("2026-12-22 15:00:00", "find", 1, "the details (send them with a bug report): x.txt"),
+                   entry("2026-12-22 13:59:00", "test", 1), entry(None, "test", 1)]
+        day = studio.last_day(entries, now)
+        self.assertEqual(day["text"], "Last 24 h: 5 runs · mpm test 1 ok, 1 failed · 2 crashes (ck 08:12)")
+        self.assertEqual(day["crashes"], 2)
+        self.assertEqual(studio.last_day(entries[:1], now)["text"], "Last 24 h: 1 run · mpm test 1 ok, 0 failed")
+        self.assertEqual(studio.last_day([], now)["text"], "Last 24 h: no runs")
+
+    def test_what_could_stop_it(self):
+        s, _ = make_studio(running=("SkyrimSE.exe",))
+        s.hung = lambda exe: exe == "SkyrimSE.exe"
+        s.watch.usage = lambda drive: types.SimpleNamespace(free=1024 ** 4)
+        self.assertEqual(s.live()["alerts"], [])
+        s.watch._since[("hung", "game")] = time.time() - 300
+        s._cache.clear()
+        self.assertEqual([a["text"] for a in s.live()["alerts"]], ["The game hasn't answered for 5 min"])
+
+    def test_the_lock_says_what_it_is_for(self):
+        s, _ = make_studio()
+        s.ledger.take("hall session", "ck")
+        self.assertEqual(s.live()["lock"]["runs"], "ck")
 
 
 class Lock(unittest.TestCase):
@@ -351,7 +453,7 @@ class Page(unittest.TestCase):
             page = f.read()
         for part in ('id="lock"', 'id="tools-box"', 'id="doctor"', 'id="doctor-out"', 'id="snapshots"',
                      "/api/quest-doctor?mod=", "d.lock", "d.doctor_mods", "d.snapshots",
-                     'id="layouts"', "d.layouts"):
+                     'id="layouts"', "d.layouts", 'id="run-box"', "d.run", "d.day", "d.alerts", 'id="silent"'):
             self.assertIn(part, page)
 
     def test_the_tests_panel_shows_what_the_quest_doctor_found_at_a_failed_test(self):
@@ -414,9 +516,11 @@ class Server(unittest.TestCase):
         with urllib.request.urlopen(self.base + path, timeout=5) as r:
             return r.status, r.headers.get("Content-Type", ""), r.read().decode("utf-8")
 
-    def status_of(self, path, method="GET"):
+    def status_of(self, path, method="GET", headers=None):
+        asked = urllib.request.Request(self.base + path, method=method, data=b"" if method == "POST" else None,
+                                       headers=headers or {})
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.base + path, method=method, data=b"" if method == "POST" else None), timeout=5) as r:
+            with urllib.request.urlopen(asked, timeout=5) as r:
                 return r.status
         except urllib.error.HTTPError as e:
             e.close()
@@ -424,6 +528,19 @@ class Server(unittest.TestCase):
 
     def test_only_on_this_pc(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_a_website_cant_read_it_through_a_name_of_its_own(self):
+        port = self.server.server_address[1]
+        for host, status in ((f"127.0.0.1:{port}", 200), (f"localhost:{port}", 200), (f"evil.example:{port}", 403),
+                             ("evil.example", 403), ("127.0.0.1:1", 403)):
+            self.assertEqual(self.status_of("/api/live", headers={"Host": host}), status, host)
+
+    def test_a_website_cant_ask_the_quest_doctor(self):
+        spriggit_text(self.studio.cfg.mods_repo)
+        with mock.patch.object(doctor_command, "run", side_effect=a_report) as asked:
+            for site, status in (("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)):
+                self.assertEqual(self.status_of("/api/quest-doctor?mod=book", headers={"Sec-Fetch-Site": site}), status, site)
+        self.assertEqual(asked.call_count, 2)
 
     def test_the_page(self):
         status, kind, text = self.get("/")

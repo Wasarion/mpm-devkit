@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -224,6 +225,29 @@ class Reading(unittest.TestCase):
 
     def test_no_journal_yet(self):
         self.assertEqual(journal.read(tempfile.mkdtemp(prefix="mpm-journal-")), [])
+
+
+class Words(unittest.TestCase):
+    NOW = time.mktime((2026, 12, 23, 14, 0, 0, 0, 0, -1))
+
+    def test_a_time_of_another_day_says_the_day(self):
+        for text, said in (("2026-12-23 14:02:11", "14:02"), ("2026-12-20 14:02:11", "20 Dec 14:02"),
+                           ("2026-12-14 14:30", "14 Dec 14:30"), ("", "?"), (None, "?"), ("soon", "?")):
+            self.assertEqual(journal.clock(journal.moment(text), self.NOW), said, text)
+
+    def test_which_runs_crashed(self):
+        # a command that crashes, or meets a file it can't use: the kit catches both and ends with exit code 1
+        folder = tempfile.mkdtemp(prefix="mpm-journal-")
+
+        def no_file(args, cfg):
+            raise PermissionError(13, "Access denied", "x.esp")
+        run_cli(folder, ["check", "a"], fake_command(crash=True))
+        run_cli(folder, ["check", "a"], types.SimpleNamespace(
+            NAME="check", HELP="", add_arguments=lambda p: p.add_argument("mod"), run=no_file))
+        run_cli(folder, ["check", "a"], fake_command(code=1))
+        self.assertEqual([journal.crashed(e) for e in entries(folder)], [True, True, False])
+        self.assertTrue(journal.crashed({"exit": "crash", "summary": "OSError"}))
+        self.assertFalse(journal.crashed({"exit": 1, "summary": "mpm find stopped: Broken pipe"}))   # | head
 
 
 class Command(unittest.TestCase):

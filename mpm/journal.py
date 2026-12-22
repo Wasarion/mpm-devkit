@@ -24,6 +24,7 @@ it off). It's never in the repo. A journal that can't be written never stops a c
 import io
 import json
 import os
+import re
 import sys
 import time
 from contextlib import redirect_stdout
@@ -76,6 +77,34 @@ def last_line(text: str) -> str:
     """The last line with something on it (the line a run ends with)."""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+def crashed(entry: dict) -> bool:
+    """Did this run end on an error instead of an answer? cli._guarded catches most of those: then the
+    exit code is 1 and the last line says so. ("Broken pipe" is only `mpm ... | head`.)"""
+    summary = str(entry.get("summary") or "")
+    return entry.get("exit") == "crash" or summary.startswith("the details (send them with a bug report)") or (
+        re.match(r"mpm \S+ stopped: ", summary) is not None and not summary.endswith("Broken pipe"))
+
+
+def moment(text):
+    """The time in a text such as an entry's "started" ("2026-12-05 10:15:02"), or None if there is none."""
+    for form in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return time.mktime(time.strptime(text, form))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return None
+
+
+def clock(at, now: float) -> str:
+    """'14:02', or '13 Dec 14:02' when that was another day; '?' when at is None."""
+    if at is None:
+        return "?"
+    then = time.localtime(at)
+    if then[:3] == time.localtime(now)[:3]:
+        return time.strftime("%H:%M", then)
+    return f"{then.tm_mday} " + time.strftime("%b %H:%M", then)
 
 
 def _new_id(folder: str, started: float, command: str) -> str:

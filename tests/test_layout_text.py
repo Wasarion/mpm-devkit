@@ -352,6 +352,12 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertEqual(self.names().count("MPM_T_more"), 1)
 
+    def test_the_kit_knows_afterwards_that_both_sides_have_it(self):
+        """So a later change by the CK is newer, not "changed on both sides"."""
+        self.assertEqual(self.run_write("--apply")[0], 0)
+        record = mo2sync.read_record(mo2sync.record_file(self.cfg, os.path.dirname(self.wip)))
+        self.assertEqual(record[NAME.lower()]["id"], mo2sync.git_blob(self.bytes(self.plugin)))
+
     def test_a_locked_plugin_in_mo2_changes_nothing(self):
         before, real = self.bytes(self.plugin), os.replace
 

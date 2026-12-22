@@ -245,6 +245,62 @@ class Tests(InGame):
         self.assertTrue(kept[0].endswith("the moth.png"))
         self.assertIn(kept[0], text)
 
+    def slow_move(self, far, move=None, loading=2, script="ObjectReference"):
+        """A test that moves someone (the player) 2700 units from a marker, in a game where that takes a loading
+        screen of more than 5 seconds: DevBench gives up on the call (504) while the Loading Menu is open.
+        far: how far from the marker they stand afterwards. loading: how many looks still see the loading screen."""
+        looks = {"left": loading}
+
+        def papyrus(body):
+            if body["function"] == "GetDistance":
+                return 200, {"called": True, "returned": far}
+            if body["function"] == "MoveTo":
+                return 504, {"error": "main-thread task did not start within 5000ms"}
+            return 200, {"called": True, "returned": False}
+
+        def menu(body):
+            if body.get("action") != "list" or "MoveTo" not in [b.get("function") for _, b in self.fake.calls]:
+                return 200, {"queued": True, "openMenus": ["HUD Menu"]}
+            looks["left"] -= 1
+            return 200, {"openMenus": ["HUD Menu"] + (["Loading Menu"] if looks["left"] >= 0 else [])}
+        self.fake.answers.update(papyrus=papyrus, menu=menu)
+        move = move or {"form": "0x14"}
+        self.recipe([{"name": "to the bridge", "steps": [
+            {"tool": "papyrus", "args": {"action": "call", "script": script, "function": "MoveTo", "self": move,
+                                         "args": [{"form": "0x123"}, 0.0, 2700.0, 0.0, True]}},
+            {"tool": "wait", "args": {"ms": 10}}]}])
+        with mock.patch.object(ingame, "MOVE_POLL", 0.01), mock.patch.object(ingame, "MOVE_WAIT", 0.3):
+            return self.run_cli("moth")
+
+    def test_a_player_moved_through_a_slow_loading_screen_has_arrived(self):
+        # Seen on 22 Dec 2026: the river by Windhelm took 5.7 s to load, and the test failed there, though
+        # the player stood where MoveTo had put them.
+        for script in ("ObjectReference", "actor"):
+            with self.subTest(script=script):
+                self.fake.calls.clear()
+                code, text = self.slow_move(far=2712.0, script=script)
+                self.assertEqual(code, 0, text)
+                self.assertIn("arrived", text)
+                functions = [b.get("function") for _, b in self.fake.calls]
+                self.assertEqual(functions.count("MoveTo"), 1, "moved again")
+                self.assertIn("wait", self.fake.tools_called())
+
+    def test_a_player_who_did_not_arrive_fails_with_devbench_own_words(self):
+        for far in (90000.0, None):
+            with self.subTest(far=far):
+                code, text = self.slow_move(far=far)
+                self.assertEqual(code, 1, text)
+                self.assertIn("did not start within 5000ms", text)
+
+    def test_a_loading_screen_that_never_ends_fails(self):
+        code, text = self.slow_move(far=2700.0, loading=10**6)
+        self.assertEqual(code, 1, text)
+        self.assertIn("did not start within 5000ms", text)
+
+    def test_only_moving_the_player_is_forgiven(self):
+        code, text = self.slow_move(far=2700.0, move={"form": "0x456"})
+        self.assertEqual(code, 1, text)
+
     def results(self):
         """The results.json of the newest test run (for the studio and the corner window)."""
         runs = testrun.latest(self.builds)

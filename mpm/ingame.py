@@ -155,6 +155,7 @@ the errors from our mods.
 """
 import contextlib
 import json
+import math
 import ntpath
 import os
 import re
@@ -251,6 +252,9 @@ SCENE_KEYS = {"scene", "plays", "actions", "wait"}
 HEARD_KEYS = {"heard", "said", "wait"}
 ACTIVATE_KEYS = {"activate", "go"}
 SITTING, ASLEEP = 3, 3      # Actor.GetSitState / GetSleepState: 3 = sitting / sleeping
+MOVE_WAIT = 60.0            # seconds for the loading screen to end after a MoveTo of the player that DevBench gave up on
+MOVE_POLL = 0.5
+MOVE_NEAR = 500             # units: how much the distance may differ from the asked one (the ground, a target that walks)
 ELSEWHERE = 1e30            # GetDistance to a reference in another cell: the largest float (3.4e38)
 
 
@@ -1100,6 +1104,55 @@ def _member(db: DevBench, script: str, function: str, ref: str, *args):
     return db.tool("papyrus", call).get("returned")
 
 
+def _moves_player(tool: str, options: dict) -> bool:
+    """Is this step a Papyrus MoveTo that moves the player?"""
+    on = options.get("self")
+    who = str(on.get("form") if isinstance(on, dict) else on)
+    try:
+        player = int(who, 16) == int(PLAYER, 16)
+    except ValueError:
+        player = who.lower() in ("player", "playerref")
+    return (tool == "papyrus" and options.get("action") == "call" and player
+            and str(options.get("function")).lower() == "moveto" and bool(options.get("args")))
+
+
+def _arrived(db: DevBench, options: dict):
+    """After a MoveTo of the player that DevBench gave up on: how far they stand from the target once the
+    loading screen has ended, when that is where MoveTo should have put them; else None.
+    DevBench waits 5 seconds for the game's main thread. MoveTo to a place that isn't loaded opens a loading
+    screen, and one that lasts longer than that gets the answer 504, though the player does arrive
+    (seen on 22 Dec 2026: the river by Windhelm, 5.7 s the first time, 4 s after that)."""
+    target, *offset = options["args"]
+    asked = math.hypot(*[n for n in offset[:3] if isinstance(n, (int, float))])
+    deadline = time.monotonic() + MOVE_WAIT
+    while time.monotonic() < deadline:
+        try:
+            if "Loading Menu" not in (db.tool("menu", {"action": "list"}).get("openMenus") or []):
+                far = _member(db, "ObjectReference", "GetDistance", PLAYER, target)
+                there = isinstance(far, (int, float)) and abs(far - asked) <= MOVE_NEAR
+                return far if there else None
+        except Failed as e:
+            if e.code != 504:           # 504: still busy loading; ask again
+                raise
+        time.sleep(MOVE_POLL)
+    return None
+
+
+def _call(db: DevBench, tool: str, options: dict) -> dict:
+    """A step's call to DevBench. A MoveTo of the player through a slow loading screen isn't a failure
+    when they did arrive (_arrived); the call is never sent twice."""
+    try:
+        return db.tool(tool, options)
+    except Failed as e:
+        if e.code != 504 or not _moves_player(tool, options):
+            raise
+        far = _arrived(db, options)
+        if far is None:
+            raise
+        print(f"       a slow loading screen: the player has arrived ({far:.0f} units from the target)")
+        return {"called": True, "returned": None}
+
+
 def _where_now(db: DevBench, ref: str, step: dict, forms: dict):
     """(everything as the step wants, what was seen) for one look at `ref`."""
     ok, seen = True, []
@@ -1769,7 +1822,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 continue
             options = _options(step, forms)
             print(f"  {number}. {step['tool']} {_short(options)}")
-            answer = db.tool(step["tool"], options)
+            answer = _call(db, step["tool"], options)
             checked = []
             for path, want in step.get("expect", {}).items():
                 ok, shown = check(answer, path, want)

@@ -420,12 +420,12 @@ const openTopics = new Set();
 let shownDialogue = "";
 
 function drawDialogue(mods) {
+  document.getElementById("dialogue-box").hidden = mods.length === 0;    // also when unchanged: sayIn may have shown it
   const now = JSON.stringify(mods);
   if (now === shownDialogue) return;
   shownDialogue = now;
   const box = document.getElementById("dialogue");
   box.replaceChildren();
-  document.getElementById("dialogue-box").hidden = mods.length === 0;
   for (const m of mods) {
     const c = el("div", "card");
     const top = el("div", "test-head");

@@ -172,6 +172,18 @@ def _tail(path: str, lines: int) -> str:
         return ""
 
 
+def own_names(port: int) -> set:
+    """What a browser calls this server (its Host header); it leaves out port 80, a website's usual one."""
+    names = {HOST, "localhost"}
+    return {f"{name}:{port}" for name in names} | (names if port == 80 else set())
+
+
+def _ended(test_run: dict) -> dict:
+    """A test run that was killed: its results.json says "running" for good."""
+    tests = [dict(t, state="stopped") if t.get("state") == "running" else t for t in test_run.get("tests") or []]
+    return dict(test_run, state="stopped", tests=tests)
+
+
 class Studio:
     """What the page shows, read fresh (or from a short cache) on each request.
     log_path, running, hung and ledger (the game/CK/xEdit lock) can be swapped in the tests."""
@@ -182,7 +194,10 @@ class Studio:
         self.running = running              # None: programs.open_now(), one list for all of them
         self.hung = programs.hung
         self.ledger = ledger or lock.Ledger(lock.folder(cfg))
-        self.watch = watch.Watch([build.builds_dir(cfg), cfg.journal, cfg.mods_repo, cfg.game_dir, os.path.expanduser("~")])
+        mo2_mods = os.path.join(xedit.instance_dir(cfg.mo2_instance), "mods")
+        self.watch = watch.Watch([build.builds_dir(cfg), cfg.journal, cfg.mods_repo, mo2_mods, cfg.game_dir,
+                                  os.path.expanduser("~")])
+        self.work_log = worklog.WorkLog(cfg.work_log)
         self._lock = threading.Lock()
         self._cache, self._making = {}, {}
         self._read = (None, [])             # the journal's entries, and the file they were read from
@@ -258,6 +273,17 @@ class Studio:
         ended = {e.get("id") for e in self._entries()} if marks else set()
         return [m for m in marks if m["id"] not in ended]
 
+    def _tests(self, now=None) -> list:
+        """Each mod's newest test run. One that says "running" is, only while the journal knows of an `mpm test`
+        that is going (without a journal nothing can tell)."""
+        def look():
+            return testrun.latest(build.builds_dir(self.cfg))
+        runs = look()
+        if not self.cfg.journal or not any(r.get("state") == "running" for r in runs) or any(
+                m["command"] == "test" for m in self._running(now)):
+            return runs
+        return [_ended(r) if r.get("state") == "running" else r for r in look()]    # look again: it may just have ended
+
     def live(self, now=None) -> dict:
         now = time.time() if now is None else now
         folder = self.cfg.journal
@@ -270,10 +296,10 @@ class Studio:
         pc = self.pc()
         held = self._cached("lock", PC_SECONDS, lambda: lock_state(self.ledger, now))
         return {"kit": VERSION, "journal_dir": folder, "mods_repo": self.cfg.mods_repo,
-                "run": worklog.look(self.cfg.work_log, now), "day": last_day(self._entries(), now),
+                "run": self.work_log.look(now), "day": last_day(self._entries(), now),
                 "alerts": self._cached("alerts", PC_SECONDS, lambda: self.watch.alerts(now, pc, held)),
                 "pc": pc, "running": running, "journal": entries, "papyrus": self.papyrus(now),
-                "tests": testrun.latest(build.builds_dir(self.cfg)), "lock": held,
+                "tests": self._tests(now), "lock": held,
                 "snapshots": snapshots_taken(build.builds_dir(self.cfg)),
                 "layouts": [{"level": c.level, "text": c.text} for c in ready.layouts(build.builds_dir(self.cfg))],
                 "doctor_mods": self.doctor_mods()}
@@ -377,7 +403,7 @@ def make_server(studio: Studio, port: int, host: str = HOST):
             """Is a website asking? It could point a name of its own at this PC and read the page through
             it, so only our own names for it are answered; and only our page may ask the quest doctor."""
             port = self.server.server_address[1]
-            return (self.headers.get("Host") not in (f"{HOST}:{port}", f"localhost:{port}")
+            return (self.headers.get("Host") not in own_names(port)
                     or path == "/api/quest-doctor"
                     and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"))
 

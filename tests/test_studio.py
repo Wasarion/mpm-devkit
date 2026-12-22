@@ -245,10 +245,39 @@ class Unattended(unittest.TestCase):
     def test_the_work_log(self):
         s, _ = make_studio()
         self.assertIsNone(s.live()["run"])              # none set
-        s.cfg.work_log = os.path.join(tempfile.mkdtemp(), "work log.md")
-        write(s.cfg.work_log, "## QUESTIONS\n- Which key?\n## Log\n- 23 Dec: START\n")
+        s.work_log.path = os.path.join(tempfile.mkdtemp(), "work log.md")
+        write(s.work_log.path, "## QUESTIONS\n- Which key?\n## Log\n- 23 Dec: START\n")
         run = s.live()["run"]
         self.assertEqual((run["state"], run["last"], run["questions"]), ("going", "23 Dec: START", ["Which key?"]))
+
+    def test_a_tick_in_the_work_log_doesnt_make_a_dead_run_green(self):
+        s, _ = make_studio()
+        s.work_log.path = os.path.join(tempfile.mkdtemp(), "work log.md")
+        write(s.work_log.path, "## QUESTIONS\n- Which key?\n## Log\n- 23 Dec: START\n")
+        os.utime(s.work_log.path, (time.time() - 100 * 60,) * 2)
+        self.assertEqual(s.live()["run"]["state"], "silent")
+        write(s.work_log.path, "## QUESTIONS\n- [x] Which key?\n## Log\n- 23 Dec: START\n")
+        self.assertEqual(s.live()["run"]["state"], "silent")
+
+    def test_a_killed_test_run_isnt_running(self):
+        s, folder = make_studio()
+        builds = s.cfg.builds
+        r = testrun.Record(os.path.join(builds, "book", "tests", "20261223-120000"), "book", ["opens", "closes"])
+        r.start_test("opens", steps=1)
+        [run] = s.live()["tests"]
+        self.assertEqual((run["state"], [t["state"] for t in run["tests"]]), ("stopped", ["stopped", "waiting"]))
+        mark = os.path.join(folder, "runs", "20261223-120000-test.running")
+        write(mark, json.dumps({"id": "20261223-120000-test", "command": "test", "started_at": time.time()}))
+        self.assertEqual(s.live()["tests"][0]["state"], "running")
+        os.remove(mark)
+        s.cfg.journal = ""                  # no journal: nothing says if it's still going
+        self.assertEqual(s.live()["tests"][0]["state"], "running")
+
+    def test_mo2s_drive_is_watched_too(self):
+        with mock.patch.object(studio.xedit, "instance_dir", return_value=os.path.join("Q:" + os.sep, "MO2")), \
+                mock.patch.object(studio.watch, "Watch") as made:
+            make_studio()
+        self.assertIn(os.path.join("Q:" + os.sep, "MO2", "mods"), made.call_args.args[0])
 
     def test_the_last_24_hours(self):
         now = time.mktime((2026, 12, 23, 14, 0, 0, 0, 0, -1))
@@ -456,6 +485,11 @@ class Page(unittest.TestCase):
                      'id="layouts"', "d.layouts", 'id="run-box"', "d.run", "d.day", "d.alerts", 'id="silent"'):
             self.assertIn(part, page)
 
+    def test_an_empty_dialogue_part_goes_again_after_an_update_that_failed(self):
+        with open(studio.PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertLess(page.index('"dialogue-box").hidden ='), page.index("now === shownDialogue"))
+
     def test_the_tests_panel_shows_what_the_quest_doctor_found_at_a_failed_test(self):
         with open(studio.PAGE, encoding="utf-8") as f:
             page = f.read()
@@ -534,6 +568,10 @@ class Server(unittest.TestCase):
         for host, status in ((f"127.0.0.1:{port}", 200), (f"localhost:{port}", 200), (f"evil.example:{port}", 403),
                              ("evil.example", 403), ("127.0.0.1:1", 403)):
             self.assertEqual(self.status_of("/api/live", headers={"Host": host}), status, host)
+
+    def test_on_port_80_a_browser_leaves_the_port_out(self):
+        self.assertEqual(studio.own_names(8471), {"127.0.0.1:8471", "localhost:8471"})
+        self.assertEqual(studio.own_names(80), {"127.0.0.1:80", "localhost:80", "127.0.0.1", "localhost"})
 
     def test_a_website_cant_ask_the_quest_doctor(self):
         spriggit_text(self.studio.cfg.mods_repo)

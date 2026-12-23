@@ -338,9 +338,12 @@ class Tests(InGame):
         self.assertEqual(asked, [25000])
 
     def test_a_wait_in_game_hours_goes_out_as_it_is(self):
-        code, text, _ = self.waits(({"hours": 30}, {}))
-        self.assertEqual(code, 0, text)
-        self.assertEqual([b for n, b in self.fake.calls if n == "wait"], [{"hours": 30}])
+        # Also one that says "ms" besides: in pieces it would pass its hours several times.
+        for wait in ({"hours": 30}, {"hours": 3, "ms": 60000}, {"until": "noMenu", "ms": 60000}):
+            with self.subTest(wait=wait):
+                code, text, _ = self.waits((wait, {}))
+                self.assertEqual(code, 0, text)
+                self.assertEqual([b for n, b in self.fake.calls if n == "wait"], [wait])
 
     def test_a_player_moved_through_a_slow_loading_screen_has_arrived(self):
         # Seen on 22 Dec 2026: the river by Windhelm took 5.7 s to load, and the test failed there, though

@@ -80,6 +80,17 @@ class DeathWatch(InGame):
         # it stopped right after the wait: no step read the reloaded game
         self.assertNotIn("refs", [b.get("kind") for n, b in self.fake.calls if n == "inspect"])
 
+    def test_a_reload_in_the_middle_of_a_long_wait_is_noticed(self):
+        # A wait over 25 seconds goes out in pieces. The reloaded game's clock would be past the old time
+        # again by the end of it, so the watch looks after each piece.
+        days = iter((6.88, 7.0, 7.5))
+        self.clock.on_wait(lambda: setattr(self.clock, "days", next(days)))
+        self.recipe([{"name": "long", "steps": [{"tool": "wait", "args": {"ms": 75000}}]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("older autosave", text)
+        self.assertEqual(len([n for n, _ in self.fake.calls if n == "wait"]), 1)
+
     def test_a_step_that_would_pass_on_the_reloaded_game_still_fails(self):
         # The reload happens during the step that reads (a "where" that waits, in E3): its reading passes,
         # but it was taken from the older game.

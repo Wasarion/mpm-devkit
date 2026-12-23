@@ -1225,15 +1225,18 @@ def _arrived(db: DevBench, options: dict, loading: bool):
     return None
 
 
-def _call(db: DevBench, tool: str, options: dict):
+def _call(db: DevBench, tool: str, options: dict, between=None):
     """(the answer, a note or "") of a step's call to DevBench. A MoveTo of the player through a slow loading
     screen isn't a failure when they did arrive (_arrived). A wait of more than LONGEST_WAIT is asked for in
-    pieces; the answer is the last one's."""
+    pieces, with between() after each but the last (a test looks there if the player died); the answer is the
+    last one's."""
     ms = options.get("ms")
-    if tool == "wait" and type(ms) is int:
+    if tool == "wait" and type(ms) is int and not options.keys() & {"hours", "until"}:
         while ms > LONGEST_WAIT:
             db.tool(tool, {**options, "ms": LONGEST_WAIT})
             ms -= LONGEST_WAIT
+            if between:
+                between()
         options = {**options, "ms": ms}
     try:
         return db.tool(tool, options), ""
@@ -2107,7 +2110,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             clock = sets_clock(step["tool"], options)
             if clock:
                 watch.pause()
-            answer, note = _call(db, step["tool"], options)
+            answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:
                 raise Reloaded(why)

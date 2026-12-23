@@ -311,6 +311,37 @@ class Tests(InGame):
                 mock.patch.object(ingame, "MOVE_SETTLE", 0.1):
             return self.run_cli("moth")
 
+    def waits(self, *steps):
+        """The waits the game was asked for, in milliseconds, after a run of these steps."""
+        self.fake.calls.clear()
+        self.recipe([{"name": "waits", "steps": [{"tool": "wait", "args": a, **more} for a, more in steps]}])
+        code, text = self.run_cli("moth")
+        return code, text, [b.get("ms") for name, b in self.fake.calls if name == "wait"]
+
+    def test_a_long_wait_is_asked_for_in_pieces(self):
+        # DevBench takes 25 seconds at most: "'ms' must be an integer 0..25000" (seen on 23 Dec 2026).
+        for ms, pieces in ((25000, [25000]), (25001, [25000, 1]), (60000, [25000, 25000, 10000]), (0, [0])):
+            with self.subTest(ms=ms):
+                code, text, asked = self.waits(({"ms": ms}, {}))
+                self.assertEqual(code, 0, text)
+                self.assertEqual(asked, pieces)
+
+    def test_a_long_wait_answers_with_its_last_piece(self):
+        self.fake.answers["wait"] = lambda body: (200, {"completed": True, "ms": body["ms"]})
+        code, text, _ = self.waits(({"ms": 30000}, {"expect": {"completed": True, "ms": 5000}}))
+        self.assertEqual(code, 0, text)
+
+    def test_a_long_wait_stops_where_a_piece_fails(self):
+        self.fake.answers["wait"] = lambda body: (409, {"error": "hostiles nearby"})
+        code, text, asked = self.waits(({"ms": 60000}, {}))
+        self.assertEqual(code, 1, text)
+        self.assertEqual(asked, [25000])
+
+    def test_a_wait_in_game_hours_goes_out_as_it_is(self):
+        code, text, _ = self.waits(({"hours": 30}, {}))
+        self.assertEqual(code, 0, text)
+        self.assertEqual([b for n, b in self.fake.calls if n == "wait"], [{"hours": 30}])
+
     def test_a_player_moved_through_a_slow_loading_screen_has_arrived(self):
         # Seen on 22 Dec 2026: the river by Windhelm took 5.7 s to load, and the test failed there, though
         # the player stood where MoveTo had put them.

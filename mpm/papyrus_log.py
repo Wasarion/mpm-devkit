@@ -119,11 +119,21 @@ def check_profile(folder: str) -> None:
                       "'Use profile-specific game INI files' for it in MO2 first.")
 
 
-def state(folder: str) -> str:
-    """'on', 'off' or 'partly on', as the game will see it: skyrimcustom.ini wins over skyrim.ini."""
+def _switches(folder: str) -> list:
+    """Which of the KEYS are on, as the game will see it: skyrimcustom.ini wins over skyrim.ini."""
     values = get_values(_read(os.path.join(folder, "skyrim.ini")), SECTION)
     values.update(get_values(_read(os.path.join(folder, "skyrimcustom.ini")), SECTION))
-    on = [values.get(k.lower(), "0") == "1" for k in KEYS]
+    return [values.get(k.lower(), "0") == "1" for k in KEYS]
+
+
+def writes(folder: str) -> bool:
+    """Does the game write a log with this profile? The other KEYS only say more in it."""
+    return _switches(folder)[0]
+
+
+def state(folder: str) -> str:
+    """'on', 'off' or 'partly on', as the game will see it."""
+    on = _switches(folder)
     return "on" if all(on) else "off" if not any(on) else "partly on"
 
 

@@ -535,6 +535,28 @@ class Tests(InGame):
         tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
         self.assertEqual(len(tgms), 2)      # the kit's one (never switched again on a guess), then the test's own
 
+    # --- the Papyrus log ----------------------------------------------------------------------------
+    def logging(self, **keys):
+        folder = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev")
+        write(os.path.join(folder, "skyrimcustom.ini"), "[Papyrus]\n" + "".join(f"{k}={v}\n" for k, v in keys.items()))
+
+    def test_a_log_that_is_off_is_not_called_clean(self):
+        # 23 Dec: logging had been off for a week, the old log file was still there, and every run said
+        # "no errors from our mods during the tests".
+        for keys in ({}, {"bEnableLogging": 0, "bEnableTrace": 0}, {"bEnableLogging": 0, "bEnableTrace": 1}):
+            with self.subTest(keys=keys):
+                self.logging(**keys)
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 0, text)
+                self.assertNotIn("no errors", text)
+                self.assertIn("Papyrus log: logging is off in Mod Dev, so errors from our scripts can't be seen", text)
+                self.assertIn("papyrus-log on", text)
+
+    def test_a_log_that_is_on_and_has_no_errors(self):
+        self.logging(bEnableLogging=1, bEnableTrace=1, bLoadDebugInformation=1)
+        code, text = self.run_cli("moth")
+        self.assertIn("Papyrus log: no errors from our mods during the tests.", text)
+
     # --- the game's other switches -------------------------------------------------------------------
     SWITCHES = {"tcl": ("Collision -> On", "Collision -> Off"), "tgm": ("God Mode disabled.", "God Mode enabled."),
                 "tcai": ("All Combat AI processing is On", "All Combat AI processing is Off"),

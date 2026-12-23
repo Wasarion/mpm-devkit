@@ -6,7 +6,8 @@ quests before a player does. Each finding is
 - a problem: wrong for sure (a property never filled, a stage or fragment that doesn't exist, `x == 1`
   alone on a line, a script cast to another);
 - a warning: very likely wrong, worth a look (an OnUpdate nothing registers, a repeating update never
-  stopped, Delete without Disable, Clear on an alias that isn't Optional, an objective that doesn't exist);
+  stopped, Delete without Disable, Clear on an alias that isn't Optional, an objective that doesn't exist,
+  a list set to None);
 - a hint: a safer way, or something to glance at (`TryToEnable` instead of `GetRef().Enable()` on an alias
   that may be empty; an OR on the last condition).
 
@@ -197,7 +198,8 @@ def _conditions(text_dir: str, quests: dict) -> list:
             if not re.match(r"^\s*\w*Conditions:$", line):
                 continue
             items = [("\n".join(x)) for x in _items(_block(lines, n))]
-            if items and re.search(r"Flags:\n\s*- OR", items[-1]):
+            group = items and re.search(r"^\s*(- )?Conditions:$", items[-1], re.M)   # a perk's tab: looked at by itself
+            if items and not group and re.search(r"Flags:\n\s*- OR", items[-1]):
                 found.append(Finding("hint", name, "the last condition has OR, with nothing after it to OR with "
                                      "(harmless, and common in vanilla): check no condition is missing and the OR "
                                      "groups are the ones meant (Serana's dragon lines played in every fight)."))
@@ -307,6 +309,8 @@ class _ScriptsWhenAsked:
         return self.scripts[key]
 
 
+ARRAY = re.compile(r"\b\w+\s*\[\s*\]\s+(?:Property\s+)?(\w+)", re.I)     # a list by its name: ObjectReference[] moths
+SET_NONE = re.compile(r"^\s*(?:self\s*\.\s*)?(\w+)\s*=\s*None\s*$", re.I)
 STATEMENT_COMPARE = re.compile(r"^\s*(?!if\b|elseif\b|while\b|return\b)[\w.\[\]()]+\s*==\s*\S", re.I)
 SELF_CAST = re.compile(r"\(\s*self\s+as\s+form\s*\)\s+as\s+\w+", re.I)
 REF_REGISTER = re.compile(r"\b(GetRef|GetReference|GetActorRef|GetActorReference)\s*\(\s*\)\s*\.\s*"
@@ -318,6 +322,13 @@ REF_CALL = re.compile(r"\b(GetRef|GetReference|GetActorRef|GetActorReference)\s*
 def _script_checks(s: Script) -> list:
     found, where = [], lambda n: f"{s.name} line {n}"
     code = "\n".join(s.lines)
+    arrays = {m.group(1).lower() for m in ARRAY.finditer(code)}
+    for n, line in enumerate(s.lines, 1):
+        m = SET_NONE.match(line)
+        if m and m.group(1).lower() in arrays:
+            found.append(Finding("warning", where(n), f"`{line.strip()}`: a list can't be set to None. The game writes "
+                                 "\"Cannot cast from None\" in its log and the list stays as it was. Set its entries to "
+                                 "None, or give it a new list."))
     for n, line in enumerate(s.lines, 1):
         if STATEMENT_COMPARE.match(line):
             found.append(Finding("problem", where(n), f"`{line.strip()}` compares and throws the answer away: "

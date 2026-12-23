@@ -472,6 +472,10 @@ def _names_used(step: dict) -> list:
     return names
 
 
+def _is_load(tool: str, options: dict) -> bool:
+    return tool == "game" and str(options.get("action")).lower() == "load"
+
+
 def _check_step(test: str, step) -> None:
     kinds = [k for k in KINDS if isinstance(step, dict) and k in step]
     if len(kinds) != 1:
@@ -524,6 +528,8 @@ def _check_step(test: str, step) -> None:
         _bad(f"test '{test}': \"tool\" is a name and \"args\" its options, like {{\"tool\": \"wait\", \"args\": {{\"hours\": 3}}}}")
     if (tool, str(args.get("action", "")).lower()) in NEVER:
         _bad(f"test '{test}': {tool} {args.get('action')} isn't allowed: tests never save or delete")
+    if _is_load(tool, args) and not str(args.get("name") or "").strip():
+        _bad(f"test '{test}': a step that loads a save needs the save's \"name\"")
     if tool == "console":
         words = str(args.get("command", "")).split()
         if words and words[0].lower() in SAVE_COMMANDS:
@@ -2166,7 +2172,13 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             clock = sets_clock(step["tool"], options)
             if clock:
                 watch.pause()
-            answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
+            if _is_load(step["tool"], options):     # as a test's own save: with the game's questions answered,
+                watch.pause()                       # until the player is there. An older clock is its own doing
+                note = load_save(db, options["name"])
+                answer = {"loaded": options["name"]}
+                watch.start()
+            else:
+                answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:
                 raise Reloaded(why)
@@ -2180,8 +2192,6 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                     raise Failed(f"{shown}")
                 checked.append(shown)
             record.ok(_what(step, forms) + (f"\n  {note}" if note else "") + "".join(f"\n  ok {c}" for c in checked))
-            if step["tool"] == "game" and options.get("action") == "load":
-                watch.start()           # the test loaded a save itself: its clock is the one to watch now
         _stop_if_died(watch)            # after the last step
         if listener is not None:        # it hears nothing in a frozen game either: that is no proof of silence
             _give_up_if_frozen(db)

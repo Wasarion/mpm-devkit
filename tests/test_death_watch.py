@@ -9,10 +9,11 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_ingame import InGame  # noqa: E402  (its pretend DevBench, and run_cli to run mpm test)
-from mpm import testrun  # noqa: E402
+from mpm import ingame, testrun  # noqa: E402
 
 PLAYER = "0x14"
 NIGHT = {"name": "night", "steps": [
@@ -148,6 +149,30 @@ class DeathWatch(InGame):
         self.recipe([NIGHT, DAY], test_save="Save9_test")
         code, text = self.run_cli("moth")
         self.assertEqual(code, 0, text)
+
+    def test_a_load_step_that_fails_after_the_load_says_its_own_reason(self):
+        # The save is older than the game the test ran in: that is the step's own doing, not a death.
+        def load(db, name):
+            if name == "Save9_test":
+                return "loaded"
+            self.clock.days = 3.5
+            raise ingame.Failed("the controls didn't come back")
+        step = {"tool": "game", "args": {"action": "load", "name": "Save9_older"}}
+        self.recipe([{"name": "loads", "steps": [step]}], test_save="Save9_test")
+        with mock.patch.object(ingame, "load_save", side_effect=load):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("FAILED: the controls didn't come back", text)
+
+        def older(db, name):
+            self.clock.days = 7.12 if name == "Save9_test" else 3.5
+            return "loaded"
+        self.recipe([{"name": "loads", "steps": [dict(step, expect={"queued": True})]},
+                     {"name": "loads and goes on", "steps": [step, *DAY["steps"]]}], test_save="Save9_test")
+        with mock.patch.object(ingame, "load_save", side_effect=older):
+            code, text = self.run_cli("moth")
+        self.assertIn("1 passed, 1 failed", text)
+        self.assertNotIn("player died", text)
 
     def test_a_devbench_that_cant_tell_the_day_runs_the_tests_as_before(self):
         inspect = self.fake.answers["inspect"]

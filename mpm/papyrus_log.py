@@ -119,11 +119,26 @@ def check_profile(folder: str) -> None:
                       "'Use profile-specific game INI files' for it in MO2 first.")
 
 
-def state(folder: str) -> str:
-    """'on', 'off' or 'partly on', as the game will see it: skyrimcustom.ini wins over skyrim.ini."""
+def _switches(folder: str) -> list:
+    """Which of the KEYS are on, as the game will see it: skyrimcustom.ini wins over skyrim.ini."""
     values = get_values(_read(os.path.join(folder, "skyrim.ini")), SECTION)
     values.update(get_values(_read(os.path.join(folder, "skyrimcustom.ini")), SECTION))
-    on = [values.get(k.lower(), "0") == "1" for k in KEYS]
+    return [values.get(k.lower(), "0") == "1" for k in KEYS]
+
+
+def why_silent(folder: str) -> str:
+    """Why a log without errors proves nothing with this profile: "logging is off in Mod Dev", or that the kit
+    can't tell. "" when the game writes a log. Of the KEYS only the first decides that; the others say more in it."""
+    try:
+        check_profile(folder)
+        return "" if _switches(folder)[0] else f"logging is off in {xedit.PROFILE}"
+    except (Refused, OSError, UnicodeDecodeError) as e:
+        return f"can't tell whether logging is on ({e})"
+
+
+def state(folder: str) -> str:
+    """'on', 'off' or 'partly on', as the game will see it."""
+    on = _switches(folder)
     return "on" if all(on) else "off" if not any(on) else "partly on"
 
 

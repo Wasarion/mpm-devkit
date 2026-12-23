@@ -536,8 +536,9 @@ class Tests(InGame):
         self.assertEqual(len(tgms), 2)      # the kit's one (never switched again on a guess), then the test's own
 
     # --- the Papyrus log ----------------------------------------------------------------------------
-    def logging(self, **keys):
+    def logging(self, own_inis=True, **keys):
         folder = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev")
+        write(os.path.join(folder, "settings.ini"), f"[General]\nLocalSettings={str(own_inis).lower()}\n")
         write(os.path.join(folder, "skyrimcustom.ini"), "[Papyrus]\n" + "".join(f"{k}={v}\n" for k, v in keys.items()))
 
     def test_a_log_that_is_off_is_not_called_clean(self):
@@ -549,8 +550,23 @@ class Tests(InGame):
                 code, text = self.run_cli("moth")
                 self.assertEqual(code, 0, text)
                 self.assertNotIn("no errors", text)
-                self.assertIn("Papyrus log: logging is off in Mod Dev, so errors from our scripts can't be seen", text)
+                self.assertIn("Papyrus log: logging is off in Mod Dev, so there may be errors", text)
                 self.assertIn("papyrus-log on", text)
+
+    def test_a_log_nobody_can_tell_about_is_not_called_clean_and_never_ends_the_run(self):
+        on = dict(bEnableLogging=1)
+        ini = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev", "skyrimcustom.ini")
+        for case, why in (("shared inis", "shared inis"), ("a letter cp1252 doesn't have", "codec")):
+            with self.subTest(case=case):
+                self.logging(own_inis=case != "shared inis", **on)
+                if case != "shared inis":
+                    write(ini, b"[Papyrus]\nbEnableLogging=1\n; \x81\n")
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 0, text)
+                self.assertIn("2 passed, 0 failed", text)
+                self.assertIn("can't tell whether logging is on", text)
+                self.assertIn(why, text)
+                self.assertNotIn("no errors", text)
 
     def test_a_log_that_is_on_and_has_no_errors(self):
         self.logging(bEnableLogging=1, bEnableTrace=1, bLoadDebugInformation=1)

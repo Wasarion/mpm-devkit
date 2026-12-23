@@ -137,11 +137,11 @@ def run(args, cfg) -> int:
             print(f"Papyrus log: {len(errors)} error(s) from our mods during the tests:")
             for entry in errors:
                 print("\n".join("  " + line for line in entry))
-        elif m and not papyrus_log.writes(os.path.join(m.instance_dir, "profiles", mo2sync.PROFILE)):
-            print(f"Papyrus log: logging is off in {mo2sync.PROFILE}, so errors from our scripts can't be seen "
-                  "(turn it on with py mpm.py papyrus-log on, then restart the game).")
         else:
-            print("Papyrus log: no errors from our mods during the tests.")
+            silent = papyrus_log.why_silent(os.path.join(m.instance_dir, "profiles", mo2sync.PROFILE)) if m else ""
+            print("Papyrus log: " + (f"{silent}, so there may be errors from our scripts that nobody sees "
+                                     "(turn it on with py mpm.py papyrus-log on, then restart the game)." if silent
+                                     else "no errors from our mods during the tests."))
         failed = len(chosen) - passed
         print("The game wasn't saved: what the tests changed is only in this game session.")
         if os.path.isdir(out):

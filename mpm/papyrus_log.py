@@ -126,9 +126,14 @@ def _switches(folder: str) -> list:
     return [values.get(k.lower(), "0") == "1" for k in KEYS]
 
 
-def writes(folder: str) -> bool:
-    """Does the game write a log with this profile? The other KEYS only say more in it."""
-    return _switches(folder)[0]
+def why_silent(folder: str) -> str:
+    """Why a log without errors proves nothing with this profile: "logging is off in Mod Dev", or that the kit
+    can't tell. "" when the game writes a log. Of the KEYS only the first decides that; the others say more in it."""
+    try:
+        check_profile(folder)
+        return "" if _switches(folder)[0] else f"logging is off in {xedit.PROFILE}"
+    except (Refused, OSError, UnicodeDecodeError) as e:
+        return f"can't tell whether logging is on ({e})"
 
 
 def state(folder: str) -> str:

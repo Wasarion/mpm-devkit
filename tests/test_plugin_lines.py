@@ -208,6 +208,42 @@ class Lines(unittest.TestCase):
         said = sorted((x.voice_type, x.speaker) for x in lines if x.text == "Haul the line!")
         self.assertEqual(said, [("FemaleYoungEager", "MPM_MQ_Luna"), ("MaleOrc", "UragGroShub")])
 
+    def ending(self, external):
+        """A quest like MPM_MQ_EndingC (I2), whose alias 1 is another quest's, and a scene that he speaks in."""
+        self.f.put("Quests/MPM_MQ_DockSong - 0002CE_x.yaml",
+                   f"FormKey: {fk(0x2CE)}\nEditorID: MPM_MQ_DockSong\nAliases:\n- Name: Urag\n"
+                   f"  UniqueActor: 013BBB:Skyrim.esm\n  VoiceTypes: Null\n- ID: 3\n  Name: Again\n  External:\n"
+                   f"    Quest: {fk(0x873)}\n    AliasID: 1\n  VoiceTypes: Null\n"
+                   "- ID: 5\n  Name: Leader\n  Flags:\n  - Optional\n  VoiceTypes: Null\n")
+        self.f.put("Quests/MPM_MQ_EndingC - 000873_x.yaml",
+                   f"FormKey: {fk(0x873)}\nEditorID: MPM_MQ_EndingC\nAliases:\n- Name: Luna\n  ForcedReference: {fk(0xD64)}\n"
+                   f"  VoiceTypes: Null\n- ID: 1\n  Name: Keeper\n  External:\n{external}  VoiceTypes: Null\n")
+        self.f.put("Scenes/MPM_MQ_EndingCScene - 000879_x.yaml",
+                   f"FormKey: {fk(0x879)}\nEditorID: MPM_MQ_EndingCScene\nActions:\n- Name: ''\n  ActorID: 1\n"
+                   f"  Topic: {fk(0x87D)}\nQuest: {fk(0x873)}\n")
+        self.f.topic(0x87D, None, f"FormKey: {fk(0x87E)}\nResponses:\n" + response(1, "A locked box.") + "Speaker: Null\n", info=0x87E)
+        lines, skipped = plugin_lines.lines(self.f.text, self.f.data)
+        self.why = [s.reason for s in skipped if s.text == "A locked box."]
+        return [(x.voice_type, x.speaker) for x in lines if x.text == "A locked box."]
+
+    def test_a_scene_actor_from_another_quest(self):
+        # 23 Dec: Jodanya's lines in ending C were skipped, so she had no voice file and the scene stood still
+        for quest_line in (f"    Quest: {fk(0x2CE)}\n    AliasID: 0\n", f"    Quest: {fk(0x2CE)}\n"):   # 0 may be left out
+            with self.subTest(quest_line=quest_line):
+                self.assertEqual(self.ending(quest_line), [("MaleOrc", "UragGroShub")])
+
+    def test_a_scene_actor_the_other_quests_script_fills_is_any_of_its_actors(self):
+        self.assertEqual(self.ending(f"    Quest: {fk(0x2CE)}\n    AliasID: 5\n"), [("MaleOrc", "UragGroShub")])
+
+    def test_a_scene_actor_nobody_can_name_is_skipped_never_given_to_someone_else(self):
+        for quest, alias in (("0D0D0D:Skyrim.esm", 2),      # a quest of the game: its aliases aren't read
+                             (fk(0x2CE), 9),                # no such alias
+                             (fk(0x2CE), 3)):               # points back at us
+            with self.subTest(quest=quest, alias=alias):
+                self.assertEqual(self.ending(f"    Quest: {quest}\n    AliasID: {alias}\n"), [])
+                self.assertIn("another quest's", self.why[0])
+                self.assertIn(quest, self.why[0])
+
     def test_a_line_without_words_gets_no_voice_file(self):
         self.f.topic(0xF0, "MPM_MQ_UlpiusGo", f"FormKey: {fk(0xF1)}\nConditions:\n" + getisid("013BBB:Skyrim.esm")
                      + "Responses:\n" + response(1, "''"), info=0xF1)

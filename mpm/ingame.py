@@ -2085,6 +2085,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
         record.fail(why)
         return False
     db.busy = ""
+    db.switched = getattr(db, "switched", set())        # from the test before
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name

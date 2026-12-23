@@ -124,6 +124,7 @@ def run(args, cfg) -> int:
                     ok = ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record, doctor)
                     passed += ok
                     only_busy = only_busy and not ok and bool(db.busy)
+                ingame.switches_at_the_end(db)
             errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
             record.finish(passed, len(chosen) - passed, errors)
             finished = True

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -519,9 +521,10 @@ class Tests(InGame):
         self.assertNotIn("tgm", [b.get("command") for n, b in self.fake.calls if n == "console"])
 
     def test_tgm_among_other_commands_counts(self):
-        self.assertEqual(ingame.switches_used({"steps": self.TGM_ON_AND_OFF[1:]}), ["tgm"])
-        self.assertEqual(ingame.switches_used({"steps": [{"tool": "console", "args": {"command": "tgmx"}}]}), [])
-        self.assertEqual(ingame.switches_used(BOOK), [])
+        self.assertEqual(ingame.switches_used(self.TGM_ON_AND_OFF[1:]), ["tgm"])
+        self.assertEqual(ingame.switches_used([{"tool": "console", "args": {"command": "tgmx"}}]), [])
+        self.assertEqual(ingame.switches_used(BOOK["steps"]), [])
+        self.assertEqual(ingame.switches_used([{"tool": "console", "args": {"command": "ToggleCollision"}}]), ["tcl"])
 
     def test_god_mode_unreadable_is_said_and_the_test_goes_on(self):
         self.fake.answers["console"] = lambda body: (200, {"completed": True, "lines": []})
@@ -572,6 +575,53 @@ class Tests(InGame):
         code, text = self.run_cli("moth")
         self.assertEqual(code, 1, text)
         self.assertEqual(state, dict.fromkeys(self.SWITCHES, False))
+        self.assertIn("collision was off (left off by an earlier test", text.split("read the book")[1])
+
+    def test_the_last_test_leaves_its_switches_as_usual_too(self):
+        state = self.switches()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "flies", "steps": [{"tool": "console", "args": {"command": "tcl"}}, fails]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertFalse(state["tcl"])
+
+    def test_a_busy_game_at_the_end_never_ends_the_run(self):
+        db = ingame.DevBench("http://127.0.0.1:9")
+        db.switched.add("tcl")
+        for trouble in (ingame.Busy("a message box is open"), ingame.Gone("it may have crashed"), ingame.Failed("no")):
+            with self.subTest(trouble=trouble), mock.patch.object(db, "tool", side_effect=trouble), \
+                    contextlib.redirect_stdout(io.StringIO()) as said:
+                ingame.switches_at_the_end(db)
+                self.assertIn(str(trouble), said.getvalue())
+
+    def test_only_switches_the_failed_test_really_sent_are_looked_at(self):
+        self.switches()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "flies", "steps": [fails, {"tool": "console", "args": {"command": "tcl"}}]}, BOOK])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertEqual([b.get("command") for n, b in self.fake.calls if n == "console"], ["tcl", "tcl"])    # at its start
+
+    def test_a_switch_that_could_not_be_read_is_looked_at_again_before_the_next_test(self):
+        # DevBench gave up on the first tcl (504), but the game carried it out later.
+        state = self.switches()
+        console = self.fake.answers["console"]
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        late = {"left": 1}
+
+        def gives_up_once(body):
+            answer = console(body)
+            if len([1 for n, _ in self.fake.calls if n == "console"]) == 4 and late["left"]:   # the first look before "again"
+                late["left"] = 0
+                return 504, {"error": "main-thread task did not start within 5000ms"}
+            return answer
+        self.fake.answers["console"] = gives_up_once
+        self.recipe([{"name": "flies", "steps": [{"tool": "console", "args": {"command": "tcl"}}, fails]},
+                     dict(BOOK, name="again"), dict(BOOK, name="and again")])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("couldn't tell whether collision is on", text)
+        self.assertFalse(state["tcl"])
 
     def test_a_test_that_never_uses_a_switch_leaves_it_alone(self):
         state = self.switches("tcl", "tcai")

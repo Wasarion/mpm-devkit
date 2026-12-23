@@ -851,13 +851,13 @@ class CommandTests(unittest.TestCase):
         # it ended with Busy, exit 3, at the next test's first call that acts (a mod without "test_save")
         self.write_tests({"reads the book": [{"tool": "menu", "args": {"action": "readBook", "formId": "0x800"}},
                                              {"tool": "inspect", "args": {"kind": "state"}, "expect": {"playerLoaded": False}}],
-                          "second": [{"tool": "console", "args": {"command": "tcl"}}]})
+                          "second": [{"tool": "console", "args": {"command": "tai"}}]})
         code, text = self.run_cli(self.fake.url)
         self.assertEqual(code, 1, text)
         self.assertNotIn("Busy", text)
         self.assertIn("closed the Book Menu", text)
         self.assertIn("1 passed, 1 failed", text)
-        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tcl"])
+        self.assertEqual([b["command"] for b in self.fake.sent("console")], ["tai"])
 
     def test_a_game_that_dies_mid_run_fails_its_tests_and_still_ends_with_the_summary(self):
         # it ended with "Refused", exit 2, and no summary when the first call after the crash was one that acts

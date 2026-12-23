@@ -317,6 +317,7 @@ class DevBench:
     gone: why, once the game has stopped answering, or froze; after that no call is sent any more.
     busy: why the last test ended, when the game was too busy to go on with it (run_test).
     did: how many saves were loaded and steps done in this run's tests (run_test).
+    switched: the console's switches a failed test may have left the other way (switches_as_usual).
     again: how many seconds a call that only reads is asked again while DevBench answers 504 (default
     LOOK_AGAIN; 0 for a client that asks again by itself, or must be quick)."""
 
@@ -325,6 +326,7 @@ class DevBench:
         self.answered = False
         self.gone = self.busy = ""
         self.did = 0
+        self.switched = set()
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -1540,6 +1542,7 @@ def started_again(db: DevBench) -> None:
     """The game was started again in the middle of a run (game.ForTests.restart): the run goes on with it.
     When it doesn't answer after all, db.gone says so, as after a crash."""
     db.gone = db.busy = ""
+    db.switched.clear()         # a new game: every switch is as usual
     try:
         _first_state(db)
         _stay_active(db)
@@ -1846,13 +1849,17 @@ SWITCHES = {"tgm": ("god mode", "god mode disabled", "god mode enabled"),
             "tdetect": ("AI detection", "ai detection is on", "ai detection is off")}
 
 
-def switches_used(test: dict) -> list:
-    """The SWITCHES the test's own steps send to the console (alone, or among commands joined by ';')."""
+SWITCH_NAMES = {**{name: name for name in SWITCHES}, "togglegodmode": "tgm", "togglecollision": "tcl",
+                "togglecombatai": "tcai", "toggledetection": "tdetect"}
+
+
+def switches_used(steps: list) -> list:
+    """The SWITCHES these steps send to the console (alone, or among commands joined by ';')."""
     sent = set()
-    for step in test.get("steps", []):
+    for step in steps:
         command = (step.get("args") or {}).get("command") if step.get("tool") == "console" else None
         if isinstance(command, str):
-            sent |= {word for part in command.lower().split(";") for word in part.split()[:1]}
+            sent |= {SWITCH_NAMES.get(word) for part in command.lower().split(";") for word in part.split()[:1]}
     return [name for name in SWITCHES if name in sent]
 
 
@@ -1886,6 +1893,29 @@ def as_usual(db: DevBench, command: str) -> str:
         raise
     except Failed as e:
         return f"note: couldn't tell whether {what} is on ({e})"
+
+
+def switches_as_usual(db: DevBench, own=()) -> None:
+    """As a test starts: puts the SWITCHES as in normal play that it uses itself (own), and those the last
+    test sent before it failed (db.switched). One that couldn't be read is looked at again before the next
+    test: a command DevBench gave up on (504) may still be carried out."""
+    for command in [name for name in SWITCHES if name in own or name in db.switched]:
+        said = as_usual(db, command)
+        if said.startswith("note:"):
+            db.switched.add(command)
+        else:
+            db.switched.discard(command)
+        if said:
+            print(f"  {said}")
+
+
+def switches_at_the_end(db: DevBench) -> None:
+    """After a run's last test: the same for what it left behind when it failed. Never ends the run."""
+    if db.switched and not db.gone and not db.busy:
+        try:
+            switches_as_usual(db)
+        except (Failed, Busy) as e:
+            print(f"  note: couldn't put {', '.join(sorted(db.switched))} back as in normal play ({e})")
 
 
 PLAYER = "0x14"
@@ -1986,25 +2016,18 @@ class Watch:
         return ""
 
 
-def _tidy(db: DevBench, switches=()) -> None:
-    """When a test ends, passed or failed: close the menus it left open (close_menus), and say so.
-    switches: those a failed test may have left the other way (as_usual)."""
+def _tidy(db: DevBench) -> None:
+    """When a test ends, passed or failed: close the menus it left open (close_menus), and say so."""
     if getattr(db, "gone", ""):     # the game stopped answering: nobody there to ask
         return
     try:
-        said = [close_menus(db)]
+        said = close_menus(db)
     except Gone as e:               # it stopped just now, as the test ended
-        print(f"  {e}")
-        return
+        said = str(e)
     except Failed as e:
-        said = [f"couldn't look for menus left open ({e})"]
-    try:
-        said += [as_usual(db, command) for command in switches]
-    except Gone as e:
-        said.append(str(e))
-    for line in said:
-        if line:
-            print(f"  {line}")
+        said = f"couldn't look for menus left open ({e})"
+    if said:
+        print(f"  {said}")
 
 
 def _who_fills(db: DevBench, number: int, step: dict, by_alias: dict, forms: dict, out_dir: str, record) -> None:
@@ -2073,10 +2096,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             print(f"  0. {shown}")
             record.ok(shown)
             db.did = getattr(db, "did", 0) + 1
-        for command in switches_used(test):     # its own tgm must switch god mode on, not off (see as_usual)
-            said = as_usual(db, command)
-            if said:
-                print(f"  {said}")
+        switches_as_usual(db, switches_used(test["steps"]))     # its own tgm must switch god mode on, not off
         watch.start()
         if fixed:
             record.step("find " + ", ".join(fixed))
@@ -2095,6 +2115,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 db.did = getattr(db, "did", 0) + 1
                 _stop_if_died(watch)    # after the step before
             _who_fills(db, number, step, by_alias, forms, out_dir, record)
+            db.switched.update(switches_used([step]))
             record.step(_what(step, forms))
             if "screenshot" in step:
                 kept = screenshot(db, shots, os.path.join(out_dir, step["screenshot"]))
@@ -2192,12 +2213,13 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             # closed and the next test loads its save. Not after a reload (Reloaded): it would read the older game. It only reads, says what it found under the
             # failure, and never raises or changes the result (mpm/doctor_on_failure.py).
             doctor(db, test, out_dir, record, str(e))
-        _tidy(db, switches_used(test))      # don't leave the next test behind an open menu, or without collision
+        _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:
         if listener is not None:
             listener.stop(out_dir)
     _tidy(db)
+    db.switched.difference_update(switches_used(test["steps"]))     # as the test itself left them
     print("  passed")
     record.passed()
     return True

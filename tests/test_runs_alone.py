@@ -503,7 +503,7 @@ class Listening(unittest.TestCase):
             self.assertIn("The book will wait", f.read())       # the file keeps it all
 
     def test_two_listen_steps_in_a_test(self):
-        db = mock.Mock(gone="", busy="", did=0, url="http://127.0.0.1:9")
+        db = mock.Mock(gone="", busy="", did=0, switched=set(), url="http://127.0.0.1:9")
         db.tool.return_value = {"daysPassed": 1.0, "returned": False}
         made = []
 

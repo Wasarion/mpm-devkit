@@ -343,8 +343,8 @@ class Base(unittest.TestCase):
 
 class ReadsThePlugin(Base):
     def test_a_marker_on_the_first_alias(self):
-        # Spriggit leaves out AliasID when it is 0: "- {}" is a marker on the quest's first alias, as in 248
-        # objectives of the game's own quests. The doctor said "no marker" for Luna, the Main Quest's alias 0.
+        # Spriggit leaves out AliasID when it is 0: "- {}" is a marker on the quest's first alias, as in
+        # hundreds of objectives of the game's own quests. The doctor said "no marker" for Luna, the Main Quest's alias 0.
         folder = os.path.join(self.mod, "source", "spriggit", P, "Quests")
         for name in os.listdir(folder):
             with open(os.path.join(folder, name), encoding="utf-8") as f:

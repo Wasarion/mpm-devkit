@@ -58,7 +58,7 @@ class Stage:
 class Objective:
     index: int
     text: str
-    targets: list       # alias IDs (Spriggit leaves out 0: "- {}"); None for a target with no alias set (-1)
+    targets: list       # alias IDs (Spriggit leaves out 0: "- {}"); None for one with no alias (-1 in the file; none seen yet)
 
 
 @dataclass

@@ -68,7 +68,7 @@ Objectives:
     TargetLanguage: English
     Value: Wait with Luna until dark
   Targets:
-  - {{}}
+  - AliasID: -1
 - Index: 30
   Flags: []
   DisplayText:
@@ -342,6 +342,20 @@ class Base(unittest.TestCase):
 
 
 class ReadsThePlugin(Base):
+    def test_a_marker_on_the_first_alias(self):
+        # Spriggit leaves out AliasID when it is 0: "- {}" is a marker on the quest's first alias, as in 248
+        # objectives of the game's own quests. The doctor said "no marker" for Luna, the Main Quest's alias 0.
+        folder = os.path.join(self.mod, "source", "spriggit", P, "Quests")
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                text = f.read()
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                f.write(text.replace("  - AliasID: -1\n", "  - {}\n"))
+        q = quest_doctor.read_quests(os.path.dirname(folder))["MPM_TQ_Quest"]
+        self.assertEqual({o.index: o.targets for o in q.objectives}, {10: [1], 20: [0], 30: []})
+        code, text = self.run_cli(FakeGame())
+        self.assertEqual(self.findings(text), [])
+
     def test_the_quest_as_the_plugin_defines_it(self):
         quests = quest_doctor.read_quests(os.path.join(self.mod, "source", "spriggit", P),
                                           [os.path.join(self.mod, "mod", "Source", "Scripts")])

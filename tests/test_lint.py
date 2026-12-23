@@ -278,6 +278,53 @@ class Checks(unittest.TestCase):
         self.has("hint", "QF_MPM_T_Quest_00000D65", "TryToEnable")
 
 
+class OneScriptOrRecord(unittest.TestCase):
+    """A script or record of its own for each test, next to nothing else."""
+
+    def script(self, *lines):
+        folder = tempfile.mkdtemp(prefix="mpm-lint-")
+        write(os.path.join(folder, "MPM_T_Moths.psc"), "Scriptname MPM_T_Moths extends Quest\n" + "\n".join(lines) + "\n")
+        return [(x.level, x.where, x.what) for x in lint.run(tempfile.mkdtemp(prefix="mpm-lint-"), [folder])]
+
+    def test_a_list_emptied_with_none(self):
+        # 23 Dec, in the Papyrus log: "Cannot cast from None to ObjectReference[]", each time Luna's moths flew off
+        found = self.script("ObjectReference[] moths", "Function Clean()", "\tInt[] numbers = New Int[3]",
+                            "\tmoths = None", "\tself.Moths = none", "\tnumbers = None", "EndFunction")
+        self.assertEqual([(level, where) for level, where, _ in found],
+                         [("warning", f"MPM_T_Moths line {n}") for n in (5, 6, 7)])
+        self.assertIn("Cannot cast from None", found[0][2])
+
+    def test_what_may_be_none(self):
+        self.assertEqual(self.script("ObjectReference[] moths", "ObjectReference moth", "Actor[] Property Foes = None Auto Hidden",
+                                     "Bool Function Clean(ObjectReference[] some = None)", "\tmoth = None", "\tmoths[0] = None",
+                                     "\tIf moths == None || some != None", "\t\tReturn True", "\tEndIf", "\tString s = \"moths = None\"",
+                                     "\tReturn False", "EndFunction"), [])
+
+    def test_a_name_belongs_to_its_function(self):
+        for lines in (["Function A()", "\tForm[] item = New Form[2]", "EndFunction", "Function B()", "\tForm item", "\titem = None", "EndFunction"],
+                      ["Function A(Form[] item)", "EndFunction", "Function B(Int n, Form item = None)", "\titem = None", "EndFunction"],
+                      ["Form[] item", "Event OnInit()", "\tForm item = GetIt()", "\titem = None", "EndEvent"],
+                      ["Function A(Form[] item) native", "Form item", "Function B()", "\titem = None", "EndFunction"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.script(*lines), [])
+        self.assertEqual(len(self.script("Function A(Form item)", "EndFunction", "Function B(Form[] item)", "\titem = None", "EndFunction")), 1)
+
+    def test_a_group_of_conditions_isnt_one_condition(self):
+        # a perk's tab holds a list of its own: the OR on its first line isn't the last condition's
+        text = tempfile.mkdtemp(prefix="mpm-lint-")
+        one = "    - MutagenObjectType: ConditionFloat\n{}      Data:\n        MutagenObjectType: GetIsIDConditionData\n"
+        def perk(last, tab):
+            write(os.path.join(text, "Perks", f"MPM_T_Perk - 000800_{P}.yaml"),
+                  f"FormKey: {fk(0x800)}\nEditorID: MPM_T_Perk\nEffects:\n- EntryPoint: ModBuyPrices\n  Conditions:\n"
+                  + tab + one.format("      Flags:\n      - OR\n") + one.format(last)
+                  + "  - RunOnTabIndex: 2\n    Conditions:\n" + one.format(""))
+            return [x.level for x in lint.run(text, [])]
+        for tab in ("  - RunOnTabIndex: 1\n    Conditions:\n", "  - Conditions:\n"):      # tab 0 is left out
+            with self.subTest(tab=tab):
+                self.assertEqual(perk("", tab), [])
+                self.assertEqual(perk("      Flags:\n      - OR\n", tab), ["hint"])       # the group's own last condition
+
+
 class OnlyTheScriptsAskedFor(unittest.TestCase):
     """The game has some 14,000 script sources and a mod attaches a handful of them: lint lists the game's
     folders and reads a vanilla script only when a record of the plugin leads to it."""

@@ -6,7 +6,8 @@ quests before a player does. Each finding is
 - a problem: wrong for sure (a property never filled, a stage or fragment that doesn't exist, `x == 1`
   alone on a line, a script cast to another);
 - a warning: very likely wrong, worth a look (an OnUpdate nothing registers, a repeating update never
-  stopped, Delete without Disable, Clear on an alias that isn't Optional, an objective that doesn't exist);
+  stopped, Delete without Disable, Clear on an alias that isn't Optional, an objective that doesn't exist,
+  a list set to None);
 - a hint: a safer way, or something to glance at (`TryToEnable` instead of `GetRef().Enable()` on an alias
   that may be empty; an OR on the last condition).
 
@@ -194,10 +195,12 @@ def _conditions(text_dir: str, quests: dict) -> list:
             continue
         name, lines = _name(path, text, text_dir), text.splitlines()
         for n, line in enumerate(lines):
-            if not re.match(r"^\s*\w*Conditions:$", line):
+            if not re.match(r"^\s*(- )?\w*Conditions:$", line):
                 continue
+            lines[n] = line.replace("- ", "  ", 1)      # "- Conditions:" (a perk's tab 0): the key's own indent counts
             items = [("\n".join(x)) for x in _items(_block(lines, n))]
-            if items and re.search(r"Flags:\n\s*- OR", items[-1]):
+            group = items and re.search(r"^\s*(- )?Conditions:$", items[-1], re.M)   # a perk's tab: its list comes by itself
+            if items and not group and re.search(r"Flags:\n\s*- OR", items[-1]):
                 found.append(Finding("hint", name, "the last condition has OR, with nothing after it to OR with "
                                      "(harmless, and common in vanilla): check no condition is missing and the OR "
                                      "groups are the ones meant (Serana's dragon lines played in every fight)."))
@@ -307,6 +310,8 @@ class _ScriptsWhenAsked:
         return self.scripts[key]
 
 
+DECLARED = re.compile(r"\s*(\w+)\s*(\[\s*\])?\s+(?:Property\s+)?(\w+)\s*(?:=|$|Auto\b)", re.I)     # ObjectReference[] moths
+SET_NONE = re.compile(r"\s*(self\s*\.\s*)?(\w+)\s*=\s*None\s*$", re.I)
 STATEMENT_COMPARE = re.compile(r"^\s*(?!if\b|elseif\b|while\b|return\b)[\w.\[\]()]+\s*==\s*\S", re.I)
 SELF_CAST = re.compile(r"\(\s*self\s+as\s+form\s*\)\s+as\s+\w+", re.I)
 REF_REGISTER = re.compile(r"\b(GetRef|GetReference|GetActorRef|GetActorReference)\s*\(\s*\)\s*\.\s*"
@@ -315,9 +320,39 @@ REF_CALL = re.compile(r"\b(GetRef|GetReference|GetActorRef|GetActorReference)\s*
                       r"(Enable|Disable|MoveTo|EvaluatePackage)\s*\(", re.I)
 
 
+def _lists_set_to_none(lines: list) -> list:
+    """(line number, line) of each `list = None`. A name inside a function is its own: one function's list may be
+    called like another's single thing."""
+    out, script, here, inside = [], {}, {}, False       # name -> is it a list?
+    for n, line in enumerate(lines, 1):
+        start = re.match(r"\s*(?:\w+(?:\s*\[\s*\])?\s+)?(?:Function|Event)\s+\w+\s*\((.*)", line, re.I)
+        if start:
+            native = re.search(r"\bnative\b", start.group(1), re.I)       # has no EndFunction
+            inside, here = not native, {m.group(2).lower(): bool(m.group(1)) for m in
+                                  re.finditer(r"\w+\s*(\[\s*\])?\s+(\w+)\s*(?==|,|\))", start.group(1))}
+        elif re.match(r"\s*End(Function|Event)\b", line, re.I):
+            inside, here = False, {}
+        else:
+            made = DECLARED.match(line)
+            if made and made.group(1).lower() not in ("return", "scriptname", "import", "state", "auto"):
+                (here if inside else script)[made.group(3).lower()] = bool(made.group(2))
+        m = SET_NONE.match(line)
+        if m:
+            name = m.group(2).lower()
+            known = script if m.group(1) or name not in here else here      # self.name is always the script's
+            if known.get(name):
+                out.append((n, line))
+    return out
+
+
 def _script_checks(s: Script) -> list:
     found, where = [], lambda n: f"{s.name} line {n}"
     code = "\n".join(s.lines)
+    for n, line in _lists_set_to_none(s.lines):
+        if line:
+            found.append(Finding("warning", where(n), f"`{line.strip()}`: a list can't be set to None. The game writes "
+                                 "\"Cannot cast from None\" in its log. Set its entries to "
+                                 "None, or give it a new list."))
     for n, line in enumerate(s.lines, 1):
         if STATEMENT_COMPARE.match(line):
             found.append(Finding("problem", where(n), f"`{line.strip()}` compares and throws the answer away: "

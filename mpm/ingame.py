@@ -317,6 +317,7 @@ class DevBench:
     gone: why, once the game has stopped answering, or froze; after that no call is sent any more.
     busy: why the last test ended, when the game was too busy to go on with it (run_test).
     did: how many saves were loaded and steps done in this run's tests (run_test).
+    switched: the console's switches a failed test may have left the other way (switches_as_usual).
     again: how many seconds a call that only reads is asked again while DevBench answers 504 (default
     LOOK_AGAIN; 0 for a client that asks again by itself, or must be quick)."""
 
@@ -325,6 +326,7 @@ class DevBench:
         self.answered = False
         self.gone = self.busy = ""
         self.did = 0
+        self.switched = set()
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -1195,16 +1197,29 @@ def _moves_player(tool: str, options: dict) -> bool:
             and str(options.get("function")).lower() == "moveto" and bool(options.get("args")))
 
 
-def _arrived(db: DevBench, options: dict, loading: bool):
+def _far(db: DevBench, options: dict):
+    """How far the player stands from the target of this MoveTo now; None when the game doesn't say."""
+    try:
+        far = _member(db, "ObjectReference", "GetDistance", PLAYER, options["args"][0])
+    except Gone:
+        raise
+    except Failed:
+        return None
+    return far if isinstance(far, (int, float)) and not isinstance(far, bool) else None
+
+
+def _arrived(db: DevBench, options: dict, loading: bool, before=None):
     """After a MoveTo of the player that DevBench gave up on: how far they stand from the target once the
     loading screen has ended, when that is where MoveTo should have put them; else None.
     DevBench waits 5 seconds for the game's main thread. MoveTo to a place that isn't loaded opens a loading
     screen, and one that lasts longer than that gets the answer 504, though the player does arrive
     (seen on 22 Dec 2026: the river by Windhelm, 5.7 s the first time, 4 s after that).
-    loading: DevBench's answer named the loading screen. When it didn't, and none is seen here either, the
-    move never happened: the distance alone doesn't prove it (the player may have stood that far away already)."""
+    loading: DevBench's answer named the loading screen. before: how far they stood before the move (_far).
+    When no loading screen is seen, and they didn't stand clearly somewhere else before, the move never happened:
+    the distance afterwards alone doesn't prove it (the player may have stood that far away already)."""
     target, *offset = options["args"]
     asked = math.hypot(*[n for n in offset[:3] if isinstance(n, (int, float))])
+    elsewhere = before is not None and abs(before - asked) > 2 * MOVE_NEAR
     deadline = time.monotonic() + MOVE_WAIT
     settled = None                      # when the looks without a loading screen must have shown them there
     while time.monotonic() < deadline and (settled is None or time.monotonic() < settled):
@@ -1214,7 +1229,7 @@ def _arrived(db: DevBench, options: dict, loading: bool):
             else:
                 settled = settled or time.monotonic() + MOVE_SETTLE
                 far = _member(db, "ObjectReference", "GetDistance", PLAYER, target)
-                if loading and isinstance(far, (int, float)) and abs(far - asked) <= MOVE_NEAR:
+                if (loading or elsewhere) and isinstance(far, (int, float)) and abs(far - asked) <= MOVE_NEAR:
                     return far
         except Gone:
             raise
@@ -1238,12 +1253,13 @@ def _call(db: DevBench, tool: str, options: dict, between=None):
             if between:
                 between()
         options = {**options, "ms": ms}
+    before = _far(db, options) if _moves_player(tool, options) else None
     try:
         return db.tool(tool, options), ""
     except Failed as e:
         if e.code != 504 or not _moves_player(tool, options):
             raise
-        far = _arrived(db, options, LOADING_MENU in str(e))
+        far = _arrived(db, options, LOADING_MENU in str(e), before)
         if far is None:
             raise
         return ({"called": True, "returned": None},
@@ -1526,6 +1542,7 @@ def started_again(db: DevBench) -> None:
     """The game was started again in the middle of a run (game.ForTests.restart): the run goes on with it.
     When it doesn't answer after all, db.gone says so, as after a crash."""
     db.gone = db.busy = ""
+    db.switched.clear()         # a new game: every switch is as usual
     try:
         _first_state(db)
         _stay_active(db)
@@ -1824,41 +1841,81 @@ def make_save(db: DevBench, name: str, recipe: dict, saves_folder: str, out_dir:
     return save_file(saves_folder, name)
 
 
-def switches_god_mode(test: dict) -> bool:
-    """Does one of the test's own steps send the console's tgm (alone, or among commands joined by ';')?"""
-    for step in test.get("steps", []):
+# The console's switches a test may use: what each is, what the console says when it is as in normal play, and
+# what it says when it isn't (seen in the game on 23 Dec 2026, with the double spaces taken out).
+SWITCHES = {"tgm": ("god mode", "god mode disabled", "god mode enabled"),
+            "tcl": ("collision", "collision -> on", "collision -> off"),
+            "tcai": ("combat AI", "all combat ai processing is on", "all combat ai processing is off"),
+            "tdetect": ("AI detection", "ai detection is on", "ai detection is off")}
+
+
+SWITCH_NAMES = {**{name: name for name in SWITCHES}, "togglegodmode": "tgm", "togglecollision": "tcl",
+                "togglecombatai": "tcai", "toggledetection": "tdetect"}
+
+
+def switches_used(steps: list) -> list:
+    """The SWITCHES these steps send to the console (alone, or among commands joined by ';')."""
+    sent = set()
+    for step in steps:
         command = (step.get("args") or {}).get("command") if step.get("tool") == "console" else None
-        if isinstance(command, str) and any(part.split()[:1] == ["tgm"] for part in command.lower().split(";")):
-            return True
-    return False
+        if isinstance(command, str):
+            sent |= {SWITCH_NAMES.get(word) for part in command.lower().split(";") for word in part.split()[:1]}
+    return [name for name in SWITCHES if name in sent]
 
 
-def god_mode_off(db: DevBench) -> str:
-    """Makes sure god mode is off as a test that switches it itself starts (switches_god_mode), and returns what to say about it ("" when it was off).
-    The console's tgm is a switch, and the game keeps god mode through a load (checked on 16 Dec). So a
-    test that failed before its own closing tgm left god mode on, and the next test's tgm switched it OFF:
-    the player could die in a fight the test had made safe (C7, after a failed C6). The game has no way to
-    read god mode without switching it, so the kit sends tgm and reads what it says: "God Mode enabled."
-    means it was off, and a second tgm puts it back; "God Mode disabled." means it was on, and now is off.
-    If the answer says neither, it says so and doesn't switch again on a guess."""
+def as_usual(db: DevBench, command: str) -> str:
+    """Makes sure one of the SWITCHES is as in normal play, and returns what to say about it ("" when it was).
+    Each is a switch, and the game keeps it through a load (tgm: checked on 16 Dec; tcl: 23 Dec). So a test
+    that failed before its own closing tgm left god mode on, and the next test's tgm switched it OFF: the
+    player could die in a fight the test had made safe (C7, after a failed C6). After a test that failed
+    between its two tcl the player had no collision, so no trigger box noticed them (H8).
+    The game can't read a switch without switching it, so the kit sends it and reads the answer. If that is how
+    it should be, it wasn't, and is now. If not, a second one puts it back. If the answer says neither, it says
+    so and doesn't switch again on a guess."""
+    what, usual, other = SWITCHES[command]
+    normal, odd = (word.split()[-1].replace("disabled", "off").replace("enabled", "on") for word in (usual, other))
+
     def switch():
-        answer = db.tool("console", {"command": "tgm", "capture": True})
-        said = " ".join(str(line) for line in (answer.get("lines") or [])).lower()
-        return True if "god mode enabled" in said else False if "god mode disabled" in said else None
+        answer = db.tool("console", {"command": command, "capture": True})
+        said = " ".join(" ".join(str(line) for line in (answer.get("lines") or [])).lower().split())
+        return True if usual in said else False if other in said else None
     try:
         now = switch()
         if now is None:
-            return ("note: couldn't tell whether god mode is on (tgm's answer said neither enabled nor "
-                    "disabled), so it may be either now")
-        if now is False:
-            return "god mode was on (left on by an earlier test, or in the game before): turned it off"
-        if switch() is not False:
-            return "note: tgm switched god mode on and couldn't tell whether it switched back off"
+            return (f"note: couldn't tell whether {what} is on ({command}'s answer said neither), so it may be "
+                    "either now")
+        if now:
+            return f"{what} was {odd} (left {odd} by an earlier test, or in the game before): turned it {normal}"
+        if switch() is not True:
+            return f"note: {command} switched {what} {odd} and couldn't tell whether it switched back {normal}"
         return ""
     except Gone:
         raise
     except Failed as e:
-        return f"note: couldn't tell whether god mode is on ({e})"
+        return f"note: couldn't tell whether {what} is on ({e})"
+
+
+def switches_as_usual(db: DevBench, own=()) -> None:
+    """As a test starts: puts the SWITCHES as in normal play that it uses itself (own), and those the last
+    test sent before it failed (db.switched). One that couldn't be read is looked at again before the next
+    test: a command DevBench gave up on (504) may still be carried out."""
+    for command in [name for name in SWITCHES if name in own or name in db.switched]:
+        said = as_usual(db, command)
+        if said.startswith("note:"):
+            db.switched.add(command)
+        else:
+            db.switched.discard(command)
+        if said:
+            print(f"  {said}")
+
+
+def switches_at_the_end(db: DevBench) -> None:
+    """After a run's last test: the same for what it left behind when it failed. Never ends the run."""
+    if db.switched and not db.gone and not db.busy:
+        try:
+            switches_as_usual(db)
+        except (Failed, Busy) as e:
+            print(f"  note: couldn't put {', '.join(sorted(db.switched))} back as in normal play ({e})")
 
 
 PLAYER = "0x14"
@@ -2028,6 +2085,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
         record.fail(why)
         return False
     db.busy = ""
+    db.switched = getattr(db, "switched", set())        # from the test before
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
@@ -2039,10 +2097,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             print(f"  0. {shown}")
             record.ok(shown)
             db.did = getattr(db, "did", 0) + 1
-        if switches_god_mode(test):     # its own tgm must switch god mode on, not off (see god_mode_off)
-            said = god_mode_off(db)
-            if said:
-                print(f"  {said}")
+        switches_as_usual(db, switches_used(test["steps"]))     # its own tgm must switch god mode on, not off
         watch.start()
         if fixed:
             record.step("find " + ", ".join(fixed))
@@ -2061,6 +2116,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 db.did = getattr(db, "did", 0) + 1
                 _stop_if_died(watch)    # after the step before
             _who_fills(db, number, step, by_alias, forms, out_dir, record)
+            db.switched.update(switches_used([step]))
             record.step(_what(step, forms))
             if "screenshot" in step:
                 kept = screenshot(db, shots, os.path.join(out_dir, step["screenshot"]))
@@ -2164,6 +2220,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
         if listener is not None:
             listener.stop(out_dir)
     _tidy(db)
+    db.switched.difference_update(switches_used(test["steps"]))     # as the test itself left them
     print("  passed")
     record.passed()
     return True

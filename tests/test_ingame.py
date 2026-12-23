@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -279,16 +281,19 @@ class Tests(InGame):
         self.assertTrue(kept[0].endswith("the moth.png"))
         self.assertIn(kept[0], text)
 
-    def slow_move(self, far, move=None, loading=2, script="ObjectReference", function="MoveTo", look=None):
+    def slow_move(self, far, move=None, loading=2, script="ObjectReference", function="MoveTo", look=None, before=None):
         """A test that moves someone (the player) 2700 units from a marker, in a game where that takes a loading
         screen of more than 5 seconds: DevBench gives up on the call (504) while the Loading Menu is open.
         far: how far from the marker they stand afterwards (a list: one for each look).
+        before: how far they stood before the move (default: as the first look afterwards).
         loading: how many looks still see the loading screen. look: DevBench's answer to those looks, instead."""
         looks = {"left": loading}
         fars = list(far) if isinstance(far, list) else [far]
 
         def papyrus(body):
             if body["function"] == "GetDistance":
+                if function not in [b.get("function") for _, b in self.fake.calls]:
+                    return 200, {"called": True, "returned": fars[0] if before is None else before}
                 return 200, {"called": True, "returned": fars.pop(0) if len(fars) > 1 else fars[0]}
             if body["function"] == function:
                 return 504, {"error": "main-thread task did not start within 5000ms"}
@@ -368,6 +373,23 @@ class Tests(InGame):
         code, text = self.slow_move(far=2700.0, loading=0)
         self.assertEqual(code, 1, text)
         self.assertIn("did not start within 5000ms", text)
+
+    def test_a_player_who_stood_far_away_and_now_is_there_has_arrived(self):
+        # 23 Dec 2026: twice the game was busy loading for 5 seconds without a loading screen the kit could see,
+        # and the test failed, though the player had arrived.
+        for before in (151133.0, 3.4028234663852886e+38):       # so far away, or in another world
+            with self.subTest(before=before):
+                self.fake.calls.clear()
+                code, text = self.slow_move(far=2712.0, loading=0, before=before)
+                self.assertEqual(code, 0, text)
+                self.assertIn("the player has arrived (2712 units", text)
+
+    def test_a_distance_that_cannot_be_read_before_the_move_changes_nothing(self):
+        code, text = self.slow_move(far=2712.0, before="?")
+        self.assertEqual(code, 0, text)                         # the loading screen was seen
+        self.fake.calls.clear()
+        code, text = self.slow_move(far=2712.0, loading=0, before="?")
+        self.assertEqual(code, 1, text)
 
     def test_another_error_while_looking_does_not_hide_the_first(self):
         code, text = self.slow_move(far=2700.0, look=(400, {"error": "unknown action"}))
@@ -499,9 +521,10 @@ class Tests(InGame):
         self.assertNotIn("tgm", [b.get("command") for n, b in self.fake.calls if n == "console"])
 
     def test_tgm_among_other_commands_counts(self):
-        self.assertTrue(ingame.switches_god_mode({"steps": self.TGM_ON_AND_OFF[1:]}))
-        self.assertFalse(ingame.switches_god_mode({"steps": [{"tool": "console", "args": {"command": "tgmx"}}]}))
-        self.assertFalse(ingame.switches_god_mode(BOOK))
+        self.assertEqual(ingame.switches_used(self.TGM_ON_AND_OFF[1:]), ["tgm"])
+        self.assertEqual(ingame.switches_used([{"tool": "console", "args": {"command": "tgmx"}}]), [])
+        self.assertEqual(ingame.switches_used(BOOK["steps"]), [])
+        self.assertEqual(ingame.switches_used([{"tool": "console", "args": {"command": "ToggleCollision"}}]), ["tcl"])
 
     def test_god_mode_unreadable_is_said_and_the_test_goes_on(self):
         self.fake.answers["console"] = lambda body: (200, {"completed": True, "lines": []})
@@ -511,6 +534,102 @@ class Tests(InGame):
         self.assertIn("couldn't tell whether god mode is on", text)
         tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
         self.assertEqual(len(tgms), 2)      # the kit's one (never switched again on a guess), then the test's own
+
+    # --- the game's other switches -------------------------------------------------------------------
+    SWITCHES = {"tcl": ("Collision -> On", "Collision -> Off"), "tgm": ("God Mode disabled.", "God Mode enabled."),
+                "tcai": ("All Combat AI processing is On", "All Combat AI processing is Off"),
+                "tdetect": ("AI Detection is  On", "AI Detection is  Off")}
+
+    def switches(self, *switched):
+        """The pretend game's switches, each answering as the game's own does. switched: those not as usual."""
+        state = {name: name in switched for name in self.SWITCHES}
+
+        def console(body):
+            lines = []
+            for name in str(body.get("command")).lower().split(";"):
+                if name.strip() in state:
+                    state[name.strip()] = not state[name.strip()]
+                    lines.append(self.SWITCHES[name.strip()][state[name.strip()]])
+            return 200, {"completed": True, "lines": lines}
+        self.fake.answers["console"] = console
+        return state
+
+    def test_each_test_starts_with_the_switches_it_uses_as_usual(self):
+        # 23 Dec: a test failed between its two tcl. The player walked through walls from then on, so in the
+        # next tests no trigger box noticed them.
+        for name, (_, switched) in self.SWITCHES.items():
+            with self.subTest(switch=name):
+                state = self.switches(name)
+                self.recipe([{"name": "flies", "steps": [
+                    {"tool": "console", "args": {"command": name, "capture": True}, "expect": {"lines.0": switched}},
+                    {"tool": "console", "args": {"command": name, "capture": True}}]}])
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 0, text)
+                self.assertIn("left on by an earlier test" if name == "tgm" else "left off by an earlier test", text)
+                self.assertFalse(state[name])
+
+    def test_a_failed_test_leaves_its_switches_as_usual(self):
+        state = self.switches()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "flies", "steps": [{"tool": "console", "args": {"command": "tcl; tgm"}}, fails]}, BOOK])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(state, dict.fromkeys(self.SWITCHES, False))
+        self.assertIn("collision was off (left off by an earlier test", text.split("read the book")[1])
+
+    def test_the_last_test_leaves_its_switches_as_usual_too(self):
+        state = self.switches()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "flies", "steps": [{"tool": "console", "args": {"command": "tcl"}}, fails]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertFalse(state["tcl"])
+
+    def test_a_busy_game_at_the_end_never_ends_the_run(self):
+        db = ingame.DevBench("http://127.0.0.1:9")
+        db.switched.add("tcl")
+        for trouble in (ingame.Busy("a message box is open"), ingame.Gone("it may have crashed"), ingame.Failed("no")):
+            with self.subTest(trouble=trouble), mock.patch.object(db, "tool", side_effect=trouble), \
+                    contextlib.redirect_stdout(io.StringIO()) as said:
+                ingame.switches_at_the_end(db)
+                self.assertIn(str(trouble), said.getvalue())
+
+    def test_only_switches_the_failed_test_really_sent_are_looked_at(self):
+        self.switches()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "flies", "steps": [fails, {"tool": "console", "args": {"command": "tcl"}}]}, BOOK])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertEqual([b.get("command") for n, b in self.fake.calls if n == "console"], ["tcl", "tcl"])    # at its start
+
+    def test_a_switch_that_could_not_be_read_is_looked_at_again_before_the_next_test(self):
+        # DevBench gave up on the first tcl (504), but the game carried it out later.
+        state = self.switches()
+        console = self.fake.answers["console"]
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        late = {"left": 1}
+
+        def gives_up_once(body):
+            answer = console(body)
+            if len([1 for n, _ in self.fake.calls if n == "console"]) == 4 and late["left"]:   # the first look before "again"
+                late["left"] = 0
+                return 504, {"error": "main-thread task did not start within 5000ms"}
+            return answer
+        self.fake.answers["console"] = gives_up_once
+        self.recipe([{"name": "flies", "steps": [{"tool": "console", "args": {"command": "tcl"}}, fails]},
+                     dict(BOOK, name="again"), dict(BOOK, name="and again")])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("couldn't tell whether collision is on", text)
+        self.assertFalse(state["tcl"])
+
+    def test_a_test_that_never_uses_a_switch_leaves_it_alone(self):
+        state = self.switches("tcl", "tcai")
+        self.recipe([BOOK])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertTrue(state["tcl"] and state["tcai"])
+        self.assertNotIn("console", self.fake.tools_called())
 
     # --- recipes -----------------------------------------------------------------------------------
     # --- starting each test from a save ----------------------------------------------------------

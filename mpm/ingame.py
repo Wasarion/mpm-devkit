@@ -261,6 +261,7 @@ WHERE_KEYS = {"where", "cell", "near", "within", "sitting", "asleep", "wait"}
 # waiting for the game
 WAIT_POLL = 1.0             # seconds between looks in a "stage" or "scene" step
 LISTEN_POLL = 0.25          # seconds between looks at the subtitle while listening (a silent line shows ~0.5 s)
+LONGEST_WAIT = 25000        # milliseconds: more than this DevBench refuses in one "wait"
 STAGE_WAIT = 30.0           # a "stage" step's default "wait"
 HEARD_WAIT = 15.0           # a "heard" step's default "wait"
 STAGE_KEYS = {"stage", "done", "is", "wait"}
@@ -1224,9 +1225,19 @@ def _arrived(db: DevBench, options: dict, loading: bool):
     return None
 
 
-def _call(db: DevBench, tool: str, options: dict):
+def _call(db: DevBench, tool: str, options: dict, between=None):
     """(the answer, a note or "") of a step's call to DevBench. A MoveTo of the player through a slow loading
-    screen isn't a failure when they did arrive (_arrived)."""
+    screen isn't a failure when they did arrive (_arrived). A wait of more than LONGEST_WAIT is asked for in
+    pieces, with between() after each but the last (a test looks there if the player died); the answer is the
+    last one's."""
+    ms = options.get("ms")
+    if tool == "wait" and type(ms) is int and not options.keys() & {"hours", "until"}:
+        while ms > LONGEST_WAIT:
+            db.tool(tool, {**options, "ms": LONGEST_WAIT})
+            ms -= LONGEST_WAIT
+            if between:
+                between()
+        options = {**options, "ms": ms}
     try:
         return db.tool(tool, options), ""
     except Failed as e:
@@ -2099,7 +2110,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             clock = sets_clock(step["tool"], options)
             if clock:
                 watch.pause()
-            answer, note = _call(db, step["tool"], options)
+            answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:
                 raise Reloaded(why)

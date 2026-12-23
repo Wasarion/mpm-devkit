@@ -10,7 +10,8 @@ Who says a line (the first that applies):
 2. its GetIsID conditions that must be true (== 1): the NPCs they name (Luna's motto; a vanilla scholar;
    "Scouts OR Neetrenaza OR Stands", G2);
 3. the scene that says its topic: the action's actor is a quest alias, filled by a forced reference or a
-   unique actor (Luna's lines in the dusk scene), or by Create Reference to Object (Ulpius, C6). An alias
+   unique actor (Luna's lines in the dusk scene), by Create Reference to Object (Ulpius, C6), or by an alias
+   of another quest of the plugin (External Alias Reference: Jodanya in ending C, I2). An alias
    that a script fills while the game runs (the dock song's Leader, G1) can be any of the quest's other
    actors: then every alias of the quest that is filled with an NPC (or a talking activator) is a speaker.
 A line that several people say gets a voice file for each of their voice types (once for all who share
@@ -181,6 +182,13 @@ class Masters:
 
 # --- the plugin's text -------------------------------------------------------------------------------------
 class PluginText:
+    def _filled_by(self, fill, steps: int = 10):
+        """The form that fills an alias, also through aliases of other quests; None when that never ends."""
+        while isinstance(fill, tuple) and steps:
+            quest, alias = fill
+            fill, steps = self.quests.get(quest, ("", {}))[1].get(alias), steps - 1
+        return None if isinstance(fill, tuple) else fill
+
     def __init__(self, folder: str):
         self.folder = folder
         self.plugin = os.path.basename(folder.rstrip("\\/"))
@@ -206,8 +214,14 @@ class PluginText:
                 created = re.search(r"^CreateReferenceToObject:\n  Object: (.+)$", item, re.M)
                 if not fill and created:
                     fill = created.group(1)
+                # "External Alias Reference": whoever fills an alias of another quest (Spriggit leaves out alias 0)
+                other = re.search(r"^External:\n((?:  .+\n?)+)", item, re.M)
+                if not fill and other and _field(other.group(1), "Quest", "  "):
+                    fill = (_field(other.group(1), "Quest", "  ").strip(), int(_field(other.group(1), "AliasID", "  ") or 0))
                 aliases[int(aid) if aid is not None else 0] = fill
             self.quests[top.get("FormKey")] = (top.get("EditorID", ""), aliases)
+        self.quests = {quest: (edid, {a: self._filled_by(fill) for a, fill in aliases.items()})
+                       for quest, (edid, aliases) in self.quests.items()}
         for sub in ("Cells", "Worldspaces"):
             for path in _yaml_files(folder, sub):
                 for m in re.finditer(r"^(\s*)- MutagenObjectType: (PlacedNpc|PlacedObject)\n((?:\1  .*\n?)+)",

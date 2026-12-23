@@ -183,11 +183,15 @@ class Masters:
 # --- the plugin's text -------------------------------------------------------------------------------------
 class PluginText:
     def _filled_by(self, fill, steps: int = 10):
-        """The form that fills an alias, also through aliases of other quests; None when that never ends."""
+        """The form that fills an alias, also through aliases of other quests. When none can be named: None for an
+        alias of its own quest, (that quest, that alias) for one of another quest."""
         while isinstance(fill, tuple) and steps:
             quest, alias = fill
-            fill, steps = self.quests.get(quest, ("", {}))[1].get(alias), steps - 1
-        return None if isinstance(fill, tuple) else fill
+            further = self.quests.get(quest, ("", {}))[1].get(alias)
+            if not further or further == "Null":
+                return fill
+            fill, steps = further, steps - 1
+        return fill
 
     def __init__(self, folder: str):
         self.folder = folder
@@ -354,9 +358,14 @@ def _speakers(text: "PluginText", info: str, topic_key: str) -> tuple:
         scene_quest, actor = text.scene_actor[topic_key]
         aliases = text.quests.get(scene_quest, ("", {}))[1]
         fill = aliases.get(actor)
-        if fill and fill != "Null":
+        if isinstance(fill, tuple):     # another quest's alias, that a script fills there, or that we can't follow
+            quest, alias = fill
+            aliases = text.quests.get(quest, ("", {}))[1]
+            if alias not in aliases or isinstance(aliases[alias], tuple):
+                return [], f"the scene's actor (alias {actor}) is another quest's (alias {alias} of {quest}), and nobody can be named there"
+        elif fill and fill != "Null":
             return [text.placed.get(fill, fill)], ""
-        cast = [text.placed.get(f, f) for a, f in sorted(aliases.items()) if f and f != "Null"]
+        cast = [text.placed.get(f, f) for a, f in sorted(aliases.items()) if f and f != "Null" and not isinstance(f, tuple)]
         if cast:        # filled by a script while the game runs: by one of the quest's actors
             return cast, ""
         return [], f"the scene's actor (alias {actor}) has no forced reference, unique actor or created reference"

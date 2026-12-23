@@ -292,7 +292,7 @@ class OneScriptOrRecord(unittest.TestCase):
                             "\tmoths = None", "\tself.Moths = none", "\tnumbers = None", "EndFunction")
         self.assertEqual([(level, where) for level, where, _ in found],
                          [("warning", f"MPM_T_Moths line {n}") for n in (5, 6, 7)])
-        self.assertIn("the list stays as it was", found[0][2])
+        self.assertIn("Cannot cast from None", found[0][2])
 
     def test_what_may_be_none(self):
         self.assertEqual(self.script("ObjectReference[] moths", "ObjectReference moth", "Actor[] Property Foes = None Auto Hidden",
@@ -300,17 +300,29 @@ class OneScriptOrRecord(unittest.TestCase):
                                      "\tIf moths == None || some != None", "\t\tReturn True", "\tEndIf", "\tString s = \"moths = None\"",
                                      "\tReturn False", "EndFunction"), [])
 
+    def test_a_name_belongs_to_its_function(self):
+        for lines in (["Function A()", "\tForm[] item = New Form[2]", "EndFunction", "Function B()", "\tForm item", "\titem = None", "EndFunction"],
+                      ["Function A(Form[] item)", "EndFunction", "Function B(Int n, Form item = None)", "\titem = None", "EndFunction"],
+                      ["Form[] item", "Event OnInit()", "\tForm item = GetIt()", "\titem = None", "EndEvent"],
+                      ["Function A(Form[] item) native", "Form item", "Function B()", "\titem = None", "EndFunction"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.script(*lines), [])
+        self.assertEqual(len(self.script("Function A(Form item)", "EndFunction", "Function B(Form[] item)", "\titem = None", "EndFunction")), 1)
+
     def test_a_group_of_conditions_isnt_one_condition(self):
         # a perk's tab holds a list of its own: the OR on its first line isn't the last condition's
         text = tempfile.mkdtemp(prefix="mpm-lint-")
         one = "    - MutagenObjectType: ConditionFloat\n{}      Data:\n        MutagenObjectType: GetIsIDConditionData\n"
-        def perk(last):
+        def perk(last, tab):
             write(os.path.join(text, "Perks", f"MPM_T_Perk - 000800_{P}.yaml"),
                   f"FormKey: {fk(0x800)}\nEditorID: MPM_T_Perk\nEffects:\n- EntryPoint: ModBuyPrices\n  Conditions:\n"
-                  "  - RunOnTabIndex: 1\n    Conditions:\n" + one.format("      Flags:\n      - OR\n") + one.format(last))
+                  + tab + one.format("      Flags:\n      - OR\n") + one.format(last)
+                  + "  - RunOnTabIndex: 2\n    Conditions:\n" + one.format(""))
             return [x.level for x in lint.run(text, [])]
-        self.assertEqual(perk(""), [])
-        self.assertEqual(perk("      Flags:\n      - OR\n"), ["hint"])       # the group's own last condition
+        for tab in ("  - RunOnTabIndex: 1\n    Conditions:\n", "  - Conditions:\n"):      # tab 0 is left out
+            with self.subTest(tab=tab):
+                self.assertEqual(perk("", tab), [])
+                self.assertEqual(perk("      Flags:\n      - OR\n", tab), ["hint"])       # the group's own last condition
 
 
 class OnlyTheScriptsAskedFor(unittest.TestCase):

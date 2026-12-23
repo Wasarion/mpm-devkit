@@ -2166,7 +2166,11 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             clock = sets_clock(step["tool"], options)
             if clock:
                 watch.pause()
-            answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
+            loads = step["tool"] == "game" and options.get("action") == "load" and options.get("name")
+            if loads:           # as a test's own save: with the game's questions answered, until the player is there
+                answer, note = {"loaded": loads}, load_save(db, loads)
+            else:
+                answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:
                 raise Reloaded(why)

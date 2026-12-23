@@ -535,6 +535,30 @@ class Tests(InGame):
         tgms = [b for n, b in self.fake.calls if n == "console" and b.get("command") == "tgm"]
         self.assertEqual(len(tgms), 2)      # the kit's one (never switched again on a guess), then the test's own
 
+    # --- a step that loads a save -------------------------------------------------------------------
+    def test_a_load_step_loads_as_a_test_save_does(self):
+        # 23 Dec: a plain load stopped at the game's achievements question, and the test went on in the game it
+        # had been in. load_save answers that question and waits until the player stands in the world.
+        self.with_save_answers()
+        self.recipe([{"name": "loads twice", "steps": [
+            {"tool": "game", "args": {"action": "load", "name": "Save9_other"}, "expect": {"loaded": "Save9_other"}}]}],
+            test_save="Save9_test")
+        with mock.patch.object(ingame, "load_save", side_effect=lambda db, name: f"loaded the test save {name}") as load:
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        self.assertEqual([call.args[1] for call in load.call_args_list], ["Save9_test", "Save9_other"])
+        self.assertIn("loaded the test save Save9_other", text)
+        self.assertNotIn("load", [b.get("action") for n, b in self.fake.calls if n == "game"])
+
+    def test_a_load_step_that_stops_at_a_question_fails_the_test(self):
+        self.with_save_answers()
+        self.recipe([{"name": "loads", "steps": [{"tool": "game", "args": {"action": "load", "name": "Save9_other"}}]}, BOOK])
+        with mock.patch.object(ingame, "load_save", side_effect=ingame.Failed("stopped at the game's question")):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("FAILED: stopped at the game's question", text)
+        self.assertIn("1 passed, 1 failed", text)
+
     # --- the Papyrus log ----------------------------------------------------------------------------
     def logging(self, own_inis=True, **keys):
         folder = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev")

@@ -403,7 +403,7 @@ class GateTests(unittest.TestCase):
         self.assertIn("couldn't close the Book Menu", text)
 
     def test_a_game_that_dies_as_a_test_ends_is_said_there(self):
-        self.fake.dies_after = "tai"     # not tgm: a test that sends tgm first has the kit's own (god_mode_off)
+        self.fake.dies_after = "tai"     # not tgm: a test that sends tgm first has the kit's own (as_usual)
         ok, text = self.run_test([{"tool": "console", "args": {"command": "tai"}}])
         self.assertTrue(ok, text)                           # its steps all passed
         self.assertIn("the game stopped answering: it may have crashed", text)

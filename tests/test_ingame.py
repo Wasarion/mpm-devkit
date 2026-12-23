@@ -550,6 +550,14 @@ class Tests(InGame):
         self.assertIn("loaded the test save Save9_other", text)
         self.assertNotIn("load", [b.get("action") for n, b in self.fake.calls if n == "game"])
 
+    def test_a_load_step_says_which_save(self):
+        for args in ({"action": "load"}, {"action": "Load", "name": " "}):
+            with self.subTest(args=args):
+                self.recipe([{"name": "loads", "steps": [{"tool": "game", "args": args}]}])
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 2, text)
+                self.assertIn("needs the save's \"name\"", text)
+
     def test_a_load_step_that_stops_at_a_question_fails_the_test(self):
         self.with_save_answers()
         self.recipe([{"name": "loads", "steps": [{"tool": "game", "args": {"action": "load", "name": "Save9_other"}}]}, BOOK])

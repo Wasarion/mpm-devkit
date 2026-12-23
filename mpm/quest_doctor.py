@@ -58,7 +58,7 @@ class Stage:
 class Objective:
     index: int
     text: str
-    targets: list       # alias IDs; None for a target with no alias set ("- {}")
+    targets: list       # alias IDs (Spriggit leaves out 0: "- {}"); None for one with no alias (-1 in the file; none seen yet)
 
 
 @dataclass
@@ -264,8 +264,9 @@ def read_quests(folder: str, script_dirs: list = ()) -> dict:
         for item in text_of._items(text, "Objectives"):
             targets = []
             for t in _list_under(item, "Targets"):
-                m = re.match(r"AliasID: (-?\d+)", t)
-                targets.append(int(m.group(1)) if m else None)
+                m = re.search(r"^AliasID: (-?\d+)", t, re.M)
+                alias = int(m.group(1)) if m else 0
+                targets.append(alias if alias >= 0 else None)
             objectives.append(Objective(_int(text_of._field(item, "Index")), _value(item), targets))
         aliases = {}
         for item in text_of._items(text, "Aliases"):

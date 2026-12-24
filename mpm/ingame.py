@@ -42,7 +42,7 @@ A test save counts as loaded only when the game has loaded it (_Load), and after
 autosaves are off (NO_AUTOSAVES).
 
 Dialogue steps (probed in the game on 5 Dec; the dialogue menu is read through SKSE's UI functions):
-- {"talk": "{jonna}"} goes to someone (a form ID, an alias from "forms", or a reference's editor ID)
+- {"talk": "{jonna}"} goes to stand beside someone, looking at them (a form ID, an alias from "forms", or a reference's editor ID)
   and opens the dialogue with them, as the player does.
 - {"topic": "Have you seen any moths tonight?", "offered": true} checks that the topic is in the
   list (false: that it isn't).
@@ -223,6 +223,14 @@ PICK_TRIES = 3
 MENU_POLL = 0.1
 KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
+# A player.moveto puts the player INSIDE the person, where no real player can stand. Seen in the game on
+# 24 Dec 2026: someone who greets the player from there often doesn't open a dialogue any more (9 of 54
+# tries), until the player has been away for some seconds; from beside them it opened every time (63 of 63).
+BESIDE = ((70, -90), (100, 0), (-100, 0), (0, 100), (-70, 90), (0, -100))     # places to try, east and north
+BESIDE_PAUSE = 0.6          # for the player to fall, when there is no floor
+LOOK_PAUSE = 0.3            # for the player to have turned, before asking whether they see the person
+SAME_FLOOR = 45.0           # units up or down
+ARMS_LENGTH = (45.0, 170.0)     # units between them: the game can push the player a little
 ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
 
 # closing the menus a test left open, when it ends
@@ -990,6 +998,54 @@ def _go_to(db: DevBench, ref: str) -> None:
     time.sleep(MOVE_PAUSE)
 
 
+def _position(db: DevBench, ref: str) -> list:
+    return [float(db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": f"GetPosition{axis}",
+                                      "args": [], "self": {"form": ref}}).get("returned")) for axis in "XYZ"]
+
+
+def _stand_beside(db: DevBench, ref: str) -> bool:
+    """Next to `ref` on the same floor, looking at them: the first of the places in BESIDE that has a floor and
+    from where the player sees them; else the first with a floor (somebody behind a counter, say). When no place
+    has a floor, or the game doesn't say where they are, the player stands where player.moveto puts them, inside
+    `ref`, and that is printed: a dialogue that doesn't open may come from it. Returns False then.
+    Someone who has begun to talk by themselves is left alone: the player stays where they are."""
+    def player(function: str, *args, script: str = "ObjectReference"):
+        return db.tool("papyrus", {"action": "call", "script": script, "function": function,
+                                   "args": list(args), "self": {"form": "0x14"}}).get("returned")
+
+    def stand(east: float, north: float) -> bool:
+        x, y, z = _position(db, ref)
+        player("SetPosition", x + east, y + north, z + 10.0)
+        time.sleep(BESIDE_PAUSE)
+        here, there = _position(db, "0x14"), _position(db, ref)       # they may be walking
+        if abs(here[2] - there[2]) > SAME_FLOOR or not ARMS_LENGTH[0] <= math.dist(here[:2], there[:2]) <= ARMS_LENGTH[1]:
+            return False
+        player("SetAngle", 0.0, 0.0, math.degrees(math.atan2(there[0] - here[0], there[1] - here[1])) % 360)
+        time.sleep(LOOK_PAUSE)
+        return True
+
+    floors = []
+    why = "no floor beside them"
+    try:
+        for place in BESIDE:
+            if _dialogue_open(db):
+                return False
+            if stand(*place):
+                if player("HasLOS", {"form": ref}, script="Actor") is not False:
+                    return True
+                floors.append(place)
+        if floors and not _dialogue_open(db) and stand(*floors[0]):
+            return True
+    except (Failed, TypeError, ValueError):
+        if getattr(db, "gone", ""):
+            raise
+        why = "the game doesn't say where they are"
+    if not _dialogue_open(db):
+        _go_to(db, ref)
+        print(f"     (the player stands inside {ref}, as {why}: they may not open a dialogue from there)")
+    return False
+
+
 def _activate(db: DevBench, ref: str) -> None:
     db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "Activate",
                         "self": {"form": ref}, "args": [{"form": "0x14"}, False]})
@@ -1000,6 +1056,7 @@ def talk(db: DevBench, ref: str, may_say_nothing: bool = False):
     Someone with nothing to say opens no dialogue at all (Luna, who has no vanilla topics, at a stage
     before her lines, 6 Dec): with may_say_nothing that returns None instead of failing."""
     _go_to(db, ref)
+    _stand_beside(db, ref)
     # Just after a goodbye someone may still be finishing their farewell and not talk yet (seen in
     # the game on 5 Dec): ask again every ACTIVATE_WAIT seconds, for TALK_WAIT seconds in all.
     # The seconds count from when the first activation is through: it may wait at the safety gate (a long
@@ -1039,6 +1096,7 @@ def greet(db: DevBench, ref: str, says: str, said: bool = True) -> str:
     activation is answered, so it asks again every ACTIVATE_WAIT seconds until the line is heard.
     A line without a voice file shows for only half a second: give it a voice (a stand-in will do)."""
     _go_to(db, ref)
+    _stand_beside(db, ref)
     heard = []
     # The GREET_WAIT seconds count from when the first activation is through: it may wait at the safety
     # gate (a long load after the moveto), and with "said": false one look after that would hear nothing.

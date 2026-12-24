@@ -785,6 +785,23 @@ class Deadlines(unittest.TestCase):
         solvig.delay = 2
         self.assertIn("ok", ingame.greet(self.db, SOLVIG, GREETING))
 
+    def test_someone_who_talks_by_themselves_is_not_walked_around(self):
+        # SetPosition would wait at the gate for as long as their dialogue is open, and then fail the test
+        solvig = FakeGreeter(self.fake)
+        asked = []
+
+        def papyrus(body, real=solvig.papyrus):
+            asked.append(body.get("function"))
+            if str(body.get("function")).startswith("GetPosition"):
+                return 200, {"called": True, "returned": 100.0}
+            return (200, {"called": True, "returned": f"Solvig: {GREETING}"}) if body.get("script") == "UI" else real(body)
+        self.fake.answers["papyrus"] = papyrus
+        self.fake.answers["menu"] = lambda body: (200, {"openMenus": ["HUD Menu", "Dialogue Menu"]})
+        with mock.patch.object(ingame, "bye"):
+            self.assertIn("ok", ingame.greet(self.db, SOLVIG, GREETING))
+        self.assertNotIn("SetPosition", asked)
+        self.assertEqual(solvig.activations, 0)
+
     def test_greet_ends_when_a_dialogue_is_open_from_the_start(self):
         # (someone who starts talking by themselves: nothing is activated, and the time still runs out)
         solvig = FakeGreeter(self.fake)

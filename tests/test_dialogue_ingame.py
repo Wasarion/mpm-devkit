@@ -176,6 +176,67 @@ class Steps(unittest.TestCase):
         self.assertIn("player.moveto 0001AA62", moved)     # the console wants the ID without 0x
         self.assertIn(PROMPT, text)
 
+    def standing(self, floor, sees=lambda x, y: True, step="talk"):
+        """The pretend game with places: she stands at 1000, 1000, 288; floor(x, y) says how high the floor is,
+        sees(x, y) whether the player sees her from there."""
+        self.places = {"0x0001AA62": [1000.0, 1000.0, 288.0], "0x14": [0.0, 0.0, 0.0]}
+        self.angles = []
+        usual, console = self.game.papyrus, self.game.console
+
+        def papyrus(body):
+            fn, args, who = body.get("function"), body.get("args", []), (body.get("self") or {}).get("form")
+            if fn.startswith("GetPosition"):
+                return 200, {"called": True, "returned": self.places[who]["XYZ".index(fn[-1])]}
+            if fn == "SetPosition":
+                self.places[who] = [args[0], args[1], floor(args[0], args[1])]
+                return 200, {"called": True, "returned": None}
+            if fn == "HasLOS":
+                return 200, {"called": True, "returned": sees(*self.places["0x14"][:2])}
+            if fn == "SetAngle":
+                self.angles.append(args)
+                return 200, {"called": True, "returned": None}
+            return usual(body)
+
+        def moveto(body):
+            if body["command"].startswith("player.moveto"):
+                self.places["0x14"] = list(self.places["0x0001AA62"])
+            return console(body)
+        self.fake.answers.update(papyrus=papyrus, console=moveto)
+        self.game.running, self.game.stage = True, 20
+        with mock.patch.multiple(ingame, BESIDE_PAUSE=0.0, LOOK_PAUSE=0.0):
+            return self.run_steps([{"talk": "{jonna}"}], forms={"jonna": ["Skyrim.esm", "0x1AA62"]})
+
+    def test_the_player_stands_beside_someone_and_looks_at_them(self):
+        ok, text = self.standing(lambda x, y: 288.0)
+        self.assertTrue(ok, text)
+        x, y, z = self.places["0x14"]
+        self.assertEqual((x - 1000, y - 1000, z), (*ingame.BESIDE[0], 288.0))
+        self.assertEqual([a[:2] for a in self.angles], [[0.0, 0.0]])
+        self.assertAlmostEqual(self.angles[0][2], 322.1, places=1)      # from the south-east: to the north-west
+
+    def test_a_hole_in_the_floor_beside_them_is_not_stood_in(self):
+        ok, text = self.standing(lambda x, y: 288.0 if y >= 1000 else 0.0)      # stairs down to the south
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [1100.0, 1000.0, 288.0])
+
+    def test_with_no_floor_anywhere_the_player_stands_where_moveto_puts_them(self):
+        ok, text = self.standing(lambda x, y: -500.0)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [1000.0, 1000.0, 288.0])
+        self.assertEqual(self.angles, [])
+        self.assertIn("the player stands inside 0x0001AA62, as no floor beside them", text)
+
+    def test_a_place_behind_a_wall_is_passed_over(self):
+        ok, text = self.standing(lambda x, y: 288.0, sees=lambda x, y: x < 1000)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [900.0, 1000.0, 288.0])
+        self.assertNotIn("inside", text)
+
+    def test_with_a_floor_but_no_sight_of_them_the_first_floor_is_taken(self):
+        ok, text = self.standing(lambda x, y: 288.0 if x > 1000 else 0.0, sees=lambda x, y: False)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [1070.0, 910.0, 288.0])
+
     def test_a_topic_that_shouldnt_be_offered(self):
         self.game.running, self.game.stage = True, 10
         ok, text = self.run_steps([{"talk": "0x0001AA62"}, {"topic": PROMPT, "offered": False}])

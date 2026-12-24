@@ -105,6 +105,7 @@ def run(args, cfg) -> int:
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
         doctor = None if args.no_doctor else doctor_on_failure.Doctor(folder, mod)     # asked at each failed test
         passed, finished, errors, not_run = 0, False, [], []
+        trouble = "The game crashed or froze"
         only_busy, given_up = True, False       # every test so far was stopped by a busy game; no restart any more
         scripts = papyrus_log.script_names(repo)
         try:
@@ -114,17 +115,20 @@ def run(args, cfg) -> int:
                     if own_game.fresh_due() and not db.gone:
                         errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
                         since = ingame.log_size(log)
-                        if own_game.fresh():
-                            since = min(since, 0)       # it began a new log
-                            ingame.started_again(db)
-                        elif not game.is_open("game"):
-                            db.gone = "the fresh game didn't start"     # tried again below, as after a crash
+                        try:
+                            if own_game.fresh():
+                                since = min(since, 0)       # it began a new log
+                                ingame.started_again(db)
+                        except game.Failed as e:
+                            print(f"{str(e)[0].upper()}{str(e)[1:]}")
+                            db.gone, trouble = str(e), "The fresh game didn't come"     # tried again below
                     if db.gone and own_game.started and not given_up:
                         errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
                         since = ingame.log_size(log)
-                        if own_game.restart():
+                        if own_game.restart(trouble):
                             since = min(since, 0)       # it began a new log
                             ingame.started_again(db)
+                            trouble = "The game crashed or froze"
                         else:
                             given_up = True
                     if ingame.why_not_run(db, t):

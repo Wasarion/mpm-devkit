@@ -29,7 +29,8 @@ A mod's tests are in its mod.json, next to its build steps:
   own sqv. Everywhere else it is 0xFF000123, as DevBench and Papyrus take it.
 - A step runs one DevBench tool with "args"; "expect" checks its answer: a path into the answer
   ("count", "refs.0.name") and what it must be (a value, or ">=1", "<3", "==2", "!=0").
-- {"screenshot": "name"} takes a screenshot and keeps it with the test's results.
+- {"screenshot": "name"} takes a screenshot and keeps it with the test's results. A test that fails gets
+  one by itself, "as it failed" (picture_of_failure).
 A failed step ends its test; the next test still runs. When a test ends, passed or failed, the menus
 it left open are closed (close_menus: a book, a container, a conversation; never the main menu, a
 loading screen or a message box), so the next test doesn't start behind one. If the game stops
@@ -176,6 +177,8 @@ from .build import RECIPE      # mod.json: the tests are in it too
 
 DEFAULT_URL = config.DEFAULT_DEVBENCH
 SCREENSHOT_WAIT = 8.0       # seconds to wait for the game to write a screenshot
+FAILED_PICTURE_WAIT = 5.0   # the same for the picture of a failed test: nobody asked for it, so not as long
+FAILED_PICTURE = "as it failed"     # its name in the test's results
 SAVE_LOAD_SECONDS = 120.0   # how long a test save may take to load
 LOAD_BEGIN_SECONDS = 60.0   # how long the game may take to begin loading it, after it was asked
 BOX_SECONDS = 10.0          # how long a message box may be open without a text: it has none as it opens or closes
@@ -522,6 +525,8 @@ def _check_step(test: str, step) -> None:
     if "screenshot" in step:
         if not isinstance(step["screenshot"], str) or not step["screenshot"].strip() or re.search(r'[\\/:*?"<>|]', step["screenshot"]):
             _bad(f"test '{test}': a screenshot needs a plain name, like \"moths\"")
+        if step["screenshot"].strip().lower() == FAILED_PICTURE:
+            _bad(f"test '{test}': \"{FAILED_PICTURE}\" is the name of a failed test's own picture: give this one another")
         return
     tool, args = step["tool"], step.get("args", {})
     if not isinstance(tool, str) or not isinstance(args, dict):
@@ -854,7 +859,9 @@ def _images(folder: str) -> dict:
     return found
 
 
-def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
+def screenshot(db: DevBench, folder: str, keep_as: str, wait: float | None = None) -> str:
+    """A picture of the game, kept as keep_as + its ending. wait: seconds until it must be there (default
+    SCREENSHOT_WAIT)."""
     before = _images(folder)
     try:
         answer = db.tool("capture", {"allowNative": True, "checkpointId": os.path.basename(keep_as),
@@ -862,7 +869,7 @@ def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
     except Failed:
         answer = {}         # DevBench looks only in the game folder and may not see it: look ourselves
     made = answer.get("path") if isinstance(answer, dict) else None
-    deadline = time.time() + SCREENSHOT_WAIT
+    deadline = time.time() + (SCREENSHOT_WAIT if wait is None else wait)
     while not (made and os.path.isfile(made)):
         new = [p for p, t in _images(folder).items() if before.get(p) != t]
         if new:
@@ -876,6 +883,19 @@ def screenshot(db: DevBench, folder: str, keep_as: str) -> str:
     os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.copy2(made, target)
     return target
+
+
+def picture_of_failure(db: DevBench, folder: str, out_dir: str, record) -> None:
+    """What the player saw when the test failed: "as it failed.png" in its results. No picture is no
+    second failure: the test has said why it failed, so nothing is said or raised here."""
+    try:
+        kept = screenshot(db, folder, os.path.join(out_dir, FAILED_PICTURE), FAILED_PICTURE_WAIT)
+    except (Failed, Busy, OSError):
+        if getattr(db, "gone", ""):     # the game stopped answering just now: that must be said somewhere
+            print(f"  {db.gone}")
+        return
+    print(f"  as it failed -> {kept}")
+    record.shot(kept)
 
 
 # --- dialogue ----------------------------------------------------------------------------------------------
@@ -1318,6 +1338,17 @@ def _package(db: DevBench, ref: str) -> str:
     return f"; package {package.get('editorId') or package.get('formId')}"
 
 
+def _place(db: DevBench, ref: str) -> str:
+    """Where someone stands, in the game's units, to say with a failed "where"; "" when the game doesn't say."""
+    try:
+        spot = [_member(db, "ObjectReference", f"GetPosition{axis}", ref) for axis in "XYZ"]
+    except Failed:
+        return ""
+    if not all(isinstance(v, (int, float)) for v in spot):
+        return ""
+    return "; at " + ", ".join(f"{v:.0f}" for v in spot)
+
+
 def where(db: DevBench, step: dict, forms: dict) -> str:
     """Checks where someone is (their cell, how far from a reference, sitting, asleep), looking again
     every WHERE_POLL seconds for "wait" seconds (default WHERE_WAIT): they may still be walking there."""
@@ -1331,7 +1362,7 @@ def where(db: DevBench, step: dict, forms: dict) -> str:
         if ok:
             return f"{ref}: {seen}  ok"
         if time.time() >= deadline:
-            raise Failed(f"{ref}: {seen}{_package(db, ref)}")
+            raise Failed(f"{ref}: {seen}{_place(db, ref)}{_package(db, ref)}")
         time.sleep(WHERE_POLL)
 
 
@@ -2224,6 +2255,8 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             # closed and the next test loads its save. Not after a reload (Reloaded): it would read the older game. It only reads, says what it found under the
             # failure, and never raises or changes the result (mpm/doctor_on_failure.py).
             doctor(db, test, out_dir, record, str(e))
+        if not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
+            picture_of_failure(db, shots, out_dir, record)      # after the doctor: it can take some seconds
         _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:

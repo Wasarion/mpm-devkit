@@ -525,6 +525,8 @@ def _check_step(test: str, step) -> None:
     if "screenshot" in step:
         if not isinstance(step["screenshot"], str) or not step["screenshot"].strip() or re.search(r'[\\/:*?"<>|]', step["screenshot"]):
             _bad(f"test '{test}': a screenshot needs a plain name, like \"moths\"")
+        if step["screenshot"].strip().lower() == FAILED_PICTURE:
+            _bad(f"test '{test}': \"{FAILED_PICTURE}\" is the name of a failed test's own picture: give this one another")
         return
     tool, args = step["tool"], step.get("args", {})
     if not isinstance(tool, str) or not isinstance(args, dict):
@@ -889,6 +891,8 @@ def picture_of_failure(db: DevBench, folder: str, out_dir: str, record) -> None:
     try:
         kept = screenshot(db, folder, os.path.join(out_dir, FAILED_PICTURE), FAILED_PICTURE_WAIT)
     except (Failed, Busy, OSError):
+        if getattr(db, "gone", ""):     # the game stopped answering just now: that must be said somewhere
+            print(f"  {db.gone}")
         return
     print(f"  as it failed -> {kept}")
     record.shot(kept)
@@ -2246,13 +2250,13 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             listener = None
         print(f"  FAILED: {e}")
         record.fail(str(e))
-        if not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
-            picture_of_failure(db, shots, out_dir, record)
         if doctor is not None and not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
             # The quest doctor, now, while the game is still as the test failed: before the menus are
             # closed and the next test loads its save. Not after a reload (Reloaded): it would read the older game. It only reads, says what it found under the
             # failure, and never raises or changes the result (mpm/doctor_on_failure.py).
             doctor(db, test, out_dir, record, str(e))
+        if not isinstance(e, (Gone, Reloaded)) and not getattr(db, "gone", ""):
+            picture_of_failure(db, shots, out_dir, record)      # after the doctor: it can take some seconds
         _tidy(db)       # don't leave the next test behind an open menu, or in the middle of a conversation
         return False
     finally:

@@ -27,9 +27,6 @@ MOTHS = {"name": "moths at night",
 BOOK = {"name": "read the book", "steps": [{"tool": "menu", "args": {"action": "readBook", "formId": "0x800"}}]}
 
 
-ingame.FAILED_PICTURE_WAIT = 0.05      # the pretend game takes no picture unless a test lets it: don't wait for one
-
-
 class FakeDevBench:
     """A pretend DevBench on 127.0.0.1: answers /api/health and /api/tool/<name> from self.answers."""
 
@@ -469,6 +466,24 @@ class Tests(InGame):
         self.assertEqual(code, 1, text)
         self.assertEqual(self.results()["tests"][0]["screenshots"], [])
         self.assertEqual(text.count("FAILED"), 1, text)
+
+    def test_a_crash_while_the_picture_is_taken_is_said(self):
+        self.recipe([{"name": "far away", "steps": [{"where": "MPM_Someone", "sitting": True, "wait": 0}]}])
+        self.fake.answers["papyrus"] = lambda body: (200, {"called": True, "returned": 0})
+
+        def gone(db, *_):
+            db.gone = "the game stopped answering: it may have crashed"
+            raise ingame.Gone(db.gone)
+        with mock.patch.object(ingame, "screenshot", gone):
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 1, text)
+        self.assertIn("  the game stopped answering: it may have crashed\n", text)
+
+    def test_the_name_of_the_failure_picture_is_taken(self):
+        self.recipe([{"name": "picture", "steps": [{"screenshot": "As it failed"}]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual(code, 2, text)
+        self.assertIn("give this one another", text)
 
     def test_a_failed_where_says_where_they_are(self):
         self.recipe([{"name": "far away", "steps": [{"where": "MPM_Someone", "sitting": True, "wait": 0}]}])

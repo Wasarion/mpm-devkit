@@ -119,6 +119,8 @@ class PretendGame:
             return 200, {"alwaysActive": True}
         if name == "wait":
             return 200, {"completed": True}
+        if name == "capture":       # the failed test's picture: this game takes none
+            return 504, {"code": 504, "error": "no new screenshot appeared"}
         if name == "inspect" and body.get("kind") == "state":
             return 200, {"playerLoaded": self.loaded}
         if name == "papyrus" and function == "IsInKillMove":
@@ -135,9 +137,9 @@ class PretendGame:
 
     def after_the_failure(self) -> list:
         """The calls that came after the failing step (STUCK's GetStageDone 30: the first time it is asked;
-        the doctor asks it again)."""
+        the doctor asks it again), without the failed test's picture (tested in test_ingame.py)."""
         at = min(i for i, (n, b) in enumerate(self.calls) if n == "papyrus" and b.get("args") == [30])
-        return self.calls[at + 1:]
+        return [call for call in self.calls[at + 1:] if call[0] != "capture"]
 
 
 class Base(unittest.TestCase):

@@ -30,7 +30,10 @@ process only with --kill, and then only the game's own (SkyrimSE.exe). A game th
 session holds the lock for is not quit.
 
 mpm test --start-game (ForTests) quits the game it started also when it is frozen (as --kill does), and
-starts it again when it crashes or freezes in the middle of the run, twice at most.
+starts it again when it crashes or freezes in the middle of the run, twice at most. In a long run it also
+gives the tests a fresh game after every FRESH_AFTER of them, because the game keeps some memory at every
+loaded save and in every test (24 Dec 2026: 0.14 GB for a load alone, about 0.4 GB for a whole test; after some
+150 tests Windows had no memory left, and the game crashed).
 
 use_lock: mpm test, live and test-save look at the lock before they use a game that runs already.
 
@@ -193,9 +196,10 @@ def _program(binary: str) -> str:
     return binary.replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def check_start(cfg) -> tuple:
+def check_start(cfg, may_run: bool = False) -> tuple:
     """Everything checked before the game may be started. Returns (the link to MO2, the title of the
-    game's entry in MO2's list of executables), or raises Refused. Starts and changes nothing."""
+    game's entry in MO2's list of executables), or raises Refused. Starts and changes nothing.
+    may_run: the game may be running now (it is about to be quit, to start a fresh one)."""
     link = mo2live.find(cfg.mo2)
     try:
         status = link.status() if link else None
@@ -218,7 +222,7 @@ def check_start(cfg) -> tuple:
     if (status.get("safety") or {}).get("read_only"):
         raise Refused("MO2's Moth Priest plugin is set to look-only, so it may not start the game. Turn "
                       "look-only off in MO2 (the Moth Priest tab).")
-    if is_open("game"):
+    if is_open("game") and not may_run:
         raise Refused("the game is already running (py mpm.py game status says where it is; "
                       "py mpm.py game stop quits it).")
     for kind in ("ck", "xedit"):
@@ -425,6 +429,7 @@ class ForTests:
     already (or wanted False: no --start-game) isn't this run's to start or quit: then it only looks at the
     PC's lock (use_lock)."""
     RESTARTS = 2                    # in one run: a game that keeps crashing has something wrong with it
+    FRESH_AFTER = 30                # tests in one game: more, and it takes more and more memory
 
     def __init__(self, cfg, wanted: bool, owner: str = ""):
         self.cfg, self.wanted, self.owner = cfg, wanted, owner
@@ -435,6 +440,7 @@ class ForTests:
         self.started = False        # did this run start the game (so it is this run's to quit)?
         self.pids = None            # the process ids of the game this run started (None: can't be told)
         self.restarts = 0
+        self.tests = 0              # begun in the game that runs now
 
     def start(self, needs_loaded: bool) -> None:
         """needs_loaded: a test has no save of its own to load, so it needs a save loaded already."""
@@ -457,6 +463,7 @@ class ForTests:
             raise
 
     def _start(self) -> None:
+        self.tests = 0
         try:
             start(self.cfg, self.owner, session=self.session)
         finally:
@@ -470,8 +477,8 @@ class ForTests:
         print("A game is running that this run didn't start: it is left alone.")
         return True
 
-    def restart(self) -> bool:
-        """The game crashed or froze in the middle of the run: start it again, with the lock held all along.
+    def restart(self, what: str = "The game crashed or froze") -> bool:
+        """The game crashed or froze in the middle of the run (or what says): start it again, with the lock held all along.
         False when it isn't this run's game, was started again often enough, or doesn't come back."""
         if not self.started:
             return False
@@ -481,7 +488,7 @@ class ForTests:
         if self._another():
             return False
         self.restarts += 1
-        print(f"The game crashed or froze: starting it again ({self.restarts} of at most {self.RESTARTS} times in a run).")
+        print(f"{what}: starting it again ({self.restarts} of at most {self.RESTARTS} times in a run).")
         try:
             if is_open("game"):
                 _quit(self.cfg.devbench, True, print)
@@ -489,6 +496,33 @@ class ForTests:
         except (Refused, Failed) as e:
             print(f"The game couldn't be started again: {e}")
             return False
+        return True
+
+    def fresh_due(self) -> bool:
+        """Has the game this run started had its FRESH_AFTER tests? (Asked before each test.)"""
+        return self.started and self.tests >= self.FRESH_AFTER
+
+    def fresh(self) -> bool:
+        """Quit the game this run started and start a new one, with the lock held all along. It isn't one of the
+        RESTARTS: nothing went wrong. Everything that can refuse a start is looked at first: then False, and the
+        tests go on in the old game. Failed: the old game is gone (or going), and the new one didn't come."""
+        self.tests = 0              # whatever comes of it, not again before every test
+        if self._another():
+            return False
+        try:
+            check_start(self.cfg, may_run=True)
+            holder = lock.Ledger(lock.folder(self.cfg)).status()["holder"]
+            if not holder or holder.get("owner") != self.owner:
+                raise Refused("the lock isn't this run's any more")
+        except (Refused, lock.LedgerError) as e:
+            print(f"No fresh game now, the tests go on in this one: {e}")
+            return False
+        print(f"{self.FRESH_AFTER} tests in this game: a fresh one for the next (the game keeps memory at every loaded save).")
+        try:
+            _quit(self.cfg.devbench, True, print)
+            self._start()
+        except (Refused, Failed) as e:
+            raise Failed(f"the fresh game didn't come: {e}") from None
         return True
 
     def stop(self) -> None:

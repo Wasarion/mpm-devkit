@@ -17,7 +17,8 @@ of its own goes on.
 --start-game: when the game isn't running, the kit starts it first (through the open MO2, with the
 lock) and quits it when the run ends, however it ends (a frozen one too); the exit code stays the run's own.
 When that game crashes or freezes in the middle, it is started again, twice at most in a run, and the tests
-after that one go on. When the game is running already, the tests run in it and it is left running. See
+after that one go on. In a long run the kit also gives the tests a fresh game after every 30 of them, because
+the game keeps some memory at every loaded save. When the game is running already, the tests run in it and it is left running. See
 mpm/game.py. Tests that weren't run are named at the end, with the command that runs them.
 """
 import os
@@ -104,23 +105,36 @@ def run(args, cfg) -> int:
         record = testrun.Record(out, mod, [t["name"] for t in chosen])     # for the studio and the corner window
         doctor = None if args.no_doctor else doctor_on_failure.Doctor(folder, mod)     # asked at each failed test
         passed, finished, errors, not_run = 0, False, [], []
+        trouble = "The game crashed or froze"
         only_busy, given_up = True, False       # every test so far was stopped by a busy game; no restart any more
         scripts = papyrus_log.script_names(repo)
         try:
             # the test files are put back first, even when a test fails or the run is stopped
             with testfiles.guarded(testfiles.journals_dir(cfg), files, f"mpm test {mod}") as guard, ingame.keep_running(db):
                 for t in chosen:
+                    if own_game.fresh_due() and not db.gone:
+                        errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
+                        since = ingame.log_size(log)
+                        try:
+                            if own_game.fresh():
+                                since = min(since, 0)       # it began a new log
+                                ingame.started_again(db)
+                        except game.Failed as e:
+                            print(f"{str(e)[0].upper()}{str(e)[1:]}")
+                            db.gone, trouble = str(e), "The fresh game didn't come"     # tried again below
                     if db.gone and own_game.started and not given_up:
                         errors += ingame.new_log_errors(log, since, scripts, cfg.own_plugins)
                         since = ingame.log_size(log)
-                        if own_game.restart():
+                        if own_game.restart(trouble):
                             since = min(since, 0)       # it began a new log
                             ingame.started_again(db)
+                            trouble = "The game crashed or froze"
                         else:
                             given_up = True
                     if ingame.why_not_run(db, t):
                         not_run.append(t)
                     print(f"Test '{t['name']}'")
+                    own_game.tests += 1
                     ok = ingame.run_test(db, t, os.path.join(out, ingame.folder_name(t["name"])), shots, record, doctor)
                     passed += ok
                     only_busy = only_busy and not ok and bool(db.busy)

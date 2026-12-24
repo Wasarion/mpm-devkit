@@ -639,6 +639,58 @@ class TestStartGame(Base):
         self.assertIn('py mpm.py test main-quest --start-game --owner "tester" --test "test d" --test "test e"', text)
         self.assertIsNone(self.holder())
 
+    # --- a fresh game in a long run (24 Dec: 79 GB of memory after some 150 loaded saves, and the game stopped) ---
+    def test_a_long_run_gets_a_fresh_game_now_and_then(self):
+        self.tests_at("a", "b", "c", "d", "e")
+        with mock.patch.object(game.ForTests, "FRESH_AFTER", 2):
+            code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len(self.asked_to_run()), 3, text)         # before a, c and e
+        self.assertEqual([c for c in self.console_commands() if c in ("a", "b", "c", "d", "e", "qqq")],
+                         ["a", "b", "qqq", "c", "d", "qqq", "e", "qqq"])
+        self.assertIn("5 passed, 0 failed", text)
+        self.assertNotIn("crashed", text)
+        self.assertEqual([h and h["owner"] for h in self.held_when_asked], ["tester"] * 3)     # the lock all along
+        self.assertIsNone(self.holder())
+
+    def test_no_fresh_game_after_the_last_test(self):
+        self.tests_at("a", "b")
+        with mock.patch.object(game.ForTests, "FRESH_AFTER", 2):
+            code, text = self.run_tests("--start-game")
+        self.assertEqual((code, len(self.asked_to_run())), (0, 1), text)
+
+    def test_a_game_started_by_hand_is_never_exchanged_for_a_fresh_one(self):
+        self.pc.running, self.pc.loaded = {"game"}, True
+        self.tests_at("a", "b", "c")
+        with mock.patch.object(game.ForTests, "FRESH_AFTER", 1):
+            code, text = self.run_tests("--start-game")
+        self.assertEqual(code, 0, text)
+        self.assertEqual((self.asked_to_run(), self.pc.running), ([], {"game"}))
+        self.assertNotIn("qqq", self.console_commands())
+
+    def test_a_fresh_game_is_no_crash_and_a_crash_starts_the_count_again(self):
+        self.tests_at("a", "crash1", "b", "c", "d")
+        with mock.patch.object(game.ForTests, "FRESH_AFTER", 3):
+            code, text = self.trouble("crash1")
+        self.assertIn("4 passed, 1 failed", text)
+        self.assertEqual(len(self.asked_to_run()), 2, text)         # only the one after the crash: 3 tests since
+        self.assertIn("(1 of at most 2", text)
+
+    def test_a_fresh_game_that_does_not_come_is_tried_again_as_after_a_crash(self):
+        self.tests_at("a", "b")
+        runs = []
+
+        def on_run(title, args):
+            runs.append(title)
+            if len(runs) != 2:
+                self.pc.running.add("game")
+        self.plugin(on_run=on_run)
+        with mock.patch.object(game.ForTests, "FRESH_AFTER", 1):
+            code, text = self.run_tests("--start-game")
+        self.assertEqual((code, len(runs)), (0, 3), text)
+        self.assertIn("2 passed, 0 failed", text)
+        self.assertIsNone(self.holder())
+
     def test_a_game_started_by_hand_is_never_started_again(self):
         self.pc.running, self.pc.loaded = {"game"}, True
         self.tests_at("crash1", "b")

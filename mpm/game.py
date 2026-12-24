@@ -30,7 +30,9 @@ process only with --kill, and then only the game's own (SkyrimSE.exe). A game th
 session holds the lock for is not quit.
 
 mpm test --start-game (ForTests) quits the game it started also when it is frozen (as --kill does), and
-starts it again when it crashes or freezes in the middle of the run, twice at most.
+starts it again when it crashes or freezes in the middle of the run, twice at most. In a long run it also
+gives the tests a fresh game after every FRESH_AFTER of them: the game keeps some memory at every loaded
+save (about 0.14 GB, measured 24 Dec 2026), and after some 150 it had taken 79 GB and stopped.
 
 use_lock: mpm test, live and test-save look at the lock before they use a game that runs already.
 
@@ -425,6 +427,7 @@ class ForTests:
     already (or wanted False: no --start-game) isn't this run's to start or quit: then it only looks at the
     PC's lock (use_lock)."""
     RESTARTS = 2                    # in one run: a game that keeps crashing has something wrong with it
+    FRESH_AFTER = 30                # tests in one game: more, and it takes more and more memory
 
     def __init__(self, cfg, wanted: bool, owner: str = ""):
         self.cfg, self.wanted, self.owner = cfg, wanted, owner
@@ -435,6 +438,7 @@ class ForTests:
         self.started = False        # did this run start the game (so it is this run's to quit)?
         self.pids = None            # the process ids of the game this run started (None: can't be told)
         self.restarts = 0
+        self.tests = 0              # begun in the game that runs now
 
     def start(self, needs_loaded: bool) -> None:
         """needs_loaded: a test has no save of its own to load, so it needs a save loaded already."""
@@ -457,6 +461,7 @@ class ForTests:
             raise
 
     def _start(self) -> None:
+        self.tests = 0
         try:
             start(self.cfg, self.owner, session=self.session)
         finally:
@@ -488,6 +493,25 @@ class ForTests:
             self._start()
         except (Refused, Failed) as e:
             print(f"The game couldn't be started again: {e}")
+            return False
+        return True
+
+    def fresh_due(self) -> bool:
+        """Has the game this run started had its FRESH_AFTER tests? (Asked before each test.)"""
+        return self.started and self.tests >= self.FRESH_AFTER
+
+    def fresh(self) -> bool:
+        """Quit the game this run started and start a new one, with the lock held all along. It isn't one of the
+        RESTARTS: nothing went wrong. False when the old game goes on, or when none runs now (is_open tells)."""
+        self.tests = 0              # whatever comes of it, not again before every test
+        if self._another():
+            return False
+        print(f"{self.FRESH_AFTER} tests in this game: a fresh one for the next (the game keeps memory at every loaded save).")
+        try:
+            _quit(self.cfg.devbench, True, print)
+            self._start()
+        except (Refused, Failed) as e:
+            print(f"No fresh game: {e}")
             return False
         return True
 

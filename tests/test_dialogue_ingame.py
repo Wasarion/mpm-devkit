@@ -176,8 +176,9 @@ class Steps(unittest.TestCase):
         self.assertIn("player.moveto 0001AA62", moved)     # the console wants the ID without 0x
         self.assertIn(PROMPT, text)
 
-    def standing(self, floor):
-        """The pretend game with places: she stands at 1000, 1000, 288; floor(x, y) says how high the floor is."""
+    def standing(self, floor, sees=lambda x, y: True, step="talk"):
+        """The pretend game with places: she stands at 1000, 1000, 288; floor(x, y) says how high the floor is,
+        sees(x, y) whether the player sees her from there."""
         self.places = {"0x0001AA62": [1000.0, 1000.0, 288.0], "0x14": [0.0, 0.0, 0.0]}
         self.angles = []
         usual, console = self.game.papyrus, self.game.console
@@ -189,6 +190,8 @@ class Steps(unittest.TestCase):
             if fn == "SetPosition":
                 self.places[who] = [args[0], args[1], floor(args[0], args[1])]
                 return 200, {"called": True, "returned": None}
+            if fn == "HasLOS":
+                return 200, {"called": True, "returned": sees(*self.places["0x14"][:2])}
             if fn == "SetAngle":
                 self.angles.append(args)
                 return 200, {"called": True, "returned": None}
@@ -200,7 +203,7 @@ class Steps(unittest.TestCase):
             return console(body)
         self.fake.answers.update(papyrus=papyrus, console=moveto)
         self.game.running, self.game.stage = True, 20
-        with mock.patch.object(ingame, "BESIDE_PAUSE", 0.0):
+        with mock.patch.multiple(ingame, BESIDE_PAUSE=0.0, LOOK_PAUSE=0.0):
             return self.run_steps([{"talk": "{jonna}"}], forms={"jonna": ["Skyrim.esm", "0x1AA62"]})
 
     def test_the_player_stands_beside_someone_and_looks_at_them(self):
@@ -221,6 +224,18 @@ class Steps(unittest.TestCase):
         self.assertTrue(ok, text)
         self.assertEqual(self.places["0x14"], [1000.0, 1000.0, 288.0])
         self.assertEqual(self.angles, [])
+        self.assertIn("the player stands inside 0x0001AA62, as no floor beside them", text)
+
+    def test_a_place_behind_a_wall_is_passed_over(self):
+        ok, text = self.standing(lambda x, y: 288.0, sees=lambda x, y: x < 1000)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [900.0, 1000.0, 288.0])
+        self.assertNotIn("inside", text)
+
+    def test_with_a_floor_but_no_sight_of_them_the_first_floor_is_taken(self):
+        ok, text = self.standing(lambda x, y: 288.0 if x > 1000 else 0.0, sees=lambda x, y: False)
+        self.assertTrue(ok, text)
+        self.assertEqual(self.places["0x14"], [1070.0, 910.0, 288.0])
 
     def test_a_topic_that_shouldnt_be_offered(self):
         self.game.running, self.game.stage = True, 10

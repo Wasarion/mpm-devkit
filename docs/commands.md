@@ -722,7 +722,7 @@ The kit talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/
 **Dialogue.** Five more kinds of step talk to people, the way the player does:
 
 ```json
-{"talk": "{jonna}"}                                            go to her and open the dialogue
+{"talk": "{jonna}"}                                            stand beside her and open the dialogue
 {"topic": "Have you seen any moths tonight?", "offered": true}  the topic is in the list (false: it isn't)
 {"pick": "Have you seen any moths tonight?"}                    choose it, and wait for her line to end
 {"bye": true}                                                   close the dialogue
@@ -739,10 +739,11 @@ A mod with dialogue written as text (see [dialogue.md](dialogue.md)) gets **a te
 
 (a placed reference: a form key from a master, or the editor ID of one of ours). Each test resets and starts the quest at a stage where the line's conditions are false and checks that the topic isn't offered; then at a stage (and globals) where they are true, it checks that it is offered, picks it, says goodbye and checks the line's `then:` stage. A greeting's line is tested the same way with `greet`: not said at the first stage, said (its first response) at the second. The stages tried are the ones the text uses, and 0. A line that needs "stage done", and a line after a `once` line, get no test (resetting the quest makes a `once` line sayable again, so it would always come first): write those tests by hand. Nor does a whisper or dream; `--list` says which lines got none and why.
 
+**Where the player stands:** `talk` and `greet` bring the player to the person by themselves, so you write no step for it. They look for a place an arm's length away, on the same floor, from where the player sees the person, and turn the player to them. Why: the console command they first use, `player.moveto`, puts the player *inside* the person, where no real player can stand. From there, 9 of 54 tries ended with a greeting and no dialogue (24 Dec 2026); from beside them, all 63 tries opened it. When there is no such place, the player stays inside the person and the test's output says so: `(the player stands inside ...)`. If that test then fails with `no dialogue opened`, look at the place in the game first. An `activate` step doesn't do this: it is also for doors and other things, and still puts the player at the reference itself.
+
 `greet` goes to the person, talks to them as the player does and reads the subtitle (the game's subtitles must be on). Seen in the game (7 Dec):
 - Someone with no topics of their own opens no dialogue: they only say their greeting.
 - A line without a voice file shows for only half a second. Give it a voice, as a finished mod has: a stand-in (`dialogue stand-in`) will do.
-- `talk` and `greet` put the player beside the person, on the same floor and looking at them, as a player would stand. (`player.moveto` alone puts the player inside them: from there someone often says their greeting and then opens no dialogue; seen in 9 of 54 tries on 24 Dec 2026, and in none of 43 from beside them.) When there is no floor beside them, the player stands where `player.moveto` puts them.
 - Not every "talk" is answered, so `greet` asks again every 4 seconds, for up to 15. Those 15 seconds (and `talk`'s 15) start once the first "talk" has gone to the game: a wait at the safety gate before it (a long load after going to them) doesn't use them up.
 - Where the line's conditions are false, people say the game's own greetings ("Yes?", "Need something?").
 
@@ -798,7 +799,7 @@ Luna at the mill in the evening, and in bed after midnight:
 - `scene` waits until the scene is (`"plays": true`) or isn't (`false`) playing and the `"actions"` (their numbers in the CK) are done; give either or both. To check a scene played through: `"plays": true`, then `"plays": false` with its actions. When it fails it says which actions are done, which aren't, and what was said: that is how B5's stall was found (8 Dec: Velenne spoke, Luna, sitting, never did).
 - `listen` writes down every subtitle shown from then to the end of the test (a second `listen` starts anew: `heard` then only knows what came after it), also while other steps run, in a second connection to DevBench. Someone may say their line while the player walks up to them (Luna and Solvig in B6, 8 Dec), before a `greet` starts listening. The lines are kept with the test's results as `heard.txt`.
 - `heard` passes once those words were said since `listen` (case and spaces don't count), waiting up to `"wait"` seconds (default 15). `"said": false`: they mustn't be said. A `heard` without a `listen` before it is refused.
-- `activate` goes to someone and activates them once as the player, with Papyrus `Activate` (DevBench's E key never opened a conversation, 7 Dec); `"go": false` activates from where the player stands. It doesn't wait for anything: follow it with `heard`, `stage` or `scene`.
+- `activate` goes to someone and activates them once as the player, with Papyrus `Activate` (DevBench's E key only opens a conversation when the player looks at the person); `"go": false` activates from where the player stands. It doesn't wait for anything: follow it with `heard`, `stage` or `scene`.
 
 Supper at Solvig's, with these steps:
 

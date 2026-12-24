@@ -225,9 +225,10 @@ KEY_PAUSE = 0.25            # after each arrow key, for the menu to move
 MOVE_PAUSE = 1.5            # after going to someone, for the game to place the player
 # A player.moveto puts the player INSIDE the person, where no real player can stand. Seen in the game on
 # 24 Dec 2026: someone who greets the player from there often doesn't open a dialogue any more (9 of 54
-# tries), until the player has been away for some seconds; from beside them it opened every time (43 of 43).
+# tries), until the player has been away for some seconds; from beside them it opened every time (63 of 63).
 BESIDE = ((70, -90), (100, 0), (-100, 0), (0, 100), (-70, 90), (0, -100))     # places to try, east and north
 BESIDE_PAUSE = 0.6          # for the player to fall, when there is no floor
+LOOK_PAUSE = 0.3            # for the player to have turned, before asking whether they see the person
 SAME_FLOOR = 45.0           # units up or down
 ARMS_LENGTH = (45.0, 170.0)     # units between them: the game can push the player a little
 ALIVE_WAIT = 5.0            # seconds for the one look that tells a dead game from one slow call
@@ -1003,26 +1004,45 @@ def _position(db: DevBench, ref: str) -> list:
 
 
 def _stand_beside(db: DevBench, ref: str) -> bool:
-    """Next to `ref` on the same floor, looking at them: the first of the places in BESIDE that has a floor.
-    False when there is none, or the game doesn't say where they are: then the player stands where
-    player.moveto puts them, inside `ref`, as before."""
-    def player(function: str, *args) -> None:
-        db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": function,
-                            "args": list(args), "self": {"form": "0x14"}})
+    """Next to `ref` on the same floor, looking at them: the first of the places in BESIDE that has a floor and
+    from where the player sees them; else the first with a floor (somebody behind a counter, say). When no place
+    has a floor, or the game doesn't say where they are, the player stands where player.moveto puts them, inside
+    `ref`, and that is printed: a dialogue that doesn't open may come from it. Returns False then.
+    Someone who has begun to talk by themselves is left alone: the player stays where they are."""
+    def player(function: str, *args, script: str = "ObjectReference"):
+        return db.tool("papyrus", {"action": "call", "script": script, "function": function,
+                                   "args": list(args), "self": {"form": "0x14"}}).get("returned")
+
+    def stand(east: float, north: float) -> bool:
+        x, y, z = _position(db, ref)
+        player("SetPosition", x + east, y + north, z + 10.0)
+        time.sleep(BESIDE_PAUSE)
+        here, there = _position(db, "0x14"), _position(db, ref)       # they may be walking
+        if abs(here[2] - there[2]) > SAME_FLOOR or not ARMS_LENGTH[0] <= math.dist(here[:2], there[:2]) <= ARMS_LENGTH[1]:
+            return False
+        player("SetAngle", 0.0, 0.0, math.degrees(math.atan2(there[0] - here[0], there[1] - here[1])) % 360)
+        time.sleep(LOOK_PAUSE)
+        return True
+
+    floors = []
+    why = "no floor beside them"
     try:
-        for east, north in BESIDE:
-            x, y, z = _position(db, ref)
-            player("SetPosition", x + east, y + north, z + 10.0)
-            time.sleep(BESIDE_PAUSE)
-            here, there = _position(db, "0x14"), _position(db, ref)       # they may be walking
-            far = math.dist(here[:2], there[:2])
-            if abs(here[2] - there[2]) <= SAME_FLOOR and ARMS_LENGTH[0] <= far <= ARMS_LENGTH[1]:
-                player("SetAngle", 0.0, 0.0, math.degrees(math.atan2(there[0] - here[0], there[1] - here[1])) % 360)
-                return True
+        for place in BESIDE:
+            if _dialogue_open(db):
+                return False
+            if stand(*place):
+                if player("HasLOS", {"form": ref}, script="Actor") is not False:
+                    return True
+                floors.append(place)
+        if floors and not _dialogue_open(db) and stand(*floors[0]):
+            return True
     except (Failed, TypeError, ValueError):
         if getattr(db, "gone", ""):
             raise
-    _go_to(db, ref)
+        why = "the game doesn't say where they are"
+    if not _dialogue_open(db):
+        _go_to(db, ref)
+        print(f"     (the player stands inside {ref}, as {why}: they may not open a dialogue from there)")
     return False
 
 

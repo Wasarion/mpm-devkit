@@ -742,6 +742,7 @@ A mod with dialogue written as text (see [dialogue.md](dialogue.md)) gets **a te
 `greet` goes to the person, talks to them as the player does and reads the subtitle (the game's subtitles must be on). Seen in the game (7 Dec):
 - Someone with no topics of their own opens no dialogue: they only say their greeting.
 - A line without a voice file shows for only half a second. Give it a voice, as a finished mod has: a stand-in (`dialogue stand-in`) will do.
+- `talk` and `greet` put the player beside the person, on the same floor and looking at them, as a player would stand. (`player.moveto` alone puts the player inside them: from there someone often says their greeting and then opens no dialogue; seen in 9 of 54 tries on 24 Dec 2026, and in none of 43 from beside them.) When there is no floor beside them, the player stands where `player.moveto` puts them.
 - Not every "talk" is answered, so `greet` asks again every 4 seconds, for up to 15. Those 15 seconds (and `talk`'s 15) start once the first "talk" has gone to the game: a wait at the safety gate before it (a long load after going to them) doesn't use them up.
 - Where the line's conditions are false, people say the game's own greetings ("Yes?", "Need something?").
 

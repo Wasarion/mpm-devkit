@@ -723,7 +723,7 @@ The kit talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/
 
 ```json
 {"talk": "{jonna}"}                                            stand beside her and open the dialogue
-{"topic": "Have you seen any moths tonight?", "offered": true}  the topic is in the list (false: it isn't)
+{"topic": "Have you seen any moths tonight?", "offered": true}  the topic is in the list (false: it isn't); waits up to 15 s for the menu to show its list
 {"pick": "Have you seen any moths tonight?"}                    choose it, and wait for her line to end
 {"bye": true}                                                   close the dialogue
 {"greet": "{solvig}", "says": "You came."}                      talk to her: she must say that

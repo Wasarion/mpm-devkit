@@ -926,6 +926,13 @@ def topics(db: DevBench) -> list:
     return [_ui(db, "GetString", f"{TOPICS}.entryList.{i}.text") or "" for i in range(count)]
 
 
+def _topics_once_shown(db: DevBench) -> list:
+    """The topics offered, once the menu shows them: when somebody greets the player, the dialogue is open
+    with an empty list while the first line is said (Jodanya, 25 Dec 2026)."""
+    _until(lambda: not _dialogue_open(db) or (_ui(db, "GetInt", STATE) == LIST_SHOWN and topics(db)), TALK_WAIT)
+    return topics(db)
+
+
 def _until(test, seconds: float) -> bool:
     deadline = time.time() + seconds
     while True:
@@ -1163,8 +1170,10 @@ def _dialogue_step(db: DevBench, step: dict, forms: dict, after=None) -> str:
             return f"talk to {ref}: no dialogue opened, they have nothing to say"
         return f"talk to {ref}: {len(names)} topic(s)"
     if "topic" in step:
-        names = topics(db)
+        names = _topics_once_shown(db)
         there = step["topic"] in names
+        if not there and step["offered"] and not _dialogue_open(db):
+            raise Failed(f"'{step['topic']}' isn't offered; no dialogue is open")
         if there != step["offered"]:
             raise Failed(f"'{step['topic']}' " + ("isn't offered" if not there else "is offered, and shouldn't be") +
                          _offered(names))

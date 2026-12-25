@@ -265,6 +265,20 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok, text)
         self.assertIn("is offered, and shouldn't be", text)
 
+    def test_a_pick_waits_for_the_list_too(self):
+        self.greeted(3)
+        ok, text = self.run_steps([{"pick": PROMPT}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.game.picked, [PROMPT])
+
+    def test_a_list_that_never_comes_is_no_proof_that_a_topic_isnt_offered(self):
+        self.greeted(3)
+        self.game.line_ends = False
+        with mock.patch.object(ingame, "LINE_WAIT", 0.3):
+            ok, text = self.run_steps([{"topic": PROMPT, "offered": False}])
+        self.assertFalse(ok, text)
+        self.assertIn("didn't show its topics", text)
+
     def test_a_topic_with_no_dialogue_open_says_so(self):
         ok, text = self.run_steps([{"topic": PROMPT, "offered": True}])
         self.assertFalse(ok, text)

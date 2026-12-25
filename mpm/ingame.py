@@ -218,6 +218,7 @@ ACTIVATE_WAIT = 4.0         # seconds before asking someone again to talk
 # then runs late, in the next test).
 LINE_WAIT = 60.0
 GREET_WAIT = 15.0           # seconds to listen for a greeting
+LIST_WAIT = 2.0             # seconds for a list that is shown to have its topics
 PICK_WAIT = 2.0             # seconds for the menu to take a pick (leave its topic list)
 PICK_TRIES = 3
 MENU_POLL = 0.1
@@ -928,8 +929,11 @@ def topics(db: DevBench) -> list:
 
 def _topics_once_shown(db: DevBench) -> list:
     """The topics offered, once the menu shows them: when somebody greets the player, the dialogue is open
-    with an empty list while the first line is said (Jodanya, 25 Dec 2026)."""
-    _until(lambda: not _dialogue_open(db) or (_ui(db, "GetInt", STATE) == LIST_SHOWN and topics(db)), TALK_WAIT)
+    with an empty list while the first line is said (Jodanya, 25 Dec 2026). With no dialogue open it answers
+    at once: nothing is offered."""
+    if not _until(lambda: not _dialogue_open(db) or _ui(db, "GetInt", STATE) == LIST_SHOWN, LINE_WAIT):
+        raise Failed(f"a dialogue is open, but it didn't show its topics in {LINE_WAIT:.0f} s")
+    _until(lambda: not _dialogue_open(db) or topics(db), LIST_WAIT)
     return topics(db)
 
 
@@ -1135,7 +1139,7 @@ def _offered(names: list) -> str:
 def pick(db: DevBench, prompt: str) -> None:
     """Chooses the topic `prompt` and waits for the line to end. Presses E only when the selected
     entry is that topic, so it never picks another one (that could rent a room or open a shop)."""
-    names = topics(db)
+    names = _topics_once_shown(db)
     if prompt not in names:
         raise Failed(f"'{prompt}' isn't offered{_offered(names)}")
     want = names.index(prompt)

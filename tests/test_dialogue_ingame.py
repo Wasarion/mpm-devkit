@@ -246,6 +246,44 @@ class Steps(unittest.TestCase):
         self.assertFalse(ok, text)
         self.assertIn("is offered", text)
 
+    def greeted(self, lines_left):
+        """The dialogue has just opened by itself (a force-greet): the first line is still being said and the list
+        is empty until the menu's state was read lines_left times."""
+        self.game.running, self.game.stage = True, 20
+        self.game.open, self.game.state, self.game.reads_left = True, 2, lines_left
+        entries = self.game.entries
+        self.game.entries = lambda: entries() if self.game.state == 1 else []
+
+    def test_a_topic_is_looked_for_once_the_list_is_shown(self):
+        # 25 Dec 2026: Jodanya greeted, the test looked at once and said "offered: nothing"; in the picture
+        # taken a moment later both answers were there
+        self.greeted(3)
+        ok, text = self.run_steps([{"topic": PROMPT, "offered": True}])
+        self.assertTrue(ok, text)
+        self.greeted(3)
+        ok, text = self.run_steps([{"topic": PROMPT, "offered": False}])
+        self.assertFalse(ok, text)
+        self.assertIn("is offered, and shouldn't be", text)
+
+    def test_a_pick_waits_for_the_list_too(self):
+        self.greeted(3)
+        ok, text = self.run_steps([{"pick": PROMPT}])
+        self.assertTrue(ok, text)
+        self.assertEqual(self.game.picked, [PROMPT])
+
+    def test_a_list_that_never_comes_is_no_proof_that_a_topic_isnt_offered(self):
+        self.greeted(3)
+        self.game.line_ends = False
+        with mock.patch.object(ingame, "LINE_WAIT", 0.3):
+            ok, text = self.run_steps([{"topic": PROMPT, "offered": False}])
+        self.assertFalse(ok, text)
+        self.assertIn("didn't show its topics", text)
+
+    def test_a_topic_with_no_dialogue_open_says_so(self):
+        ok, text = self.run_steps([{"topic": PROMPT, "offered": True}])
+        self.assertFalse(ok, text)
+        self.assertIn("isn't offered; no dialogue is open", text)
+
     def test_pick_finds_the_topic_by_its_text_wherever_it_is(self):
         for at in (0, 2, 3):
             with self.subTest(at=at):

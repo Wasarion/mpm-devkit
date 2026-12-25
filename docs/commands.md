@@ -729,7 +729,7 @@ The kit talks to [DevBench](https://www.nexusmods.com/skyrimspecialedition/mods/
 {"greet": "{solvig}", "says": "You came."}                      talk to her: she must say that
 ```
 
-The kit reads the dialogue menu's list through SKSE (`UI.GetString`), finds a topic by its text (the order changes from one conversation to the next), moves the selection to it with the arrow keys and presses E only when the selected entry is that text, so it never picks another topic by mistake (that could rent a room or open a shop). A line's `then:` stage is set when the line ends; check stages after `bye`.
+The kit reads the dialogue menu's list through SKSE (`UI.GetString`), finds a topic by its text (the order changes from one conversation to the next), moves the selection to it with the arrow keys and presses E only when the selected entry is that text, so it never picks another topic by mistake (that could rent a room or open a shop). A line's `then:` stage is set when the line ends; check stages after `bye`. `topic` and `pick` first wait until the line being said has ended and the list is there. They need an open dialogue: with none, nothing is offered. When somebody walks up and greets the player, put a `heard` step with their first line before them.
 
 A mod with dialogue written as text (see [dialogue.md](dialogue.md)) gets **a test per line, made from the text**, once `mod.json` says where each speaker stands in the game:
 

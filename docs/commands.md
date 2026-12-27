@@ -1018,6 +1018,8 @@ It checks everything that goes into the zips: `mod/` and each folder in `optiona
 - a light plugin whose header says the next new record gets an ID past 0xFFF (the CK would make it out of range);
 - a plugin whose header's next object ID is behind its newest record (a plugin written by a script can leave it so; xEdit skips used IDs, the CK might not);
 - navmesh index entries for navmeshes the plugin doesn't have;
+- the same object placed more than once on one spot in a cell (same object, position, turn and size: usually a Ctrl+D copy that was never moved). Objects that are off from the start, deleted, or shown and hidden by another object don't count;
+- a placed object of size 0, which can't be seen. Both checks look only at what is in the plugin, not at what the masters have placed there;
 - for a mod with dialogue written as text ([dialogue.md](dialogue.md)): voice files in the mod that are still stand-ins (`dialogue stand-in`); responses with no voice file, which the game says silently; lines with `voice: ai` when the mod's `README.md` doesn't say AI. The studio's Mods panel shows these too.
 
 **Info:** each plugin's masters and record counts; dialogue not built yet, so its voices can't be checked.

@@ -1,10 +1,11 @@
 import os
+import struct
 import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import plugin  # noqa: E402
-from helpers import plugin as make_plugin, navmesh_groups, interior_cell  # noqa: E402
+from helpers import plugin as make_plugin, navmesh_groups, interior_cell, group, record, subrecord  # noqa: E402
 
 
 class PluginHeader(unittest.TestCase):
@@ -69,6 +70,63 @@ class PluginProblems(unittest.TestCase):
     def test_next_object_id_of_a_full_plugin_is_not_checked(self):
         found = plugin.problems(plugin.read(make_plugin(light=False, own_ids=(), next_id=0x5000)))
         self.assertFalse(any("next object ID" in text for _, text in found))
+
+
+def placed(formid, base=0x01000800, pos=(100.0, 200.0, 300.0), rot=(0.0, 0.0, 0.0), scale=None, flags=0,
+           extra=b"", sig=b"REFR") -> bytes:
+    """A placed object: what it is (NAME), its size (XSCL, left out when it is 1) and where it stands (DATA)."""
+    body = subrecord(b"NAME", struct.pack("<I", base)) + extra
+    if scale is not None:
+        body += subrecord(b"XSCL", struct.pack("<f", scale))
+    return record(sig, formid, body + subrecord(b"DATA", struct.pack("<6f", *pos, *rot)), flags)
+
+
+def with_placed(*refs, cell=0x01000900) -> list:
+    """What the check says about a plugin with these references in one cell (only the warnings about them)."""
+    label = struct.pack("<I", cell)
+    data = make_plugin(own_ids=(0x800,), extra=group(label, group(label, b"".join(refs), kind=9), kind=6))
+    return [(level, text) for level, text in plugin.problems(plugin.read(data)) if "placed" in text]
+
+
+class PlacedObjects(unittest.TestCase):
+    """The idea and what counts as "the same spot" follow ForgeKit's cell checks (reports.rs)."""
+
+    def test_the_same_object_twice_on_one_spot_warns_and_names_both(self):
+        found = with_placed(placed(0x01000801), placed(0x01000802))
+        self.assertEqual([level for level, _ in found], ["warning"])
+        self.assertIn("01000802", found[0][1])
+        self.assertIn("01000801", found[0][1])
+
+    def test_a_hair_apart_still_counts(self):
+        self.assertEqual(len(with_placed(placed(0x01000801), placed(0x01000802, pos=(100.1, 200.0, 300.0)))), 1)
+
+    def test_two_of_the_same_npc_on_one_spot_warn(self):
+        self.assertEqual(len(with_placed(placed(0x01000801, sig=b"ACHR"), placed(0x01000802, sig=b"ACHR"))), 1)
+
+    def test_apart_turned_resized_or_another_object_is_fine(self):
+        for other in (placed(0x01000802, pos=(110.0, 200.0, 300.0)), placed(0x01000802, rot=(0.0, 0.0, 1.57)),
+                      placed(0x01000802, scale=1.5), placed(0x01000802, base=0x01000803)):
+            self.assertEqual(with_placed(placed(0x01000801), other), [])
+
+    def test_objects_that_take_turns_are_fine(self):
+        # switched off from the start (0x800), deleted (0x20), or shown and hidden by another object (XESP)
+        parent = subrecord(b"XESP", struct.pack("<II", 0x01000899, 1))
+        for other in (placed(0x01000802, flags=0x800), placed(0x01000802, flags=0x20), placed(0x01000802, extra=parent)):
+            self.assertEqual(with_placed(placed(0x01000801), other), [])
+
+    def test_the_same_spot_in_two_cells_is_fine(self):
+        cells = b""
+        for cell, ref in ((0x01000900, 0x01000801), (0x01000901, 0x01000802)):
+            label = struct.pack("<I", cell)
+            cells += group(label, group(label, placed(ref), kind=9), kind=6)
+        found = plugin.problems(plugin.read(make_plugin(extra=cells)))
+        self.assertFalse(any("placed" in text for _, text in found), found)
+
+    def test_size_zero_warns(self):
+        found = with_placed(placed(0x01000801, scale=0.0))
+        self.assertEqual([level for level, _ in found], ["warning"])
+        self.assertIn("01000801", found[0][1])
+        self.assertIn("size 0", found[0][1])
 
 
 class LightRangeOfHeader171(unittest.TestCase):

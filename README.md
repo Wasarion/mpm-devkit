@@ -251,6 +251,8 @@ Today only Python's standard library is used. Another language (C++, Rust…) ma
 
 The checks for the Creation Kit's quiet changes (added masters, the header's next object ID, the navmesh index) follow the ideas of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) by IronAdamant (MIT License), written again for Skyrim SE. Skyrim's navmesh index and navmesh door layouts are from xEdit's record definitions (`wbDefinitionsTES5.pas`; only the layout is used, no code).
 
+The checks of placed objects (the same object twice on one spot, size 0) follow the cell checks of [ForgeKit](https://github.com/Ssicaham/ForgeKit-SSE) by Ssicaham and ForgeKit contributors (MIT License, one of its two), written again in Python.
+
 `mpm lock` (`mpm/lock.py`) follows the ideas of the shared claims ledger and launch queue in [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) v4.5.0 by WingedGuardian (MIT License; `tools/shared_claims.py`, `tools/skyrim-launch.py`): a holder with its process id, its start time and its last activity, releasing someone else's lock only when its process is gone, no game runs and it has been quiet, and a first-come queue. Written again in our own words and code; nothing is copied.
 
 The moth icon in the corner window's title bar (`mpm/icons/`) is the Moth Priest MO2 plugin's icon, by the same author as the kit.

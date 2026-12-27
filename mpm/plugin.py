@@ -11,8 +11,13 @@ for Skyrim SE. Skyrim's NAVI layout is from xEdit 4.1.5's wbDefinitionsTES5.pas:
 (version), then one NVMI per navmesh whose first 4 bytes are that navmesh's FormID. The rest of
 NVMI (linked doors, pathing cell) and the navmesh geometry NVNM (parent cell, door triangles) are
 read by the layouts in that same file (xEdit, MPL 2.0: only the layout is used, no code).
+
+The checks of placed objects (two on one spot, size 0) and what counts as the same spot follow
+ForgeKit's cell checks (crates/fk-core/src/reports.rs; Ssicaham and ForgeKit contributors, MIT License,
+chosen from its MIT or Apache-2.0, https://github.com/Ssicaham/ForgeKit-SSE). Written again in Python.
 """
 import itertools
+import math
 import struct
 import zlib
 
@@ -22,6 +27,7 @@ from dataclasses import dataclass, field
 FLAG_MASTER = 0x1
 FLAG_LIGHT = 0x200
 FLAG_DELETED = 0x20
+FLAG_INITIALLY_DISABLED = 0x800   # of a placed object: it isn't there when the game starts
 FLAG_COMPRESSED = 0x40000   # the record's data is zlib, after a 4-byte uncompressed size
 # A navmesh with this record flag ("NavmeshGenCell" in xEdit) is never in a navmesh index: in Skyrim.esm
 # (read 4 Dec 2026), exactly the 505 navmeshes with it are unindexed and all 15461 others are indexed.
@@ -51,6 +57,9 @@ class PluginInfo:
     # where the plugin's own interior navmeshes' doors lead: (navmesh, cell, door reference, from), where
     # from is "NVNM" (the navmesh's door triangles) or "NAVI" (its navmesh index entry)
     interior_doors: list = field(default_factory=list)
+    zero_size: list = field(default_factory=list)  # FormIDs of placed objects scaled to 0
+    # (cell, base object, where) -> FormIDs of the placed objects there that are always shown
+    spots: dict = field(default_factory=dict)
 
 
 def subrecords(data: bytes):
@@ -139,6 +148,33 @@ def index_entry_doors(sub: bytes):
     return navmesh, worldspace, cell, doors
 
 
+def _placed(info: PluginInfo, formid: int, flags: int, cell: int, body: bytes) -> None:
+    """Note a placed object (REFR or ACHR): its size, and where it stands. One that is switched off, deleted,
+    or shown and hidden by another object (XESP) may share its spot: two of them take turns."""
+    if flags & FLAG_DELETED:
+        return
+    fields = dict(subrecords(body))
+    scale = 1.0
+    if len(fields.get(b"XSCL", b"")) >= 4:
+        scale = struct.unpack_from("<f", fields[b"XSCL"])[0]
+        if not math.isfinite(scale):
+            return
+        if scale <= 0:
+            info.zero_size.append(formid)
+    if flags & FLAG_INITIALLY_DISABLED or b"XESP" in fields:
+        return
+    if len(fields.get(b"NAME", b"")) < 4 or len(fields.get(b"DATA", b"")) < 24:
+        return
+    at = struct.unpack_from("<6f", fields[b"DATA"])
+    if not all(map(math.isfinite, at)):
+        return
+    # to half a unit, a hundredth of a radian and a hundredth of the size
+    spot = tuple(round(v * 2) for v in at[:3]) + tuple(round(v * 100) for v in (*at[3:], scale))
+    base = struct.unpack_from("<I", fields[b"NAME"])[0]
+    # XPRM is the box or ball of a trigger: two of different sizes are two different things
+    info.spots.setdefault((cell, base, spot, fields.get(b"XPRM")), []).append(formid)
+
+
 def read(data: bytes) -> PluginInfo:
     if len(data) < 24 or data[:4] != b"TES4":
         raise ValueError("not a Skyrim plugin (no TES4 header)")
@@ -161,6 +197,11 @@ def read(data: bytes) -> PluginInfo:
             info.overrides += 1
         if sig == b"REFR" and cell:
             info.cell_refs.setdefault(cell, set()).add(formid)
+        if sig in (b"REFR", b"ACHR") and cell:
+            try:
+                _placed(info, formid, rec_flags, cell, record_data(data, offset))
+            except (zlib.error, struct.error):
+                pass   # a broken record: nothing to say about where it stands
         if sig == b"NAVM" and not own and rec_flags & FLAG_DELETED:
             info.deleted_master_navmeshes.append(formid)
         if sig == b"NAVM" and own and not rec_flags & FLAG_DELETED:
@@ -277,12 +318,35 @@ def problems(info: PluginInfo) -> list:
         found.append(("warning", f"header's next object ID is 0x{info.next_id & 0xFFFFFF:06X}, behind the newest "
                                  f"record (0x{newest:06X}): a new record the Creation Kit makes might reuse a "
                                  f"used ID. {FIX}"))
+    found += _placed_problems(info)
     found += _navmesh_problems(info)
     return found
 
 
 def _ids(formids) -> str:
     return ", ".join(f"{f:08X}" for f in formids[:5]) + (" …" if len(formids) > 5 else "")
+
+
+def _placed_problems(info: PluginInfo) -> list:
+    """What goes unnoticed in the CK's render window: the same object twice on one spot (Ctrl+D leaves the
+    copy right on top of the first one), and an object of size 0, which can't be seen."""
+    found = []
+    mine = len(info.masters)
+    twins = []
+    for ids in info.spots.values():
+        # Only what we placed can be our leftover copy: a master's objects aren't ours to delete.
+        ids = sorted(ids)   # masters' FormIDs sort before ours
+        first, copies = ids[0], [i for i in ids[1:] if i >> 24 >= mine]
+        if copies:
+            twins.append(f"{_ids(copies)} on {first:08X}")
+    if twins:
+        shown = "; ".join(sorted(twins)[:3]) + (" …" if len(twins) > 3 else "")
+        found.append(("warning", f"the same object is placed more than once on one spot, in {len(twins)} place(s): "
+                                 f"{shown}. Is one a copy that was never moved (Ctrl+D)? If so, delete ours in the CK"))
+    if info.zero_size:
+        found.append(("warning", f"{len(info.zero_size)} placed object(s) of size 0, which can't be seen: "
+                                 f"{_ids(info.zero_size)}"))
+    return found
 
 
 def _navmesh_problems(info: PluginInfo) -> list:

@@ -17,6 +17,7 @@ ForgeKit's cell checks (crates/fk-core/src/reports.rs; Ssicaham and ForgeKit con
 chosen from its MIT or Apache-2.0, https://github.com/Ssicaham/ForgeKit-SSE). Written again in Python.
 """
 import itertools
+import math
 import struct
 import zlib
 
@@ -156,6 +157,8 @@ def _placed(info: PluginInfo, formid: int, flags: int, cell: int, body: bytes) -
     scale = 1.0
     if len(fields.get(b"XSCL", b"")) >= 4:
         scale = struct.unpack_from("<f", fields[b"XSCL"])[0]
+        if not math.isfinite(scale):
+            return
         if scale <= 0:
             info.zero_size.append(formid)
     if flags & FLAG_INITIALLY_DISABLED or b"XESP" in fields:
@@ -163,10 +166,13 @@ def _placed(info: PluginInfo, formid: int, flags: int, cell: int, body: bytes) -
     if len(fields.get(b"NAME", b"")) < 4 or len(fields.get(b"DATA", b"")) < 24:
         return
     at = struct.unpack_from("<6f", fields[b"DATA"])
+    if not all(map(math.isfinite, at)):
+        return
     # to half a unit, a hundredth of a radian and a hundredth of the size
     spot = tuple(round(v * 2) for v in at[:3]) + tuple(round(v * 100) for v in (*at[3:], scale))
     base = struct.unpack_from("<I", fields[b"NAME"])[0]
-    info.spots.setdefault((cell, base, spot), []).append(formid)
+    # XPRM is the box or ball of a trigger: two of different sizes are two different things
+    info.spots.setdefault((cell, base, spot, fields.get(b"XPRM")), []).append(formid)
 
 
 def read(data: bytes) -> PluginInfo:
@@ -192,7 +198,10 @@ def read(data: bytes) -> PluginInfo:
         if sig == b"REFR" and cell:
             info.cell_refs.setdefault(cell, set()).add(formid)
         if sig in (b"REFR", b"ACHR") and cell:
-            _placed(info, formid, rec_flags, cell, record_data(data, offset))
+            try:
+                _placed(info, formid, rec_flags, cell, record_data(data, offset))
+            except (zlib.error, struct.error):
+                pass   # a broken record: nothing to say about where it stands
         if sig == b"NAVM" and not own and rec_flags & FLAG_DELETED:
             info.deleted_master_navmeshes.append(formid)
         if sig == b"NAVM" and own and not rec_flags & FLAG_DELETED:
@@ -322,11 +331,18 @@ def _placed_problems(info: PluginInfo) -> list:
     """What goes unnoticed in the CK's render window: the same object twice on one spot (Ctrl+D leaves the
     copy right on top of the first one), and an object of size 0, which can't be seen."""
     found = []
-    twins = [sorted(ids) for ids in info.spots.values() if len(ids) > 1]
+    mine = len(info.masters)
+    twins = []
+    for ids in info.spots.values():
+        # Only what we placed can be our leftover copy: a master's objects aren't ours to delete.
+        ids = sorted(ids)   # masters' FormIDs sort before ours
+        first, copies = ids[0], [i for i in ids[1:] if i >> 24 >= mine]
+        if copies:
+            twins.append(f"{_ids(copies)} on {first:08X}")
     if twins:
-        shown = "; ".join(_ids(ids) for ids in sorted(twins)[:3]) + (" …" if len(twins) > 3 else "")
+        shown = "; ".join(sorted(twins)[:3]) + (" …" if len(twins) > 3 else "")
         found.append(("warning", f"the same object is placed more than once on one spot, in {len(twins)} place(s): "
-                                 f"{shown}. A copy that was never moved (Ctrl+D)? Delete all but one in the CK"))
+                                 f"{shown}. Is one a copy that was never moved (Ctrl+D)? If so, delete ours in the CK"))
     if info.zero_size:
         found.append(("warning", f"{len(info.zero_size)} placed object(s) of size 0, which can't be seen: "
                                  f"{_ids(info.zero_size)}"))

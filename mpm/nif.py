@@ -121,8 +121,9 @@ def _triangles(blocks: list) -> list:
         found = [_box(blocks, block) for kind, block in blocks if kind == "bhkCollisionObject"]
     out = []
     for i, shape in found:
-        hidden, chain = False, []
-        while i in nodes:
+        hidden, chain, been = False, [], set()
+        while i in nodes and i not in been:
+            been.add(i)     # a damaged mesh may have a node inside itself
             flags, move, turn, scale, _ = nodes[i]
             hidden |= bool(flags & HIDDEN)
             if i:       # 0 is the outermost

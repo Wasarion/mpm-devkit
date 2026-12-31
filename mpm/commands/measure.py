@@ -5,7 +5,8 @@ what floats, which hanging lamp is in people's faces, and what stands in a wall.
 before anybody looks at it in the game.
 
 Reads the mod's Spriggit text, the records' models, and the meshes from the game's own archives and the mod's folder.
-A mesh that another mod replaces in MO2 is not looked at. Only rooms (interior cells): outside, the ground isn't a mesh.
+A mesh that another mod replaces in MO2 is not looked at. Only the mod's own rooms:
+outside, the ground isn't a mesh, and a room of the game that the mod adds to isn't whole in the mod's text.
 Only reads. Exit codes: 0 nothing found, 1 something to look at, 2 refused.
 """
 import math
@@ -40,8 +41,9 @@ def references(text: str) -> list:
         at = next((i for i, line in enumerate(ref) if line.strip().startswith("Placement:")), None)
         block = ref[at + 1:records._block_end(ref, at)] if at is not None else []
         place, turns = records._value(block, "Position"), records._value(block, "Rotation")
-        found.append((form, records._value(ref, "EditorID"), base,
-                      tuple(float(n) for n in place.split(",")) if place else (0.0,) * 3,
+        if not place:       # it stands nowhere
+            continue
+        found.append((form, records._value(ref, "EditorID"), base, tuple(float(n) for n in place.split(",")),
                       tuple(math.degrees(float(n)) for n in turns.split(",")) if turns else (0.0,) * 3,
                       float(records._value(ref, "Scale") or 1)))
     return found
@@ -77,14 +79,16 @@ class Meshes:
         return self.kept[path]
 
 
-def things_in(text: str, index, folders: dict, meshes: Meshes) -> list:
-    """The room's things that have a mesh, as standing.Thing."""
+def things_in(text: str, index, folders: dict, meshes: Meshes, unknown: set) -> list:
+    """The room's things that have a mesh, as standing.Thing. Bases we have no text of go into unknown."""
     models, found = {}, []
     for form, name, base, at, turns, scale in references(text):
         if base not in models:
             r = max(index.by_form(base), key=lambda r: records.load_rank(r.plugin), default=None)
             model = MODEL.search("\n".join(records.text_of(folders[r.plugin], r))) if r and r.type != "ref" else None
             models[base] = r.edid if r else base, model and model.group(1)
+            if not r:
+                unknown.add(base)
         edid, model = models[base]
         if not model or SKIP.search(edid) or "marker" in model.lower():
             continue
@@ -95,11 +99,12 @@ def things_in(text: str, index, folders: dict, meshes: Meshes) -> list:
 
 
 def rooms(folder: str, part: str) -> list:
-    """[(editor ID, path)] of the plugin text's interior cells whose name has this in it."""
-    found = []
+    """[(editor ID, path)] of the plugin's own interior cells whose name has this in it. A room of the game that the
+    plugin only adds to isn't one: its text has our things only, without the walls and floors they stand on."""
+    found, plugin = [], os.path.basename(folder)
     for top, _, names in os.walk(os.path.join(folder, "Cells")):
         name = os.path.basename(top).split(" - ")[0]
-        if "RecordData.yaml" in names and part.lower() in name.lower():
+        if "RecordData.yaml" in names and top.endswith("_" + plugin) and part.lower() in name.lower():
             found.append((name, os.path.join(top, "RecordData.yaml")))
     return sorted(found)
 
@@ -130,18 +135,24 @@ def run(args, cfg) -> int:
             raise mo2sync.Refused("the game's folder isn't known: py mpm.py setup finds it")
         cells = [(name, path) for s in sources for name, path in rooms(s.folder, args.cell)]
         if not cells:
-            raise mo2sync.Refused(f"{args.mod} has no room" + (f" with '{args.cell}' in its name" if args.cell else ""))
+            raise mo2sync.Refused(f"{args.mod} has no room of its own" + (f" with '{args.cell}' in its name" if args.cell else ""))
         game = records.sources_in(os.path.join(build.builds_dir(cfg), "vanilla-reference", "spriggit"))
+        if not game:
+            raise mo2sync.Refused("the game's text isn't in the builds folder's vanilla-reference\\spriggit: "
+                                  "make it with py mpm.py spriggit to-text")
         everything = game + find.mod_sources(repo)
         index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}", flush=True))
         index.refresh(everything)
         folders = {s.plugin: s.folder for s in everything}
         meshes, wrong = Meshes(os.path.join(cfg.game_dir, "Data"), os.path.join(mod, "mod")), 0
+        unknown = set()
         for name, path in cells:
             with open(path, encoding="utf-8") as f:
-                wrong += _show(name, things_in(f.read(), index, folders, meshes), args)
+                wrong += _show(name, things_in(f.read(), index, folders, meshes, unknown), args)
         for path, why in sorted(meshes.unread.items()):
             print(f"  not measured: {path} ({why})")
+        if unknown:
+            print(f"  not measured: things made from {', '.join(sorted(unknown))} (no text of that record here)")
         return 1 if wrong else 0
     except mo2sync.Refused as e:
         print(f"Refused: {e}")

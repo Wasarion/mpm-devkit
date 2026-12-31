@@ -80,6 +80,9 @@ class ReadingAMesh(unittest.TestCase):
                           ("bhkRigidBodyT", body), ("bhkBoxShape", b"\x00" * 16 + struct.pack("<3f", *half))])
         self.assertEqual(ends(nif.triangles(data)), ((-9, 9), (-12, 12), (-1, 3)))
 
+    def test_a_node_inside_itself_ends(self):
+        self.assertEqual(len(nif.triangles(mesh_file([node([1]), node([1, 2]), shape(box(0, 0, 0, 1, 1, 1))]))), 12)
+
     def test_what_is_not_such_a_mesh_is_refused(self):
         good = mesh_file([node([1]), shape(box(0, 0, 0, 1, 1, 1))])
         for bad in (mesh_file([node([])], stream=83), good[:-20], b"no mesh at all", b""):
@@ -131,17 +134,38 @@ class StandingInARoom(unittest.TestCase):
         self.assertEqual(said(thing("Broom", standing.Mesh(box(-3, -3, -60, 3, 3, 60)), (0, 0, 2))), [("sunk", "Broom")])
         self.assertEqual(said(thing("Stones", LANTERN, (0, 0, -5))), [])       # a little in is how things lie
 
+    def test_what_reaches_out_over_its_support_stands(self):
+        plinth = thing("Plinth", standing.Mesh(box(-10, -10, 0, 10, 10, 60)), (0, 0, 0))
+        board = standing.Mesh(box(-30, -20, 0, 30, 20, 5))
+        self.assertEqual(said(plinth, thing("Board", board, (0, 0, 60))), [])
+        self.assertEqual(said(plinth, thing("Board", board, (0, 0, 70))), [("floats", "Board")])
+
+    def test_a_candle_down_in_a_table_is_sunk_and_not_floating_over_the_floor(self):
+        table = thing("Table", TABLE, (0, 0, 0))
+        for z in (45, 40, 35):
+            with self.subTest(z=z):
+                self.assertEqual(said(table, thing("Candle", LANTERN, (0, 0, z))), [("sunk", "Candle")])
+        below = thing("SLgFFloor2", FLOOR, (0, 0, -400))
+        self.assertEqual(said(below, thing("Broom", standing.Mesh(box(-3, -3, -60, 3, 3, 60)), (0, 0, 2))), [("sunk", "Broom")])
+
     def test_nothing_under_it(self):
         self.assertEqual(said(thing("Broom", LANTERN, (900, 0, 0))), [("nothing under", "Broom")])
 
     def test_a_hanging_lamp_is_named_only_when_people_walk_into_it(self):
         self.assertEqual(said(thing("DweChandelier02On", LAMP, (0, 0, 102))), [("low", "DweChandelier02On")])
         self.assertEqual(said(thing("DweChandelier02On", LAMP, (0, 0, 260))), [])
+        self.assertEqual(said(thing("DweChandelier02On", LAMP, (0, 0, 180)), thing("Table", TABLE, (0, 0, 0))), [])
 
     def test_a_table_half_in_a_pillar(self):
         pillar = thing("SLgFColumn", PILLAR, (0, 0, 0))
         self.assertEqual(said(pillar, thing("Table", TABLE, (45, 0, 0))), [("in the wall", "Table")])
         self.assertEqual(said(pillar, thing("Table", TABLE, (61, 0, 0))), [])
+
+    def test_a_pillar_that_leans_is_looked_for_where_it_stands(self):
+        pillar = thing("SLgFColumn", PILLAR, (200, 0, 0), turns=(5, 0, 0))
+        self.assertEqual(said(pillar, thing("Table", TABLE, (245, 0, 0)), thing("Candle", LANTERN, (200, 3, 0))),
+                         [("in the wall", "Candle"), ("in the wall", "Table")])
+        self.assertEqual(said(pillar, thing("Table", TABLE, (0, 0, 0))), [])
 
     def test_a_candle_quite_inside_a_pillar(self):
         self.assertEqual(said(thing("SLgFColumn", PILLAR, (0, 0, 0)), thing("Candle", LANTERN, (5, 5, 0))), [("in the wall", "Candle")])
@@ -182,7 +206,8 @@ Temporary:
 - MutagenObjectType: PlacedObject
   FormKey: 000101:Ours.esp
   Base: 000001:Ours.esp
-  Placement: {{}}
+  Placement:
+    Position: 0, 0, 0
 - MutagenObjectType: PlacedObject
   FormKey: 000102:Ours.esp
   Base: 000002:Ours.esp
@@ -193,7 +218,18 @@ Temporary:
   Base: 000003:Ours.esp
   Placement:
     Position: 0, 0, 14
+- MutagenObjectType: PlacedObject
+  FormKey: 000104:Ours.esp
+  Base: 000004:Other.esp
+  Placement:
+    Position: 0, 0, 0
+- MutagenObjectType: PlacedObject
+  FormKey: 000105:Ours.esp
+  Base: 000002:Ours.esp
 """)
+            write(os.path.join(text, "Cells", "0", "2", "GameRoom - 000200_Skyrim.esm", "RecordData.yaml"),
+                  "FormKey: 000200:Skyrim.esm\nEditorID: GameRoom\n")
+            vanilla = os.path.join(top, "builds", "vanilla-reference", "spriggit", "Skyrim.esm")
             for i, (name, file) in enumerate((("SLgFFloor", "floor"), ("Cup", "cup"), ("Lost", "lost")), 1):
                 write(os.path.join(text, "Statics", f"{name} - 00000{i}_Ours.esp.yaml"),
                       f"FormKey: 00000{i}:Ours.esp\nEditorID: {name}\nModel:\n  File: Our\\{file}.nif\n")
@@ -210,10 +246,16 @@ Temporary:
             bsa.pack(os.path.join(top, "packed"), os.path.join(data, "Skyrim - Meshes0.bsa"))
             settings = config.Config(mods_repo=os.path.join(top, "repo"), game_dir=os.path.join(top, "game"), builds=os.path.join(top, "builds"))
             code, out = run_mpm(["measure", "my-mod"], settings)
+            self.assertEqual((code, "the game's text isn't" in out), (2, True), out)
+            write(os.path.join(vanilla, "RecordData.yaml"), "ModKey: Skyrim.esm\n")
+            write(os.path.join(vanilla, "Statics", "Rock - 000300_Skyrim.esm.yaml"), "FormKey: 000300:Skyrim.esm\nEditorID: Rock\n")
+            code, out = run_mpm(["measure", "my-mod"], settings)
             self.assertEqual(code, 1, out)
             self.assertIn("MyRoom: 2 things measured, 1 to look at", out)
             self.assertIn("14.0 above SLgFFloor: it would stand at z 0.00", out)
             self.assertIn("not measured: meshes\\our\\lost.nif", out)
+            self.assertIn("things made from 000004:Other.esp", out)
+            self.assertNotIn("GameRoom", out)
             self.assertEqual(run_mpm(["measure", "my-mod", "--only", "chair"], settings)[0], 0)
             self.assertEqual(run_mpm(["measure", "my-mod", "--cell", "Elsewhere"], settings)[0], 2)
             self.assertEqual(run_mpm(["measure", "no-mod"], settings)[0], 2)

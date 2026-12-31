@@ -23,6 +23,7 @@ LOW = 140               # units of free height under a lamp: a person is 128 hig
 SQUARE = 64             # of the grid a mesh's triangles are kept in
 POINTS = 40             # of a thing, looked at
 IN_WALL = 0.12          # of those points beyond a wall
+GRID = 7                # and so many times so many places over its ground plan
 SEES = 120              # how far a thing looks for walls round it
 LOOKS = 12              # and in how many directions
 SHELL = re.compile(r"^(S(Lg|Md|Sm)[A-G]|Farm(house)?Int|Imp(Hall|Rm|Lg|Sm)|Nor(Hall|Rm|Lg|Sm|Cat)"
@@ -115,8 +116,8 @@ class Placed:
     def walls(self, low: tuple, high: tuple) -> list:
         """Its steep triangles that come inside this box."""
         found = []
-        for t in self.thing.mesh.triangles:
-            t = [self.put(p) for p in t] if self.upright else t
+        for t in self._own.triangles:       # already in place when the thing is tilted
+            t = tuple(self.put(p) for p in t) if self.upright else t
             if any(max(p[i] for p in t) < low[i] or min(p[i] for p in t) > high[i] for i in range(3)):
                 continue
             n = _cross(_minus(t[1], t[0]), _minus(t[2], t[0]))
@@ -160,25 +161,42 @@ def _crosses(a: tuple, b: tuple, t: tuple) -> bool:
     return (_where(a, b, t) or 1) < 0.98
 
 
+def _underside(me: Placed) -> list:
+    """[(x, y, its lowest height there, its highest)] where the thing comes down to within 3 units of its lowest: its
+    lowest corners, and a grid over its ground plan (what lies on a narrow shelf has all its corners outside it)."""
+    low = me.low[2]
+    spots = [(x, y, z) for x, y, z in _some([p for p in me.points if p[2] < low + 2], POINTS)]
+    spots += [(me.low[0] + (i + 0.5) / GRID * (me.high[0] - me.low[0]), me.low[1] + (j + 0.5) / GRID * (me.high[1] - me.low[1]), None)
+              for i in range(GRID) for j in range(GRID)]
+    found = []
+    for x, y, z in spots:
+        own = me.heights(x, y) + ([] if z is None else [z])
+        if own and min(own) < low + 3:
+            found.append((x, y, min(own), max(own)))
+    return found
+
+
 def under(me: Placed, others: list) -> tuple:
-    """(how far the thing is above what is under it, that thing), or (None, None) when nothing is. Less than 0: it is
-    sunk in. A surface that cuts it above the lower half (or 40 units up) only counts when there is nothing lower.
-    Two things that float side by side don't hold each other up: only what begins lower counts, or a floor, or a rug."""
-    low, deep = me.low[2], min(40.0, max(6.0, (me.high[2] - me.low[2]) / 2))
+    """(how far the thing is above what is under it, that thing), or (None, None) when nothing is. Less than 0: half of
+    it or more is that far down in something. Two things that float side by side don't hold each other up: only what
+    begins lower counts, or a floor, or a rug."""
+    low = me.low[2]
     near = [o for o in others if o is not me and o.low[0] <= me.high[0] and o.high[0] >= me.low[0]
-            and o.low[1] <= me.high[1] and o.high[1] >= me.low[1] and o.low[2] < low + deep
-            and (o.shell or o.low[2] < low - 3 or FLAT.search(o.thing.base))]
-    near += [o for o in others if o is not me and o.shell and o not in near]
-    best = sunk = None, None
-    for x, y, z in _some([p for p in me.points if p[2] < low + 2], POINTS):
-        for o in near:
-            for h in o.heights(x, y) if o.over(x, y) else ():
-                if h < z + deep:
-                    if best[0] is None or z - h < best[0]:
-                        best = z - h, o.thing
-                elif h < me.high[2] and (sunk[0] is None or z - h > sunk[0]):
-                    sunk = z - h, o.thing
-    return sunk if best[0] is None else best
+            and o.low[1] <= me.high[1] and o.high[1] >= me.low[1] and o.low[2] < me.high[2]
+            and (o.shell or o.low[2] < low - 1 or FLAT.search(o.thing.base))]
+    gaps, spots = [], _underside(me)
+    for x, y, z, top in spots:
+        found = [(z - h, o) for o in near if o.over(x, y) for h in o.heights(x, y) if h <= max(top, z + 2)]
+        if found:
+            gaps.append(min(found, key=lambda f: f[0]))
+    if not gaps:
+        return None, None
+    gaps.sort(key=lambda g: g[0])
+    gap, on = gaps[0]
+    if gap < -FLOATS:       # a corner in something is how things touch; half of it is not
+        gap, on = gaps[len(gaps) // 2]
+        gap = min(gap, 0.0)
+    return gap, on.thing
 
 
 def beyond_walls(me: Placed, shell: list) -> float:
@@ -204,9 +222,16 @@ def inside(me: Placed, shell: list) -> bool:
         hits = [(far, t) for t in walls for far in (_where(a, b, t),) if far is not None]
         if hits:
             seen += 1
-            _, t = min(hits)
+            _, t = min(hits, key=lambda hit: hit[0])
             backs += _dot(_cross(_minus(t[1], t[0]), _minus(t[2], t[0])), _minus(b, a)) > 0
     return seen >= LOOKS / 2 and backs > 0.6 * seen
+
+
+def _furniture_under(me: Placed, others: list, free: float) -> bool:
+    """Stands a table or the like under the lamp, so that nobody walks there?"""
+    x, y = me.thing.at[:2]
+    return any(me.low[2] - free + 20 < h < me.low[2] for o in others if o is not me and not o.shell and o.over(x, y)
+               for h in o.heights(x, y))
 
 
 def check(things: list) -> list:
@@ -226,7 +251,7 @@ def check(things: list) -> list:
         elif hangs or (LAMP.search(t.base) and gap > 60):
             free = me.low[2] - max((h for o in shell for h in (o.heights(*t.at[:2]) if o.over(*t.at[:2]) else ())
                                     if h < me.low[2]), default=-math.inf)
-            if LAMP.search(t.base) and 0 < free < LOW:
+            if LAMP.search(t.base) and 0 < free < LOW and not _furniture_under(me, placed, free):
                 found.append(Finding("low", t, LOW - free, f"hangs {free:.0f} above the floor: people walk into it"))
         elif gap < -max(6.0, (me.high[2] - me.low[2]) / 3):
             found.append(Finding("sunk", t, -gap, f"{-gap:.1f} down in {on.base}: it would stand at z {t.at[2] - gap:.2f}"))

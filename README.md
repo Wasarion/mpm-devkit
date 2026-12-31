@@ -93,7 +93,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | What every run did | `journal\` in the kit's folder: `journal.jsonl` (one line a run) and `runs\` (all each run printed). Or `py mpm.py journal`, or the studio's Journal |
 | What the kit makes | `builds\` in the kit's folder, one folder per mod: built files, `tests\<when>\` (each test run's screenshots and `results.json`), `dialogue\` (a built plugin), `voice\` (the lines to record, and their stand-in voices), `voice-plugin\` (stand-ins for lines built in the CK, `mpm stand-in`); also `vanilla-reference\` (`mpm vanilla`), `in-mo2\` (what each `[WIP]` mod and the repo both had last: how `deploy`, `pull` and `ck-done` know which side is newer) and `crashes\` (the details of an error the kit didn't expect) |
 | Release zips | `out\` in your moth-priest-mods clone (`release` without `--check`; `--out` puts them elsewhere) |
-| Files `deploy` replaced in MO2, or moved out of it (`--prune`), and uncommitted files `pull` or `ck-done` replaced in the repo, and voice files `voice --missing` replaced | `backups\` in the kit's folder |
+| Files `deploy` replaced in MO2, or moved out of it (`--prune`), and uncommitted files `pull` or `ck-done` replaced in the repo, what `text-done` replaced there, and voice files `voice --missing` replaced | `backups\` in the kit's folder |
 | The mods' sources | your clone of moth-priest-mods (`mods_repo` in `mpm.local.json`) |
 | The mods in the game | MO2's mods folder, in each `[WIP] Moth Priest - …` mod (MO2: right-click the mod → *Open in Explorer*) |
 | The Moth window | Desktop and Start menu shortcut; its place on screen and height are kept in `builds\corner.json`, its icon is `builds\moth.ico` |
@@ -196,7 +196,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`deploy`](docs/commands.md#deploy-and-pull) | Copies a mod from the repo into its `[WIP]` mod in MO2, to try it | on the PC, MO2's Mod Dev profile |
 | [`pull`](docs/commands.md#deploy-and-pull) | Brings a `[WIP]` mod in MO2 (the Creation Kit's work) back into the repo | on the PC, MO2's Mod Dev profile |
 | [`ck-done`](docs/commands.md#ck-done) | Everything that comes after saving in the Creation Kit, in the right order, with one short report | on the PC, MO2's Mod Dev profile; game and Creation Kit closed |
-| [`text-done`](docs/commands.md#text-done) | Everything that comes after editing a plugin's text, in the right order, with one short report. Names each line Spriggit left out | on the PC, MO2's Mod Dev profile; game and Creation Kit closed (with `--repo-only` only the Creation Kit) |
+| [`text-done`](docs/commands.md#text-done) | Everything that comes after editing a plugin's text, in the right order, with one short report. Stops at a line Spriggit would leave out | on the PC, MO2's Mod Dev profile; game and Creation Kit closed (with `--repo-only` only the Creation Kit) |
 | [`build`](docs/commands.md#build) | Makes a mod's files from its sources with the steps in its `mod.json`, only what changed | on the PC, in the mods repo |
 | [`compile`](docs/commands.md#compile) | Compiles Papyrus scripts (.psc to .pex) with the Creation Kit's compiler, and takes your user name, PC name and paths out of them | on the PC with the Creation Kit |
 | [`textures`](docs/commands.md#textures) | Turns pictures (PNG...) into game textures (.dds) with texconv | on the PC with xEdit (texconv comes with it) |

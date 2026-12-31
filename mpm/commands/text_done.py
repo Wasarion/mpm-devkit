@@ -4,8 +4,8 @@ Everything that comes after editing a plugin's text (<mod>/source/spriggit/<plug
 short report. It is the counterpart of ck-done, which does the same after saving in the Creation Kit:
 1. compile: each script whose .pex is missing or older than its .psc (as ck-done does);
 2. build: the plugin again from its text, in a scratch folder, with the right next object ID. It is turned back into
-   text to see what it really holds: a line of yours that Spriggit left out or wrote in another way is named, and your
-   own file is kept in the backups. Then the plugin and its text are replaced in the repo;
+   text to see what it really holds. Spriggit leaves out a line it doesn't know and says nothing: then this stops, with
+   nothing replaced, and names the lines (--drop-lines goes on). Else the plugin and its text are replaced in the repo;
 3. deploy: into the [WIP] mod in MO2;
 4. voices: a stand-in for each line that has no recording, and the game's voice files that are missing or older;
 5. lint, dialogue check (when the mod has dialogue/*.md) and release --check: they are read only, so all three run,
@@ -15,9 +15,9 @@ It stops at the first of steps 1 to 4 that fails and shows everything that step 
 
 --repo-only does nothing in MO2 (no steps 3 and 4), so it also works while somebody plays. Without it the game and the
 Creation Kit must be closed.
-It refuses, before it changes anything, when the plugin has changes that aren't committed and its text has none: then the
-plugin is the newer one (a CK session that was pulled, say) and building it from the text would lose that work.
---force builds all the same (the plugin is kept in the backups). It also refuses when MO2 has work the repo doesn't.
+It refuses, before it changes anything, when the plugin has work its text doesn't know (a CK session that was pulled, say;
+mpm/pairs.py), because building it from the text would lose that. --force builds all the same (the plugin is kept in the
+backups). It also refuses when MO2 has work the repo doesn't.
 Exit codes: 0 done, 1 a step failed or a check found a problem, 2 refused.
 """
 import argparse
@@ -25,13 +25,14 @@ import contextlib
 import fnmatch
 import io
 import os
+import re
 import shutil
 import tempfile
 import time
 from collections import Counter
 
 from .. import build as build_folders
-from .. import layout_write, mo2sync, plugin, release
+from .. import layout_write, mo2sync, pairs, plugin, release
 from .. import spriggit as spriggit_program
 from . import compile as compile_command
 from . import deploy, dialogue, lint, stand_in, voice
@@ -47,7 +48,8 @@ def add_arguments(p):
     p.add_argument("--to", metavar="MO2_MOD", help="the MO2 mod to deploy into (default: the one in Mod Dev with its plugin)")
     p.add_argument("--repo-only", action="store_true", help="leave MO2 alone: no deploy, no voices (works while the game runs)")
     p.add_argument("--no-voices", action="store_true", help="leave the voice files as they are")
-    p.add_argument("--force", action="store_true", help="build from the text also when only the plugin was changed (it's backed up)")
+    p.add_argument("--drop-lines", action="store_true", help="go on when Spriggit leaves out lines of the text (they are named)")
+    p.add_argument("--force", action="store_true", help="build from the text also when the plugin has work the text doesn't know (it's backed up)")
 
 
 def _plugins(cfg, folder: str) -> list:
@@ -67,29 +69,74 @@ def _text(folder: str, name: str) -> str:
     return os.path.join(folder, "source", "spriggit", name)
 
 
-def newer_than_its_text(repo: str, folder: str, name: str) -> bool:
-    """The plugin was changed since the last commit and its text wasn't: the text doesn't know about that work."""
-    path = os.path.relpath(os.path.join(folder, "mod", name), repo).replace(os.sep, "/").lower()
-    return path in _uncommitted_in(repo, os.path.join(folder, "mod")) and not _uncommitted_in(repo, _text(folder, name))
+def why_newer(cfg, repo: str, folder: str, name: str, given: str) -> str:
+    """What to do when the plugin has work its text doesn't know, or ""."""
+    if pairs.matches(cfg, repo, os.path.join(folder, "mod", name)):
+        return ""
+    edited = _uncommitted_in(repo, _text(folder, name))
+    return (f"{name} was changed by something other than its text (the Creation Kit, xEdit, a pull), and the text doesn't know it: "
+            "building the plugin from the text would lose that work. "
+            + (f"You changed {len(edited)} text file(s) too: copy those somewhere else first, then " if edited else "First ")
+            + f"save the text: py mpm.py spriggit save {given} --force" + (", and make your changes again" if edited else "")
+            + ". (Or --force here, to build from the text all the same.)")
+
+
+NAMED = re.compile(r"^.* - (?=[0-9A-Fa-f]{6}_)")
+
+
+def _by_number(texts: dict) -> dict:
+    """{a file's path with only the records' numbers in it: its path}. Spriggit names a file after the record's editor ID, so
+    a renamed record is in another file."""
+    return {"/".join(NAMED.sub("", part) for part in rel.split("/")): rel for rel in texts}
+
+
+def _alike(line: str) -> str:
+    """A line as Spriggit would write it: no quotes that aren't needed, 0.50 as 0.5."""
+    key, colon, value = line.strip().partition(": ")
+    if not colon:
+        key, value = "", key
+    value = value.strip()
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1]
+    try:
+        value = repr(float(value)) if re.fullmatch(r"-?[\d.]+", value) else value
+    except ValueError:
+        pass
+    return key + colon + value
 
 
 def gone_lines(mine: bytes, now: bytes) -> list:
     """The lines of mine that aren't in now, wherever they stand there."""
-    left, gone = Counter(line.strip() for line in now.decode("utf-8", "replace").splitlines()), []
+    left, gone = Counter(_alike(line) for line in now.decode("utf-8", "replace").splitlines()), []
     for line in mine.decode("utf-8", "replace").splitlines():
-        line = line.strip()
-        if left[line]:
-            left[line] -= 1
-        elif line:
-            gone.append(line)
+        if left[_alike(line)]:
+            left[_alike(line)] -= 1
+        elif line.strip():
+            gone.append(line.strip())
     return gone
 
 
-def build(exe: str, folder: str, name: str, work: str, backups: str) -> None:
+def _left_out(mine: dict, now: dict) -> str:
+    """The lines of the text that the new plugin doesn't have, to show; "" when it has them all."""
+    there, said, files = _by_number(now), [], 0
+    for number, rel in sorted(_by_number(mine).items()):
+        gone = [] if mine[rel] == now.get(there.get(number)) else gone_lines(mine[rel], now.get(there.get(number), b""))
+        if gone:
+            files += 1
+            if files <= MOST:
+                said += [f"  {rel}", *(f"    {line[:120]}" for line in gone[:5])]
+                said += [f"    ... and {len(gone) - 5} more line(s)"] if len(gone) > 5 else []
+    if files > MOST:
+        said.append(f"  ... and {files - MOST} more file(s)")
+    return "\n".join(said)
+
+
+def build(cfg, folder: str, name: str, work: str, backups: str, drop_lines: bool) -> None:
     """The plugin again from its text. Nothing in the repo is replaced before the new one was read back."""
-    path, text = os.path.join(folder, "mod", name), _text(folder, name)
+    exe, path, text = cfg.spriggit, os.path.join(folder, "mod", name), _text(folder, name)
     made, after = os.path.join(work, "made", name), os.path.join(work, "after", name)
     os.makedirs(os.path.dirname(made), exist_ok=True)
+    layout_write.drop_empty_folders(text)
     spriggit_program.to_plugin(exe, text, made)
     with open(made, "rb") as f:
         data = f.read()
@@ -107,37 +154,37 @@ def build(exe: str, folder: str, name: str, work: str, backups: str) -> None:
         old_data = f.read()
     old = plugin.read(old_data)
     mine, now = layout_write._texts(text), layout_write._texts(after)
-    other = sorted(rel for rel in mine.keys() | now.keys() if mine.get(rel) != now.get(rel))
-    for rel in other:
-        if rel in mine:
+    lost = _left_out(mine, now)
+    if lost and not drop_lines:
+        raise layout_write.Failed(f"Spriggit left these lines out of {name} (a misspelled name, a value it doesn't know, or one that is "
+                                  f"the default anyway):\n{lost}\nNothing was replaced. Put them right or take them out; or run it again "
+                                  "with --drop-lines, to go on without them.")
+    for rel in mine:
+        if mine[rel] != now.get(rel):
             keep = os.path.join(backups, "text", name, *rel.split("/"))
             os.makedirs(os.path.dirname(keep), exist_ok=True)
             shutil.copy2(os.path.join(text, *rel.split("/")), keep)
     if data != old_data:
         layout_write.replace_both(made, [path], backups)
     layout_write.keep_text(after, text)
+    pairs.remember(cfg, path)
     more, gone = len(set(new.own_ids) - set(old.own_ids)), len(set(old.own_ids) - set(new.own_ids))
     print(f"  build {name}: " + ("done" if data != old_data else "the plugin already is what its text says")
           + (f", {more} new record(s)" if more else "") + (f", {gone} gone" if gone else ""))
     if new.light:
         used, most, _, free = plugin.light_room(new)
         print(f"    {used} of {most} records used, {free} left")
-    left_out = {rel: gone_lines(mine[rel], now.get(rel, b"")) for rel in other if rel in mine}
-    lost = [rel for rel in other if left_out.get(rel)]
     if lost:
-        print(f"    LEFT OUT by Spriggit, or written in another way, in {len(lost)} text file(s) (a misspelled name, say): look at each")
-        for rel in lost[:MOST]:
-            print(f"      {rel}")
-            for line in left_out[rel][:5]:
-                print(f"        {line[:120]}")
-            if len(left_out[rel]) > 5:
-                print(f"        ... and {len(left_out[rel]) - 5} more line(s)")
-        if len(lost) > MOST:
-            print(f"      ... and {len(lost) - MOST} more file(s)")
-    if len(other) > len(lost):
-        print(f"    {len(other) - len(lost)} text file(s) only got their lines in Spriggit's own order")
+        print(f"    went on without these lines (--drop-lines):\n{lost}")
     if os.path.isdir(backups):
         print(f"    as they were, kept in {backups}")
+
+
+def _bytes(path: str) -> bytes:
+    if not os.path.isfile(path):
+        return b""
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def _voices(cfg, folder: str, name: str, wip: str) -> None:
@@ -163,7 +210,11 @@ def _check(title: str, command, cfg, **options) -> int:
     """A check that only reads. What it found is shown; it never stops the other checks."""
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
-        code = command.run(argparse.Namespace(**options), cfg)
+        try:
+            code = command.run(argparse.Namespace(**options), cfg)
+        except Exception as e:      # a mistake in one check: the others still run
+            code = 1
+            print(f"it stopped on an error: {type(e).__name__}: {e}")
     lines = said.getvalue().splitlines()
     print(f"  {title}: " + ("ok" if not code else "FOUND PROBLEMS"))
     for line in lines if code else [x for x in lines if "WARNING" in x or x.strip().startswith("warning:")]:
@@ -181,11 +232,9 @@ def run(args, cfg) -> int:
         if not cfg.spriggit or not os.path.isfile(cfg.spriggit):
             raise mo2sync.Refused("Spriggit isn't found: download Spriggit's CLI and set \"spriggit\" in mpm.local.json.")
         names = _plugins(cfg, folder)
-        newer = [n for n in names if newer_than_its_text(repo, folder, n)]
+        newer = [why for why in (why_newer(cfg, repo, folder, n, args.mod) for n in names) if why]
         if newer and not args.force:
-            raise mo2sync.Refused(f"{', '.join(newer)} was changed since the last commit and its text wasn't, so the plugin is the newer "
-                                  f"one: building it from the text would lose that work. Save its text first: py mpm.py spriggit "
-                                  f"save {args.mod} --force. (Or --force here, to build from the text all the same.)")
+            raise mo2sync.Refused(" ".join(newer))
         wip = ""
         if not args.repo_only:
             m = mo2sync.instance_mo2(cfg)
@@ -193,12 +242,13 @@ def run(args, cfg) -> int:
             wip = m.mod_dir(target)
             record = mo2sync.record_file(cfg, wip)
             items = mo2sync.deploy_plan(repo, mod, wip, strict=True, record=record)
-            theirs = [i.rel for i in items if i.action == "edited_in_mo2" and not i.rel.lower().endswith(".pex")]
+            # A plugin the kit built from the text isn't work of MO2's, also when git never had it.
+            theirs = [i.rel for i in items if i.action == "edited_in_mo2" and not i.rel.lower().endswith(".pex")
+                      and not (mo2sync.is_plugin(i.rel) and pairs.ours(cfg, i.dst))]
             if theirs:
                 raise mo2sync.Refused(f"{target} in MO2 has work the repo doesn't have: {', '.join(theirs)}. Bring it into the repo "
                                       f"first: py mpm.py ck-done {args.mod} after the Creation Kit, else py mpm.py pull {args.mod} --apply.")
-            # What both have now, so deploy knows the plugin it replaces is the one from before this build.
-            mo2sync.write_record(record, repo, {i.rel: i.src for i in items if i.action == "same"})
+            plugins_there = {n: _bytes(os.path.join(wip, n)) for n in names}
     except mo2sync.Refused as e:
         print(f"Refused: {e}")
         return 2
@@ -209,16 +259,25 @@ def run(args, cfg) -> int:
     try:
         scripts = scripts_to_compile(repo, folder, [])
         if scripts:
+            for psc in scripts:
+                pex = os.path.join(folder, "mod", "Scripts", os.path.splitext(os.path.basename(psc))[0] + ".pex")
+                if os.path.isfile(pex):
+                    os.makedirs(os.path.join(backups, "Scripts"), exist_ok=True)
+                    shutil.copy2(pex, os.path.join(backups, "Scripts"))
             _step(f"compile {len(scripts)} script(s)", compile_command, cfg, sources=scripts, force=True,
                   out=os.path.join(folder, "mod", "Scripts"))
         for name in names:
             try:
-                build(cfg.spriggit, folder, name, work, backups)
+                build(cfg, folder, name, work, backups, args.drop_lines)
             except (layout_write.Failed, RuntimeError, ValueError) as e:
                 print(f"  build {name}: stopped\n{e}")
                 raise Stopped(f"build {name}")
         if wip:
-            said = _step("deploy", deploy, cfg, mod=folder, to=target, apply=True, force=True, force_plugin=False, prune=False)
+            if any(_bytes(os.path.join(wip, n)) != data for n, data in plugins_there.items()):
+                print(f"  deploy: stopped, the plugin in {target} changed while this ran: something saved it")
+                raise Stopped("deploy")
+            # force_plugin: MO2's plugin was looked at above, and it is one the repo or the kit had.
+            said = _step("deploy", deploy, cfg, mod=folder, to=target, apply=True, force=True, force_plugin=True, prune=False)
             print("".join(f"    {line}\n" for line in said.splitlines() if line.startswith("Copied ")), end="")
             say_backups(said)
             if not args.no_voices and not cfg.game_dir:
@@ -238,6 +297,8 @@ def run(args, cfg) -> int:
         bad.append(_check("dialogue check", dialogue, cfg, action="check", mod=folder))
     if os.path.isfile(os.path.join(repo, release.WORKFLOW)):
         bad.append(_check("release --check", release_command, cfg, mod=folder, check=True, version=None, out=None, force=False))
+    else:
+        print(f"  release --check: skipped, this repo has no {release.WORKFLOW}")
     report(records_changed(repo, mod, names))
     print("Nothing is committed: look at the list above, then commit."
           + (f" MO2 wasn't touched: py mpm.py text-done {args.mod} once the game is closed." if args.repo_only else ""))

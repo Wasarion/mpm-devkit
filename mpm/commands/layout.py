@@ -35,8 +35,8 @@ import time
 import types
 from collections import namedtuple
 
-from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, plugin,
-                records, watchdog)
+from .. import (build, ck, joins, layout, layout_furnish, layout_picture, layout_place, layout_text, layout_write, lock, mo2sync, pairs,
+                plugin, records, watchdog)
 from . import find
 from .ck import WORD_SECONDS
 
@@ -368,6 +368,7 @@ def _write(args, cfg) -> int:
             _may_replace(path, wip)         # again: a minute has passed
             layout_write.replace_both(made, [wip, path], backups)
         layout_write.keep_text(new_text, text)
+        pairs.remember(cfg, path)
         try:        # both sides are equal here (_may_replace), also when nothing was written
             mo2sync.write_record(mo2sync.record_file(cfg, os.path.dirname(wip)), os.path.dirname(folder), {lay.plugin: path})
         except OSError as e:

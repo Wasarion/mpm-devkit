@@ -304,7 +304,7 @@ py mpm.py text-done main-quest --repo-only      # leaves MO2 alone: works while 
 The counterpart of `ck-done`: there the Creation Kit changed the plugin and the text follows; here you (or a Claude session) changed the plugin's text, and the plugin follows. It runs these steps:
 
 1. `compile` for each script whose `.pex` is missing or older than its `.psc`;
-2. the plugin is built again from its text, in a scratch folder, and gets the right next object ID. Then it is turned back into text, to see what it really holds. **Spriggit doesn't complain about a misspelled line, it leaves it out**: `text-done` names each line of yours that is gone (`LEFT OUT by Spriggit`). Lines that only moved are counted. Then the plugin and its text in the repo are replaced;
+2. the plugin is built again from its text, in a scratch folder, and gets the right next object ID. Then it is turned back into text, to see what it really holds. **Spriggit doesn't complain about a misspelled line, it leaves it out**: then `text-done` stops, with the plugin and its text as they were, and names the lines. Put them right, or take them out; a line that only repeats a default is left out too, and `--drop-lines` goes on without them. Else the plugin and its text in the repo are replaced;
 3. `deploy` into the `[WIP]` mod;
 4. voices: a stand-in for each line without a recording (`stand-in`), then the game's voice files that are missing or older (`voice --missing`). `--no-voices` skips this;
 5. `lint`, `dialogue check` (when the mod has `dialogue/*.md`) and `release --check`. All of them run, also when one finds a problem;
@@ -315,10 +315,10 @@ It stops at the first of steps 1 to 4 that fails, and it's safe to run again. No
 It refuses, before it changes anything:
 
 - while the game or the Creation Kit is open. With `--repo-only` it skips steps 3 and 4, so only the Creation Kit must be closed;
-- when the plugin has changes that aren't committed and its text has none. Then the plugin is the newer one, and building it from the text would lose that work: run `spriggit save` first. `--force` builds from the text all the same;
+- when the plugin has work its text doesn't know: you saved in the Creation Kit or xEdit and pulled, without `spriggit save`. Building it from the text would lose that work. It says what to do first; `--force` builds from the text all the same. (`text-done`, `spriggit save` and `layout write` remember each plugin they wrote together with its text, in `builds\pairs.json`; a committed plugin counts as matching its text);
 - when MO2 has work the repo doesn't have (you saved in the Creation Kit and didn't run `ck-done`).
 
-A record with a number outside the light range stops it at step 2, with nothing replaced.
+A record with a number outside the light range stops it at step 2, with the plugin and its text as they were.
 
 ## `build`
 

@@ -7,7 +7,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mpm import config, mo2live, mo2sync, papyrus, spriggit  # noqa: E402
-from mpm.commands import lint, release, stand_in, text_done, voice  # noqa: E402
+from mpm.commands import dialogue, lint, release, stand_in, text_done, voice  # noqa: E402
 from helpers import git, plugin, run_mpm, write  # noqa: E402
 from test_mo2sync import ESP, WIP, mo2, mods_repo, read, same_as_repo  # noqa: E402
 
@@ -104,30 +104,78 @@ class TextDone(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.wip, ESP)), before)
         self.assertEqual(self.run_it("--repo-only", open_program="creationkit.exe")[0], 2)
 
-    def test_what_spriggit_left_out_is_named_and_kept(self):
+    def test_a_line_spriggit_leaves_out_stops_it_and_nothing_is_replaced(self):
         self.edit("b\nNaem: typo\n")
-        self.drops = b"Naem: typo"
-        code, said = self.run_it()
+        self.drops, before = b"Naem: typo", read(self.esp)
+        for _ in range(2):          # the second time too: the line is still in the text
+            code, said = self.run_it()
+            self.assertEqual(code, 1, said)
+            self.assertIn("    Naem: typo", said)
+            self.assertIn("--drop-lines", said)
+        self.assertEqual(read(self.esp), before)
+        self.assertIn(b"Naem", read(self.book))
+        code, said = self.run_it("--drop-lines")
         self.assertEqual(code, 0, said)
-        self.assertIn("LEFT OUT by Spriggit", said)
-        self.assertIn("        Naem: typo", said)
         kept = said.split("as they were, kept in ")[1].splitlines()[0]
         self.assertIn(b"Naem", read(os.path.join(kept, "text", ESP, "Books", os.path.basename(self.book))))
         self.assertNotIn(b"Naem", read(self.book))
 
-    def test_lines_that_only_moved_are_not_called_left_out(self):
+    def test_only_a_line_that_is_really_gone_counts(self):
         self.assertEqual(text_done.gone_lines(b"a: 1\nb: 2\n- c\n- c\n", b"b: 2\n- c\na: 1\n"), ["- c"])
-        self.assertEqual(text_done.gone_lines(b"a: 1\nb: 2\n", b"b: 2\na: 1\n"), [])
+        self.assertEqual(text_done.gone_lines(b"a: 0.50\nb: 'x'\nn: 1.0\n", b"b: x\nn: 1\na: 0.5\n"), [])
 
-    def test_a_plugin_newer_than_its_text_is_refused(self):
+    def test_a_renamed_record_is_the_same_record(self):
+        old, new = f"DialogTopics/Old - 0001CD_{ESP}/Responses/0001CE_{ESP}.yaml", f"DialogTopics/New - 0001CD_{ESP}/Responses/0001CE_{ESP}.yaml"
+        self.assertEqual(text_done._left_out({old: b"a: 1\n"}, {new: b"a: 1\n"}), "")
+        self.assertIn("a: 1", text_done._left_out({old: b"a: 1\n"}, {new: b"b: 1\n"}))
+
+    def test_an_empty_folder_a_rename_left_is_taken_away(self):
+        self.edit()
+        empty = os.path.join(self.text, "DialogTopics", f"Old - 0001CD_{ESP}", "Responses")
+        os.makedirs(empty)
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertFalse(os.path.exists(os.path.join(self.text, "DialogTopics")))
+
+    def test_work_the_text_doesnt_know_is_refused(self):
+        """A CK session that was pulled and not saved as text, also when a text file was edited after it."""
         newer = plugin(light=True, own_ids=(0x800, 0x801, 0x805))
         write(self.esp, newer)
         write(os.path.join(self.wip, ESP), newer)
         code, said = self.run_it()
         self.assertEqual(code, 2, said)
         self.assertIn("spriggit save", said)
+        self.edit()
+        code, said = self.run_it()
+        self.assertEqual(code, 2, said)
+        self.assertIn("1 text file(s) too: copy those somewhere else", said)
         self.assertEqual((read(self.esp), self.calls), (newer, []))
-        self.assertEqual(self.run_it("--force")[0], 0)
+        code, said = self.run_it("--force")
+        self.assertEqual(code, 0, said)
+
+    def test_undoing_an_edit(self):
+        """The text back as it was committed, the plugin still from the edit: build and deploy the old one again."""
+        self.new_ids = (0x800,)
+        self.assertEqual(self.run_it()[0], 0)       # so the committed plugin is what the text builds
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "built")
+        committed = read(self.esp)
+        self.new_ids = (0x800, 0x801)
+        self.edit()
+        self.assertEqual(self.run_it()[0], 0)
+        git(self.repo, "checkout", "--", "book/source")
+        self.new_ids = (0x800,)
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertEqual((read(self.esp), read(os.path.join(self.wip, ESP))), (committed, committed))
+
+    def test_after_spriggit_save_the_text_knows_the_plugin(self):
+        write(self.esp, plugin(light=True, own_ids=(0x800, 0x805)))
+        cfg = config.Config(mods_repo=self.repo, spriggit=sys.executable,
+                            builds=os.path.join(self.repo, "..", "builds" + os.path.basename(self.repo)))
+        with mock.patch.object(spriggit, "package_version", return_value="1"), mock.patch.object(spriggit, "to_text"):
+            self.assertEqual(run_mpm(["spriggit", "save", "book", "--force"], cfg)[0], 0)
+        self.edit()
+        self.assertEqual(self.run_it("--repo-only")[0], 0)
 
     def test_work_only_mo2_has_is_refused_before_anything_changes(self):
         self.edit()
@@ -153,6 +201,17 @@ class TextDone(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("no stage 20", said)
         self.assertEqual(self.calls[-2:], ["lint", "release"])
+
+    def test_an_error_inside_a_check_doesnt_stop_the_others(self):
+        self.edit()
+        os.makedirs(os.path.join(self.repo, "book", "dialogue"))
+        write(os.path.join(self.repo, "book", "dialogue", "luna.md"), "# Luna")
+        with mock.patch.object(dialogue, "run", side_effect=KeyError("x")):
+            code, said = self.run_it()
+        self.assertEqual(code, 1, said)
+        self.assertIn("dialogue check: FOUND PROBLEMS", said)
+        self.assertEqual(self.calls[-1], "release")
+        self.assertIn("Our records:", said)
 
     def test_no_voices(self):
         self.edit()

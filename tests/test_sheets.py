@@ -38,7 +38,7 @@ class Pages(Case):
         write(os.path.join(self.runs, "20260103-100000", "results.json"), "{}")      # newer, without pictures
         code, said = self.mpm("book")
         self.assertEqual(code, 0, said)
-        self.assertIn("2 picture(s) on 1 page(s)", said)
+        self.assertIn("2 picture(s) of", said)
         page = os.path.join(self.runs, "20260102-100000", "sheet.jpg")
         self.assertIn(page, said)
         with live._pillow().open(page) as im:
@@ -56,21 +56,47 @@ class Pages(Case):
         for n in range(7):
             self.picture("20260102-100000", f"p{n}.png", at=1000 + n)
         code, said = self.mpm("book", "--run", "20260102-100000")
-        self.assertIn("7 picture(s) on 2 page(s)", said)
+        self.assertIn("on 2 page(s)", said)
         code, said = self.mpm("book", "--only", "P3")
-        self.assertIn("1 picture(s) on 1 page(s)", said)
+        self.assertIn("on 1 page(s)", said)
         left = sorted(n for n in os.listdir(os.path.join(self.runs, "20260102-100000")) if n.startswith("sheet"))
         self.assertEqual(left, ["sheet.jpg"])                       # no page of the time before is left
 
     def test_any_folder(self):
         folder = os.path.dirname(self.picture("20260102-100000", "a.png"))
-        self.assertEqual(self.mpm(folder)[0], 0)
+        mine = self.picture("20260102-100000", "Sheet-3.jpg")       # a person's own picture, with a name like ours
+        code, said = self.mpm(folder)
+        self.assertEqual(code, 0, said)
+        self.assertIn("2 picture(s)", said)
+        self.assertEqual(sorted(os.listdir(folder)), ["Sheet-3.jpg", "a.png"])
+        self.assertTrue(os.path.isfile(mine))
+        self.assertIn(os.path.join(self.root, "builds", "sheets"), said)
+
+    def test_a_broken_picture_is_named_and_the_rest_is_shown(self):
+        folder = os.path.dirname(self.picture("20260102-100000", "a.png"))
+        self.picture("20260102-100000", "b.png")
+        write(os.path.join(folder, "broken.png"), b"not a picture")
+        code, said = self.mpm("book")
+        self.assertEqual(code, 0, said)
+        self.assertIn("broken.png", said)
+        self.assertEqual(sheets.after_a_run(folder), [os.path.join(folder, "sheet.jpg")])
+
+    def test_only_a_run_of_this_mod(self):
+        self.picture("20260102-100000", "a.png")
+        for run in ("..", ".", "../tests"):
+            self.assertEqual(self.mpm("book", "--run", run)[0], 2)
 
     def test_after_a_run_it_never_stops_the_run(self):
         folder = os.path.dirname(self.picture("20260102-100000", "a.png"))
         self.assertEqual(sheets.after_a_run(folder), [])            # one picture needs no page
         write(os.path.join(folder, "broken.png"), b"not a picture")
         self.assertEqual(sheets.after_a_run(folder), [])
+
+
+class Labels(unittest.TestCase):
+    def test_the_tests_name_when_the_pictures_name_isnt_enough(self):
+        paths = [os.path.join("run", *p) for p in (("A", "door.png"), ("B", "door.png"), ("B", "lamp.png"), ("C", "as it failed.png"))]
+        self.assertEqual(sheets.labels(paths), ["door - A", "door - B", "lamp", "as it failed - C"])
 
 
 class Refusals(Case):

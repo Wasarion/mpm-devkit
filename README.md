@@ -127,7 +127,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
 | test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you, and started again after a crash; `--match "(H4)"` for only the tests with that in their name). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
-| see all pictures of the last test run at once | `py mpm.py sheet <mod>` (needs Pillow: `py -m pip install pillow`) |
+| see all pictures of the newest test run that has any at once | `py mpm.py sheet <mod>` (needs Pillow: `py -m pip install pillow`) |
 | look at something in the running game | `py mpm.py live <script>`: a short script that loads a save, goes there, asks and takes pictures, all at once (`--words` lists what it can say) |
 | make a mod's test saves (new slots only) | `py mpm.py test-save <mod> <name> --apply` |
 | check, build or voice a quest's dialogue | `py mpm.py dialogue check <mod>` (then `build`, `script`) |

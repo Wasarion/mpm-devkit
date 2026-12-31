@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, ingame, mo2sync, papyrus_log, testrun  # noqa: E402
+from mpm import config, ingame, mo2sync, papyrus_log, sheets, testrun  # noqa: E402
 from helpers import run_mpm, serve, short_waits_for_a_pretend_game, write  # noqa: E402
 
 
@@ -267,6 +267,19 @@ class Tests(InGame):
         self.assertNotIn("wait", self.fake.tools_called())
         code, text = self.run_cli("moth", "--test", "nothing")
         self.assertEqual(code, 2, text)
+
+    def test_the_page_of_pictures_is_made_in_the_runs_folder_and_named(self):
+        def capture(body):
+            write(os.path.join(self.shots, "ScreenShot1.png"), b"PNG")
+            return 504, {"error": "no new screenshot appeared within 3000ms"}
+        self.fake.answers["capture"] = capture
+        self.recipe([{"name": "picture", "steps": [{"screenshot": "the moth"}]}])
+        with mock.patch.object(sheets, "after_a_run", side_effect=lambda folder: [os.path.join(folder, "sheet.jpg")]) as made:
+            code, text = self.run_cli("moth")
+        self.assertEqual(code, 0, text)
+        folder = made.call_args[0][0]
+        self.assertTrue(os.path.isfile(os.path.join(folder, "results.json")))
+        self.assertIn(f"on one page: {os.path.join(folder, 'sheet.jpg')}", text)
 
     def test_a_screenshot_is_kept_with_the_results(self):
         def capture(body):

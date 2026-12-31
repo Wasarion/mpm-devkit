@@ -949,10 +949,23 @@ END
 - **`door(ref)`** goes through a load door as the player and returns the new cell and position: it walks up to it, faces it, presses E (a script's `Activate` did nothing on a load door on 19 Dec, so that is only its last try) and waits for the loading screen. It fails when the player is still where they were, and at once, with the level, at a locked door they have no key for (E would open the Lockpicking Menu). A door that only a key opens (level 255) is tried, since a script may open it, as the one of Kagr-Bthar does. **`go(ref)`** fails too when the player doesn't get there.
 - A question to a game that is busy just now (504) is asked again, as in `mpm test`. `listen()` a second time starts a new list for `heard()`.
 - The free camera is put back at the end, also when the script fails.
-- **Pictures** go to `<builds>/live/<time>/`, 1280 wide. `sheet()` puts all of them on one page: one picture to look at costs a Claude session far less than six. Both need [Pillow](https://pypi.org/project/pillow/) (`py -m pip install pillow`), the one package from outside Python the kit can use. Without it the pictures stay as the game made them, and `sheet()` says so.
+- **Pictures** go to `<builds>/live/<time>/`, 1280 wide. `sheet()` puts all of them on one page, each with its name in the corner: one picture to look at costs a Claude session far less than six. Both need [Pillow](https://pypi.org/project/pillow/) (`py -m pip install pillow`), the one package from outside Python the kit can use. Without it the pictures stay as the game made them, and `sheet()` says so.
 - A mistake names the line in your script.
 
 It is for looking. What must stay true belongs in a test in `mod.json`. It doesn't take the [lock](#lock) itself (start the game with `mpm game start`, which does), but it refuses while another session has it, as [`test`](#test) does (`--owner NAME`: your own name for it).
+
+## `sheet`
+
+```
+py mpm.py sheet main-quest                          # the newest test run that has pictures
+py mpm.py sheet main-quest --only porch             # only pictures with this in their name, or in their test's name
+py mpm.py sheet main-quest --run 20261231-222545    # that run (its folder in builds\main-quest\tests\)
+py mpm.py sheet "X:/any/folder of pictures"
+```
+
+Puts the pictures on one page, two next to each other (`--columns` 1 to 3), each with its name in the corner (and its test's name, when two tests have a picture of the same name, or the test failed). After six pictures a new page begins. The pages are `sheet.jpg` (or `sheet-1.jpg`, `sheet-2.jpg` ...) in the run's folder; making them again replaces them. For a folder of your own nothing is written there: its pages go into `builds\sheets\<time>\`. A picture that can't be opened is named and left out.
+
+[`test`](#test) makes the page itself at the end of a run with two or more pictures, and says where it is. Needs [Pillow](https://pypi.org/project/pillow/) (`py -m pip install pillow`), as the pictures of [`live`](#live) do. Without Pillow `test` runs as always and makes no page.
 
 ## `snapshot`
 

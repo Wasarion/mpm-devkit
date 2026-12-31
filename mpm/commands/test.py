@@ -24,7 +24,8 @@ mpm/game.py. Tests that weren't run are named at the end, with the command that 
 import os
 import time
 
-from .. import build, doctor_on_failure, game, gate, ingame, mo2live, mo2sync, papyrus_log, testfiles, testrun
+from .. import (build, doctor_on_failure, game, gate, ingame, mo2live, mo2sync, papyrus_log, sheets, testfiles,
+                testrun)
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -160,6 +161,8 @@ def run(args, cfg) -> int:
         print("The game wasn't saved: what the tests changed is only in this game session.")
         if os.path.isdir(out):
             print(f"Screenshots and results: {out}")
+            for page in sheets.after_a_run(out):
+                print(f"  its pictures on one page: {page}")
         still_there = not own_game.started
         own_game.stop()
         if not_run:

@@ -330,6 +330,20 @@ def smaller(path: str, width: int = 1280) -> str:
     return small
 
 
+def _write_name(page, name: str, x: int, y: int) -> None:
+    """A picture's name in its corner, on a dark strip, so it can be read on snow too."""
+    from PIL import ImageDraw, ImageFont
+    draw = ImageDraw.Draw(page)
+    try:
+        font = ImageFont.load_default(size=18)
+    except (TypeError, OSError):        # an older Pillow, or one without FreeType: its small letters
+        font = ImageFont.load_default()
+        name = name.encode("latin-1", "replace").decode("latin-1")
+    left, top, right, bottom = draw.textbbox((x + 8, y + 5), name, font=font)
+    draw.rectangle((x, y, right + 8, bottom + 5), fill=(0, 0, 0))
+    draw.text((x + 8, y + 5), name, fill=(255, 230, 120), font=font)
+
+
 def contact_sheet(paths: list, out: str, columns: int = 2, width: int = 1280) -> str:
     image = _pillow()
     if image is None:
@@ -348,5 +362,6 @@ def contact_sheet(paths: list, out: str, columns: int = 2, width: int = 1280) ->
     page = image.new("RGB", (cell * columns, high * math.ceil(len(small) / columns)))
     for n, im in enumerate(small):
         page.paste(im, (n % columns * cell, n // columns * high))
+        _write_name(page, os.path.splitext(os.path.basename(paths[n]))[0], n % columns * cell, n // columns * high)
     page.save(out, quality=88)
     return out

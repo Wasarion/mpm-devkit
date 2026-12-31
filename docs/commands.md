@@ -928,6 +928,19 @@ END
 
 It is for looking. What must stay true belongs in a test in `mod.json`. It doesn't take the [lock](#lock) itself (start the game with `mpm game start`, which does), but it refuses while another session has it, as [`test`](#test) does (`--owner NAME`: your own name for it).
 
+## `sheet`
+
+```
+py mpm.py sheet main-quest                          # the newest test run that has pictures
+py mpm.py sheet main-quest --only porch             # only pictures with this in their name, or in their test's name
+py mpm.py sheet main-quest --run 20261231-222545    # that run (its folder in builds\main-quest\tests\)
+py mpm.py sheet "X:/any/folder of pictures"
+```
+
+Puts the pictures on one page, two next to each other (`--columns` 1 to 3), each with its name in the corner. After six pictures a new page begins. The pages are `sheet.jpg` (or `sheet-1.jpg`, `sheet-2.jpg` ...) in the run's folder; making them again replaces them, and the pictures themselves stay as they are.
+
+[`test`](#test) makes the page itself at the end of a run with two or more pictures, and says where it is. Needs [Pillow](https://pypi.org/project/pillow/) (`py -m pip install pillow`), as the pictures of [`live`](#live) do. Without Pillow `test` runs as always and makes no page.
+
 ## `snapshot`
 
 ```

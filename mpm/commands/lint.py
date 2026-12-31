@@ -5,12 +5,13 @@ Looks for Bethesda's known bug patterns in a mod's plugin, as Spriggit text (<mo
 written by `mpm spriggit save`), and its script sources (<mod>/mod/Source/Scripts/): properties never
 filled, stages, objectives and fragments that don't exist, `x == 1` alone on a line, updates nothing
 registers or nothing stops, and more (mpm/lint.py). The game's own script sources (Data/Source/Scripts) are
-read too, for the vanilla scripts the plugin attaches. Read only. With --text and --scripts it reads any
+read too, for the vanilla scripts the plugin attaches. When "papyrus_analyzer" is set in mpm.local.json, what Papyrus
+Analyzer finds in the mod's scripts is listed too, its name for it in [brackets] (mpm/papyrus_analyzer.py). Read only. With --text and --scripts it reads any
 plugin text, a vanilla quest's for one.
 """
 import os
 
-from .. import lint, mo2sync
+from .. import lint, mo2sync, papyrus_analyzer
 
 NAME = "lint"
 HELP = "look for Bethesda's known bug patterns in a mod's plugin text and scripts"
@@ -57,6 +58,12 @@ def run(args, cfg) -> int:
         text = os.path.join(base, found[0])
         scripts = [os.path.join(repo, mod, "mod", "Source", "Scripts"), os.path.join(repo, mod, "mod", "Scripts", "Source")]
     findings = lint.run(text, scripts, _game_sources(cfg))
+    if cfg.papyrus_analyzer and not args.text:
+        try:
+            findings += [lint.Finding("problem" if level == "error" else "warning", f"{script} line {line}", f"{what} [{name}]")
+                         for level, script, line, name, what in papyrus_analyzer.lint(cfg, scripts[0])]
+        except (papyrus_analyzer.Refused, papyrus_analyzer.Failed) as e:
+            findings.append(lint.Finding("warning", "Papyrus Analyzer", f"its checks were left out: {e}"))
     counts = {k: sum(1 for x in findings if x.level == k) for k in ("problem", "warning", "hint")}
     for x in findings:
         if x.level != "hint" or args.hints:

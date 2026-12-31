@@ -17,13 +17,13 @@ py mpm.py setup --set spriggit=X:\Tools\Spriggit\Spriggit.CLI.exe --apply     # 
 ```
 
 Sets the kit up on this PC: it makes `mpm.local.json`, so you don't write it by hand. In three steps:
-1. **What setup found**: each setting, and where it was found. The game folder: the one MO2 uses, else your Steam libraries, Windows' record of the game, or GOG. MO2: from MO2's own download handler. xEdit: from MO2's list of programs. Spriggit, xEdit, MO2 and your moth-priest-mods and mpm-devkit clones: in the folders near the kit. `private_words`: your Windows user name, your PC's name and your user folder's name (counted, never printed). `mo2_instance` only when your MO2 instance isn't the usual `Skyrim Special Edition`.
+1. **What setup found**: each setting, and where it was found. The game folder: the one MO2 uses, else your Steam libraries, Windows' record of the game, or GOG. MO2: from MO2's own download handler. xEdit: from MO2's list of programs. Spriggit, xEdit, MO2, Papyrus Analyzer and your moth-priest-mods and mpm-devkit clones: in the folders near the kit. `private_words`: your Windows user name, your PC's name and your user folder's name (counted, never printed). `mo2_instance` only when your MO2 instance isn't the usual `Skyrim Special Edition`.
 2. **What setup couldn't find**: what each one is for and where to get it, then it asks for its path. Paste it as you copy it (quotes and single `\` are fine; a folder that holds the program is fine too). A path that isn't there, or isn't the right thing, is asked again; Enter skips it.
 3. **The settings to write**: then *Write them?* Nothing is written unless you say yes. Then *Make the Moth window shortcut?*, and the last line says what `mpm doctor` still finds missing.
 
 What's in `mpm.local.json` already stays as it is: setup only adds what's missing, so it's safe to run again (after installing a tool, say). When the file is there, the old one is copied to `backups\` first. A broken file (not valid JSON) is shown, and replaced only when you say yes.
 
-Without a keyboard (Claude, a script) nothing is asked and nothing is written: it shows what it would write. `--set KEY=VALUE` gives a setting it can't find (`game_dir`, `mo2`, `mo2_instance`, `xedit`, `spriggit`, `mods_repo`, `kit_repo`; `private_words` as words with commas), `--apply` writes, and `--force` is needed too when `mpm.local.json` is there already. Exit code 0 done (or nothing to add), 2 refused (a value it can't use, or the file there without `--force`).
+Without a keyboard (Claude, a script) nothing is asked and nothing is written: it shows what it would write. `--set KEY=VALUE` gives a setting it can't find (`game_dir`, `mo2`, `mo2_instance`, `xedit`, `spriggit`, `papyrus_analyzer`, `mods_repo`, `kit_repo`; `private_words` as words with commas), `--apply` writes, and `--force` is needed too when `mpm.local.json` is there already. Exit code 0 done (or nothing to add), 2 refused (a value it can't use, or the file there without `--force`).
 
 ## `doctor`
 
@@ -36,7 +36,7 @@ Is this PC set up for the kit? It looks at everything the kit uses, and changes 
 - **The kit**: the settings file (a broken one too: doctor is the one command that still runs, and says where it's broken), unknown settings, Python 3.12 or newer, `pythonw` (for the Moth window), the `py` launcher, git, the folders the kit writes, and whether `private_words` has your Windows user name, your PC's name and your user folder's name (without printing them).
 - **Game**: the game folder, the Creation Kit, its voice tools, `Archive.exe`, the vanilla archives, the Papyrus compiler and the game's script sources, SKSE.
 - **MO2**: `ModOrganizer.exe`, the Moth Priest MO2 plugin (Claude's MO2 tools), the instance, the Mod Dev profile, whether Mod Dev keeps its own INI files, DevBench on in Mod Dev.
-- **Tools**: Spriggit and the .NET SDK it needs, xEdit, texconv.
+- **Tools**: Spriggit and the .NET SDK it needs, xEdit, texconv, Papyrus Analyzer (only `script-test` needs it).
 - **Repos**: your moth-priest-mods and mpm-devkit clones.
 - **Moth window**: its shortcut.
 
@@ -1007,7 +1007,46 @@ Looks for the mistakes the Unofficial Patch (USSEP) had to fix in vanilla quests
 - **Warnings** (very likely wrong): `Event OnUpdate` in a script that never registers itself, `GetRef().RegisterForUpdate` (registers the reference, not the alias), a repeating `RegisterForUpdate` nothing stops, `Delete()` without `Disable()`, `Clear()` on an alias that isn't Optional, a list set to `None` (the game can't do it and writes an error in the Papyrus log), an objective that doesn't exist, an empty property of a vanilla script.
 - **Hints**: `TryToEnable`/`TryToMoveTo`/`TryToEvaluatePackage` instead of `GetRef().…` on an alias that may be empty; an OR on the last condition.
 
+With `papyrus_analyzer` set in `mpm.local.json`, `lint` also shows what [Papyrus Analyzer](https://github.com/SARDONYX-sard/papyrus_analyzer) finds in the mod's scripts, with its name for it in brackets: a local variable nobody reads (`[unused-local]`), a state that doesn't exist (`[unknown-state]`), an event with a typing error (`[unknown-event]`), code after a `Return`, and a script that doesn't compile (`[doesn't compile]`): that one gets no other checks until it's put right. It needs the game's script sources (`Data\Source\Scripts`). With `--text` it isn't used.
+
 Tried on vanilla Laid to Rest, it finds the bugs USSEP fixed or still lists (the mob counter `MobArrived == 1`, `CurrentFollowerFaction` never filled, the OnUpdate scripts nothing registers). The patterns, and where each came from, are in the CK knowledge base ("8 Lessons from other quest mods").
+
+## `script-test`
+
+```
+py mpm.py script-test main-quest                    # every test
+py mpm.py script-test main-quest --only Choice      # only tests with this in the script's or the function's name
+py mpm.py script-test main-quest --all              # also names the tests that passed
+```
+
+Runs tests of our scripts **without the game**, in about a second. [Papyrus Analyzer](https://github.com/SARDONYX-sard/papyrus_analyzer) (a separate free program: MIT or Apache-2.0) has a small copy of the game's script engine, in which the game's own functions do nothing, or what the test says. Use it for a script's thinking: which branch it takes, what it does the second time, what it does when something is empty. `test` in the running game stays for the rest: quests, aliases, scenes, people.
+
+A test is a Papyrus script in `<mod>/source/script-tests/`. It never goes into a release or into MO2. It extends the script it tests, so it can fill that script's properties and call its functions:
+
+```papyrus
+ScriptName ChoiceTests extends MPM_MQ_ChoiceScript
+Import PapyrusAnalyzer
+
+; #[mock(Quest.IsStageDone)]
+Bool Function OnlyStage100(Quest which, Int stage)
+    Return stage == 100
+EndFunction
+
+; #[test]
+Function ThePlayerMayChooseAtStage100()
+    MPM_MQ_Quest = NewObject("Quest") as Quest
+    AssertTrue(MayChoose())
+EndFunction
+```
+
+- `; #[test]` on the line above makes a function a test. Each one starts with a new, empty script.
+- `; #[mock(Quest.IsStageDone)]` makes the function below it answer instead of the game. Only the game's native functions can be replaced (the ones marked `native` in `Data\Source\Scripts`): `GetStageDone` calls the native `IsStageDone`, and `SetStage` calls `SetCurrentStageID`.
+- `NewObject("Quest") as Quest` makes something to put in a property.
+- The checks: `AssertTrue`, `AssertFalse`, `AssertIntEq`, `AssertStringEq`, `AssertNone`, `AssertNotNone`, `AssertCalled("Message.Show", 1)`, `AssertNotCalled("Actor.Disable")` and more (its [readme](https://github.com/SARDONYX-sard/papyrus_analyzer#tests) has them all).
+- **A test also fails on every error the game would write in the Papyrus log**, such as a call on `None`.
+- A code example (```` ```papyrus ````) in a documentation comment of the mod's scripts runs as a test too.
+
+It refuses when a test script has the name of a script of the mod. When one of the mod's own scripts doesn't compile, no test runs, and it says which script and line. The exit code is 1 when a test failed, and also when no test ran at all.
 
 ## `quest-doctor`
 

@@ -8,7 +8,7 @@ open_now(), hung(): the same for the Moth window and the studio, which ask every
 They read Windows' own list of processes, so no program (tasklist) is started each time.
 
 run_without_window(): runs a program (the Papyrus compiler, texconv) and returns what it printed.
-Papyrus and texconv keep it under the name run_program, which their tests replace with a fake.
+Papyrus, Papyrus Analyzer and texconv keep it under the name run_program, which their tests replace with a fake.
 """
 import os
 import subprocess
@@ -42,8 +42,9 @@ def hung(exe_name: str) -> bool:
     return win32.hung(pids)
 
 
-def run_without_window(cmd: list) -> tuple:
-    """Runs a program without a console window; returns (exit code, what it printed)."""
-    done = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+def run_without_window(cmd: list, cwd: str = None, encoding: str = None) -> tuple:
+    """Runs a program without a console window (in the folder cwd); returns (exit code, what it printed).
+    encoding: what the program writes its text in (default: Windows' own)."""
+    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding=encoding, errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return done.returncode, (done.stdout or "") + (done.stderr or "")

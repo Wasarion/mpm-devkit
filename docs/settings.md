@@ -25,6 +25,7 @@ Every setting (leave out the ones you don't need; `py mpm.py doctor` shows what 
 | `game_dir` | Skyrim Special Edition's folder, the one with `SkyrimSE.exe` (found on its own when installed normally; `setup` finds it in your Steam libraries too) | `vanilla`, `voice`, `compile`, `test`, `xedit`, `build` (`{game}`, `{data}`) |
 | `spriggit` | `Spriggit.CLI.exe` | `spriggit`, `dialogue build` |
 | `xedit` | `SSEEdit.exe` | `xedit`, `textures` (texconv is next to it) |
+| `papyrus_analyzer` | `papyrus_analyzer.exe` | `script-test`, `lint` (more findings, when it is set) |
 | `papyrus_compiler` | `PapyrusCompiler.exe`, if it isn't in the game folder's `Papyrus Compiler` | `compile`, `dialogue build` (its fragments) |
 | `papyrus_imports` | more folders of script sources your scripts use (SKSE's, say); a list | `compile` |
 | `agent_creation_kit` | the folder of your clone of [AgentCreationKit](https://github.com/IronAdamant/AgentCreationKit) (with its own `config.local.json`, as its README says) | `ck` |

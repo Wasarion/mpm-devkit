@@ -51,6 +51,7 @@ You don't need all of it to start: `py mpm.py doctor` says which commands can ru
 | Creation Kit | editing plugins; its tools compile scripts, make lip sync and archives | Steam: *Library → Tools* |
 | xEdit (SSEEdit) | `xedit`, and texconv for `textures` | Nexus mod 164 |
 | Spriggit (its command-line version, `Spriggit.CLI`) and the .NET SDK | `spriggit`, `dialogue build` | [GitHub](https://github.com/Mutagen-Modding/Spriggit/releases); [.NET](https://dotnet.microsoft.com/download) |
+| Papyrus Analyzer | `script-test` (script tests without the game); more findings in `lint` | [GitHub](https://github.com/SARDONYX-sard/papyrus_analyzer/releases) |
 | SKSE and DevBench | `test` (in the running game); SKSE's script sources (in `papyrus_imports`) compile a quest's whispers, dreams and `When time:` lines | [skse.silverlock.org](https://skse.silverlock.org); Nexus mod 181326 |
 | The Moth Priest MO2 plugin | Claude's MO2 tools; `ready` and `test` ask MO2 through it, `xedit` has it start xEdit while MO2 is open, and `game start` the game | [moth-priest](https://github.com/Wasarion/moth-priest) |
 
@@ -136,6 +137,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | hear a quest built in the Creation Kit before its lines are recorded | `py mpm.py stand-in <mod>`, then `py mpm.py voice`, then restart the game |
 | write a quest's stages, journal, objectives and their markers, start (from a book, the night, sleep or days) and aliases | a table in `<mod>/dialogue/stages.md`, then `py mpm.py dialogue check <mod>` and `build` |
 | make voice files from recordings | `py mpm.py voice <recordings folder> --plugin <plugin> --out <mod folder>` (see [voice](docs/commands.md#voice) for the folder's layout) |
+| test what a script does without starting the game | `py mpm.py script-test <mod>` ([how to write a test](docs/commands.md#script-test)) |
 | run xEdit's error check on our plugin | `py mpm.py xedit check_errors "<plugin>"` (MO2 may stay open on Mod Dev) |
 | turn Papyrus logging on or off | `py mpm.py papyrus-log on` / `off` |
 | look up a record: what it is, who uses it, where it stands, who says a line | `py mpm.py find <name, words or form ID>` (add `--uses` or `--placed`; `--near X,Y` for a place) |
@@ -224,6 +226,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`snapshot`](docs/commands.md#snapshot) | Takes a snapshot of our quests (stages, objectives, aliases), the player's items and magic effects in the running game, only reading; and says in plain words what changed between two. Tests can do it too | on the PC, the game running from MO2's Mod Dev profile |
 | [`test-save`](docs/commands.md#test-save) | Makes the test saves a mod's `mod.json` lists: loads a save, runs steps, saves once in a new `MPM_` slot, never over an old save | on the PC, the game running from MO2's Mod Dev profile |
 | [`lint`](docs/commands.md#lint) | Looks for Bethesda's known bug patterns (the ones USSEP fixes) in a mod's plugin text and scripts: properties never filled, stages and fragments that don't exist, updates nothing registers or stops | where the plugin's Spriggit text is |
+| [`script-test`](docs/commands.md#script-test) | Runs the tests of a mod's scripts without the game, in about a second | on the PC, with Papyrus Analyzer and the game's script sources |
 | [`quest-doctor`](docs/commands.md#quest-doctor) | Why a quest is stuck, won't start or shows no objective: the plugin's stages, aliases and scenes against the running game (who fills each alias, which scene line waits, who sits or talks). Reads only | where the plugin's Spriggit text is; the game running from MO2's Mod Dev profile for the live part |
 | [`release`](docs/commands.md#release) | Checks a mod and builds the same zips the GitHub release makes | on a clone of moth-priest-mods |
 

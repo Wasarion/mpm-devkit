@@ -11,7 +11,7 @@ the line with its path, ready to paste: paths with / so nothing needs escaping i
     Game       the game folder, the Creation Kit and its tools (voice, archives, Papyrus), SKSE
     MO2        ModOrganizer.exe, the instance, the Mod Dev profile and its own INI files,
                DevBench on in Mod Dev, the Moth Priest plugin (Claude's MO2 tools)
-    Tools      Spriggit (and the .NET SDK it needs), xEdit, texconv
+    Tools      Spriggit (and the .NET SDK it needs), xEdit, Papyrus Analyzer, texconv
     Repos      the moth-priest-mods clone, the mpm-devkit clone
     Moth window  its shortcut on the Desktop or in the Start menu
 
@@ -259,11 +259,11 @@ def _game(cfg, ini) -> list:
                            CK_FIX + ' (or set "papyrus_compiler" to PapyrusCompiler.exe)', ("compile",)))
     sources = papyrus.game_sources(cfg)
     if os.path.isfile(os.path.join(sources, papyrus.FLAGS)):
-        out.append(Finding(g, "The game's script sources", "ok", sources, needed_by=("compile",)))
+        out.append(Finding(g, "The game's script sources", "ok", sources, needed_by=("compile", "script-test")))
     else:
         out.append(Finding(g, "The game's script sources", "missing", f"{sources} has no {papyrus.FLAGS}",
                            "unzip the game folder's Data\\Scripts.zip (it comes with the Creation Kit) into Data: "
-                           "that makes Data\\Source\\Scripts", ("compile",)))
+                           "that makes Data\\Source\\Scripts", ("compile", "script-test")))
     for folder in cfg.papyrus_imports:
         if not os.path.isdir(folder):
             out.append(Finding(g, f"Script sources {folder}", "missing", "a \"papyrus_imports\" folder isn't there",
@@ -344,7 +344,10 @@ def _tools(cfg, roots, ini, deep, which, run, spriggit_version) -> list:
              "download Spriggit's command-line version (Spriggit.CLI, not Spriggit.exe) from "
              "github.com/Mutagen-Modding/Spriggit/releases, unzip it, then " + _add("spriggit", "X:/path/Spriggit.CLI.exe")),
             ("xEdit", "xedit", ["SSEEdit.exe"], ("xedit",),
-             "download SSEEdit (Nexus mod 164), unzip it, then " + _add("xedit", "X:/path/SSEEdit.exe"))):
+             "download SSEEdit (Nexus mod 164), unzip it, then " + _add("xedit", "X:/path/SSEEdit.exe")),
+            ("Papyrus Analyzer", "papyrus_analyzer", ["papyrus_analyzer.exe"], ("script-test",),
+             "download it from github.com/SARDONYX-sard/papyrus_analyzer/releases, unzip it, then "
+             + _add("papyrus_analyzer", "X:/path/papyrus_analyzer.exe"))):
         path = getattr(cfg, key)
         if path and os.path.isfile(path):
             out.append(Finding(g, name, "ok", path, needed_by=needs))
@@ -352,7 +355,7 @@ def _tools(cfg, roots, ini, deep, which, run, spriggit_version) -> list:
         found = search(files, roots, ini["programs"])
         detail = (f"{path} isn't there" if path else "not set") + (f"; it is at {found}" if found else "")
         out.append(Finding(g, name, "missing", ("found, but " if found and not path else "") + detail,
-                           _add(key, found) if found else get, needs))
+                           _add(key, found) if found else get, needs, in_ready=key != "papyrus_analyzer"))      # one command needs it
     spriggit = cfg.spriggit if cfg.spriggit and os.path.isfile(cfg.spriggit) else ""
     if deep and spriggit:
         out.append(_dotnet(spriggit, which, run, spriggit_version))

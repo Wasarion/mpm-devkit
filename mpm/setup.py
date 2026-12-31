@@ -11,6 +11,7 @@ Where each setting is found, in this order:
     mo2_instance  only written when MO2's instance isn't the default "Skyrim Special Edition"
     xedit         MO2's list of programs, else the folders near the kit
     spriggit      MO2's list of programs, else the folders near the kit
+    papyrus_analyzer  the same
     mods_repo     a moth-priest-mods clone (a folder with .git) near the kit
     kit_repo      an mpm-devkit clone near the kit (not needed when the kit runs from its clone)
     private_words your Windows user name, your PC's name and your user folder's name, added to the
@@ -77,6 +78,8 @@ SETTINGS = {
     "spriggit": ("Spriggit", "file", "mpm spriggit and mpm dialogue (plugins as text)",
                  "download Spriggit's command-line version (Spriggit.CLI, not Spriggit.exe) from "
                  "github.com/Mutagen-Modding/Spriggit/releases and unzip it", "Spriggit.CLI.exe"),
+    "papyrus_analyzer": ("Papyrus Analyzer", "file", "mpm script-test (script tests without the game), and more findings in mpm lint",
+                         "download it from github.com/SARDONYX-sard/papyrus_analyzer/releases and unzip it", "papyrus_analyzer.exe"),
     "mods_repo": ("Your moth-priest-mods clone", "clone", "every command then takes a mod by its name",
                   "git clone https://github.com/Wasarion/moth-priest-mods <a folder>", "moth-priest-mods"),
     "kit_repo": ("Your mpm-devkit clone", "clone", "mpm ready says whether this copy of the kit is up to date",

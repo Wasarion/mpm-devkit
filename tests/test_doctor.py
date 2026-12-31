@@ -40,8 +40,9 @@ class FakePC:
         write(os.path.join(self.instance, "ModOrganizer.ini"), "[General]\nselected_profile=@ByteArray(Mod Dev)\n")
         self.spriggit = os.path.join(self.tools, "Spriggit", "Spriggit.CLI.exe")
         self.xedit = os.path.join(self.tools, "SSEEdit", "SSEEdit.exe")
+        self.analyzer = os.path.join(self.tools, "Papyrus Analyzer", "papyrus_analyzer.exe")
         texconv = os.path.join(self.tools, "SSEEdit", "Edit Scripts", "Texconvx64.exe")
-        for path in (self.spriggit, self.xedit, texconv):
+        for path in (self.spriggit, self.xedit, self.analyzer, texconv):
             write(path, b"x")
         self.repo = os.path.join(root, "moth-priest-mods")
         os.makedirs(os.path.join(self.repo, ".git"))
@@ -51,6 +52,7 @@ class FakePC:
         write(os.path.join(self.desktop, "Moth window.lnk"), b"x")
         self.cfg = config.Config(
             game_dir=self.game, spriggit=self.spriggit, xedit=self.xedit, mo2=self.mo2_exe,
+            papyrus_analyzer=self.analyzer,
             mods_repo=self.repo, kit_repo=self.kit_repo, private_words=["QXUSER7", "qxbox9"],
             journal=os.path.join(root, "kit", "journal"), builds=os.path.join(root, "kit", "builds"),
             backups=os.path.join(root, "kit", "backups"), source=os.path.join(root, "kit", "mpm.local.json"))
@@ -122,6 +124,13 @@ class Missing(unittest.TestCase):
         self.assertIn("found", f.detail)
         # forward slashes: the line can be pasted into mpm.local.json as it is
         self.assertIn('"spriggit": "' + pc.spriggit.replace("\\", "/") + '"', f.fix)
+
+    def test_papyrus_analyzer(self):
+        pc = FakePC()
+        pc.cfg.papyrus_analyzer = ""
+        f = find(pc.findings(), "Papyrus Analyzer")
+        self.assertEqual((f.state, f.needed_by), ("missing", ("script-test",)))
+        self.assertIn('"papyrus_analyzer": "' + pc.analyzer.replace("\\", "/") + '"', f.fix)
 
     def test_xedit_and_the_game_are_found_through_mo2(self):
         pc = FakePC()

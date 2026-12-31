@@ -9,7 +9,7 @@ Tell the kit where it is with "spriggit" in mpm.local.json.
 """
 import os
 
-from .. import mo2sync, spriggit
+from .. import mo2sync, pairs, spriggit
 
 NAME = "spriggit"
 HELP = "plugins as readable text (for the repo) and back, with Spriggit"
@@ -41,6 +41,7 @@ def run(args, cfg) -> int:
             made = spriggit.save(exe, os.path.join(repo, mod), force=args.force)
             for path in made:
                 print(f"  saved {path}")
+                pairs.remember(cfg, os.path.join(repo, mod, "mod", os.path.basename(path)))
             print(f"{len(made)} plugin(s) saved as text." if made else "No plugins in this mod's mod/ folder.")
         elif args.action == "to-text":
             spriggit.to_text(exe, os.path.abspath(args.plugin), os.path.abspath(args.out), force=args.force)

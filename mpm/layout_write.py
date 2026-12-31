@@ -103,6 +103,15 @@ def keep_text(made: str, folder: str) -> None:
             target = os.path.join(folder, *rel.split("/"))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(os.path.join(made, *rel.split("/")), target)
+    drop_empty_folders(folder)
+
+
+def drop_empty_folders(folder: str) -> None:
+    """Spriggit can't read a text with an empty folder in it (what is left of a record that was renamed or deleted),
+    and git doesn't show one."""
+    for top, _, _ in os.walk(folder, topdown=False):
+        if top != folder and not os.listdir(top):
+            os.rmdir(top)
 
 
 def _same_but_for(old, new, added: list) -> None:

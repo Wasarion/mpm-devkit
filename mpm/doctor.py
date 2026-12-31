@@ -11,7 +11,7 @@ the line with its path, ready to paste: paths with / so nothing needs escaping i
     Game       the game folder, the Creation Kit and its tools (voice, archives, Papyrus), SKSE
     MO2        ModOrganizer.exe, the instance, the Mod Dev profile and its own INI files,
                DevBench on in Mod Dev, the Moth Priest plugin (Claude's MO2 tools)
-    Tools      Spriggit (and the .NET SDK it needs), xEdit, texconv
+    Tools      Spriggit (and the .NET SDK it needs), xEdit, Papyrus Analyzer, texconv
     Repos      the moth-priest-mods clone, the mpm-devkit clone
     Moth window  its shortcut on the Desktop or in the Start menu
 
@@ -344,7 +344,10 @@ def _tools(cfg, roots, ini, deep, which, run, spriggit_version) -> list:
              "download Spriggit's command-line version (Spriggit.CLI, not Spriggit.exe) from "
              "github.com/Mutagen-Modding/Spriggit/releases, unzip it, then " + _add("spriggit", "X:/path/Spriggit.CLI.exe")),
             ("xEdit", "xedit", ["SSEEdit.exe"], ("xedit",),
-             "download SSEEdit (Nexus mod 164), unzip it, then " + _add("xedit", "X:/path/SSEEdit.exe"))):
+             "download SSEEdit (Nexus mod 164), unzip it, then " + _add("xedit", "X:/path/SSEEdit.exe")),
+            ("Papyrus Analyzer", "papyrus_analyzer", ["papyrus_analyzer.exe"], ("script-test",),
+             "download it from github.com/SARDONYX-sard/papyrus_analyzer/releases, unzip it, then "
+             + _add("papyrus_analyzer", "X:/path/papyrus_analyzer.exe"))):
         path = getattr(cfg, key)
         if path and os.path.isfile(path):
             out.append(Finding(g, name, "ok", path, needed_by=needs))

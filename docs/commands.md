@@ -981,7 +981,45 @@ Looks for the mistakes the Unofficial Patch (USSEP) had to fix in vanilla quests
 - **Warnings** (very likely wrong): `Event OnUpdate` in a script that never registers itself, `GetRef().RegisterForUpdate` (registers the reference, not the alias), a repeating `RegisterForUpdate` nothing stops, `Delete()` without `Disable()`, `Clear()` on an alias that isn't Optional, a list set to `None` (the game can't do it and writes an error in the Papyrus log), an objective that doesn't exist, an empty property of a vanilla script.
 - **Hints**: `TryToEnable`/`TryToMoveTo`/`TryToEvaluatePackage` instead of `GetRef().…` on an alias that may be empty; an OR on the last condition.
 
+With `papyrus_analyzer` set in `mpm.local.json`, `lint` also shows what [Papyrus Analyzer](https://github.com/SARDONYX-sard/papyrus_analyzer) finds in our scripts, with its name for it in brackets: a local variable nobody reads (`[unused-local]`), a state that doesn't exist (`[unknown-state]`), an event with a typing error (`[unknown-event]`), code after a `Return`. It doesn't compile them: `compile` finds the rest.
+
 Tried on vanilla Laid to Rest, it finds the bugs USSEP fixed or still lists (the mob counter `MobArrived == 1`, `CurrentFollowerFaction` never filled, the OnUpdate scripts nothing registers). The patterns, and where each came from, are in the CK knowledge base ("8 Lessons from other quest mods").
+
+## `script-test`
+
+```
+py mpm.py script-test main-quest                    # every test
+py mpm.py script-test main-quest --only Choice      # only tests with this in the script's or the function's name
+py mpm.py script-test main-quest --all              # also names the tests that passed
+```
+
+Runs tests of our scripts **without the game**, in about a second. [Papyrus Analyzer](https://github.com/SARDONYX-sard/papyrus_analyzer) (a separate free program: MIT or Apache-2.0) has a small copy of the game's script engine, in which the game's own functions do nothing, or what the test says. Use it for a script's thinking: which branch it takes, what it does the second time, what it does when something is empty. `test` in the running game stays for the rest: quests, aliases, scenes, people.
+
+A test is a Papyrus script in `<mod>/source/script-tests/`. It never goes into a release or into MO2. It extends the script it tests, so it can fill that script's properties and call its functions:
+
+```papyrus
+ScriptName ChoiceTests extends MPM_MQ_ChoiceScript
+Import PapyrusAnalyzer
+
+; #[mock(Quest.IsStageDone)]
+Bool Function OnlyStage100(Quest which, Int stage)
+    Return stage == 100
+EndFunction
+
+; #[test]
+Function ThePlayerMayChooseAtStage100()
+    MPM_MQ_Quest = NewObject("Quest") as Quest
+    AssertTrue(MayChoose())
+EndFunction
+```
+
+- `; #[test]` on the line above makes a function a test. Each one starts with a new, empty script.
+- `; #[mock(Quest.IsStageDone)]` makes the function below it answer instead of the game. Only the game's native functions can be replaced (the ones marked `native` in `Data\Source\Scripts`): `GetStageDone` calls the native `IsStageDone`, and `SetStage` calls `SetCurrentStageID`.
+- `NewObject("Quest") as Quest` makes something to put in a property.
+- The checks: `AssertTrue`, `AssertFalse`, `AssertIntEq`, `AssertStringEq`, `AssertNone`, `AssertNotNone`, `AssertCalled("Message.Show", 1)`, `AssertNotCalled("Actor.Disable")` and more (its [readme](https://github.com/SARDONYX-sard/papyrus_analyzer#tests) has them all).
+- **A test also fails on every error the game would write in the Papyrus log**, such as a call on `None`.
+
+It refuses when a test script has the name of a script of the mod. The exit code is 1 when a test failed, and also when no test ran at all.
 
 ## `quest-doctor`
 

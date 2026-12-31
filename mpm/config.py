@@ -96,6 +96,7 @@ class Config:
     kit_repo: str = ""      # a clone of mpm-devkit, so mpm ready can tell if this copy is up to date
     papyrus_compiler: str = ""  # PapyrusCompiler.exe; "" = the game folder's "Papyrus Compiler"
     papyrus_imports: list = field(default_factory=list)  # more script source folders (SKSE...) for mpm compile
+    papyrus_analyzer: str = ""  # papyrus_analyzer.exe, for mpm script-test and more findings in mpm lint
     agent_creation_kit: str = ""    # AgentCreationKit's folder, for mpm ck
     texconv: str = ""       # texconv.exe for mpm textures; "" = the one in xEdit's Edit Scripts
     lock_dir: str = ""      # the lock's folder for the whole PC; "" = %USERPROFILE%\.mpm-devkit\lock (mpm/lock.py)
@@ -183,6 +184,7 @@ def load(path: str = LOCAL_FILE, env=None) -> Config:
         corner=data.get("corner", ""),
         kit_repo=data.get("kit_repo", ""),
         papyrus_compiler=data.get("papyrus_compiler", ""),
+        papyrus_analyzer=data.get("papyrus_analyzer", ""),
         papyrus_imports=[p for p in data.get("papyrus_imports", []) if p],
         agent_creation_kit=data.get("agent_creation_kit", ""),
         texconv=data.get("texconv", ""),

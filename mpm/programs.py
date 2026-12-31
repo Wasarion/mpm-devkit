@@ -42,8 +42,9 @@ def hung(exe_name: str) -> bool:
     return win32.hung(pids)
 
 
-def run_without_window(cmd: list, cwd: str = None) -> tuple:
-    """Runs a program without a console window (in the folder cwd); returns (exit code, what it printed)."""
-    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
+def run_without_window(cmd: list, cwd: str = None, encoding: str = None) -> tuple:
+    """Runs a program without a console window (in the folder cwd); returns (exit code, what it printed).
+    encoding: what the program writes its text in (default: Windows' own)."""
+    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding=encoding, errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return done.returncode, (done.stdout or "") + (done.stderr or "")

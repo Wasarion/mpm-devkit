@@ -9,6 +9,8 @@ runs it. Set "papyrus_analyzer" in mpm.local.json. The kit uses two of the thing
 
 It looks only at scripts in the project folder it is started in, and says "0 errors" about any others (seen with 0.6.0).
 So each run gets a scratch folder with copies of our scripts, and the number of scripts it looked at is checked.
+It says "0 errors" about a script with a syntax error too, so its compiler goes over the scripts first (nothing it makes is
+kept: `mpm compile` uses the Creation Kit's).
 """
 import json
 import os
@@ -21,6 +23,10 @@ from . import papyrus, programs
 LINE = re.compile(r"^(.+?)\((\d+),(\d+)\): (warning|error)(?:\[([\w-]+)\])?: (.*)$")
 LOOKED = re.compile(r"^\d+ errors?, \d+ warnings? in (\d+) scripts?", re.M)
 RAN = re.compile(r"^test result: .*?(\d+) passed; (\d+) failed", re.M)
+ERROR = re.compile(r"^(.+?)\((\d+),(\d+)\): (.*)$")                     # a compiler's line
+NOT_COMPILED = re.compile(r"^cannot compile ([^:]+): Diagnostics\((.*)\)$", re.M)
+DIAGNOSTIC = re.compile(r'range: (\d+)\.\.\d+, severity: Error, message: "((?:[^"\\]|\\.)*)"')
+SCRIPTS, TESTS = "_mpm_scripts", "_mpm_tests"       # the scratch folders. Not a word somebody gives to --only: that may be a folder
 WHERE = "github.com/SARDONYX-sard/papyrus_analyzer/releases"
 
 run_program = programs.run_without_window       # the tests replace it with a fake
@@ -58,51 +64,86 @@ def _copy(folders: list, to: str) -> dict:
 
 def _project(cfg, work: str, scripts: list, tests: str = "") -> tuple:
     """A project in the work folder. ({script: where it came from}, {test script: where it came from})"""
-    ours = _copy(scripts, os.path.join(work, "scripts"))
-    theirs = _copy([tests], os.path.join(work, "tests")) if tests else {}
     game = papyrus.game_sources(cfg)
-    lines = ["[package]", 'name = "mpm"', 'version = "0.0.0"', "[build]", 'sources = ["scripts"]',
-             "imports = " + json.dumps([p.replace("\\", "/") for p in [*cfg.papyrus_imports, game] if p])]
-    if game:
-        lines.append("flags = " + json.dumps(os.path.join(game, papyrus.FLAGS).replace("\\", "/")))
+    if not os.path.isfile(os.path.join(game, papyrus.FLAGS)):
+        raise Refused(f"The game's script sources aren't there ({game or 'no game folder'}): unpack the Creation Kit's Scripts.zip in "
+                      "Data, so Data\\Source\\Scripts has them.")
+    ours = _copy(scripts, os.path.join(work, SCRIPTS))
+    theirs = _copy([tests], os.path.join(work, TESTS)) if tests else {}
+    lines = ["[package]", 'name = "mpm"', 'version = "0.0.0"', "[build]", f'sources = ["{SCRIPTS}"]',
+             "imports = " + json.dumps([p.replace("\\", "/") for p in [*cfg.papyrus_imports, game] if p]),
+             "flags = " + json.dumps(os.path.join(game, papyrus.FLAGS).replace("\\", "/"))]
     if tests:
-        lines += ["[test]", 'sources = ["tests"]']
+        lines += ["[test]", f'sources = ["{TESTS}"]']
     with open(os.path.join(work, "papyrus.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return ours, theirs
 
 
-def lint(cfg, folders: list) -> list:
-    """What it finds in the scripts of these folders: (warning or error, script name, line, its name for it, the words)."""
+def _name(path: str) -> str:
+    return os.path.splitext(re.split(r"[\\/]", path)[-1])[0]
+
+
+def _run(cmd: list, work: str) -> str:
+    return run_program(cmd, cwd=work, encoding="utf-8")[1]
+
+
+def _compile_errors(cfg, exe: str, work: str) -> list:
+    """(script, line, what is wrong) of each mistake that keeps one of our scripts from compiling."""
+    imports = ";".join([SCRIPTS, *(p for p in cfg.papyrus_imports if p), papyrus.game_sources(cfg)])
+    said = _run([exe, "compile", SCRIPTS, "-all", "-q", "-diagnostics=official", f"-i={imports}", f"-f={papyrus.FLAGS}", "-o=compiled"], work)
+    return [(_name(m.group(1)), int(m.group(2)), m.group(4)) for m in map(ERROR.match, said.splitlines()) if m]
+
+
+def lint(cfg, folder: str) -> list:
+    """What it finds in the scripts of this folder: (warning or error, script name, line, its name for it, the words)."""
     exe, work = program(cfg), tempfile.mkdtemp(prefix="mpm-analyzer-")
     try:
-        ours, _ = _project(cfg, work, folders)
+        ours, _ = _project(cfg, work, [folder])
         if not ours:
             return []
-        _, said = run_program([exe, "lint", "scripts"], cwd=work)
+        broken = _compile_errors(cfg, exe, work)
+        said = _run([exe, "lint", SCRIPTS], work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     looked = LOOKED.search(said)
     if not looked or int(looked.group(1)) != len(ours):
         raise Failed(f"Papyrus Analyzer didn't look at all {len(ours)} scripts. It said:\n{said.strip()[-1000:]}")
-    found = []
-    for line in said.splitlines():
-        m = LINE.match(line)
+    found = [("error", script, line, "doesn't compile", what) for script, line, what in broken]
+    for m in map(LINE.match, said.splitlines()):
         if m:
-            name = os.path.splitext(re.split(r"[\\/]", m.group(1))[-1])[0]
-            found.append((m.group(4), name, int(m.group(2)), m.group(5) or "", m.group(6)))
+            found.append((m.group(4), _name(m.group(1)), int(m.group(2)), m.group(5) or "", m.group(6)))
     return found
 
 
-def test(cfg, folders: list, tests: str, only: str = "") -> tuple:
+def _with_lines(said: str, scripts: dict) -> str:
+    """"cannot compile t1: Diagnostics([... range: 74..79 ...])" as a compiler says it: the script, the line and the words."""
+    def plain(m):
+        path = scripts.get(m.group(1).strip().lower() + ".psc")
+        if not path or not os.path.isfile(path):
+            return m.group(0)
+        with open(path, "rb") as f:
+            data = f.read()
+        lines = [f"{path}({data[:int(at)].count(b'\n') + 1}): {what}" for at, what in DIAGNOSTIC.findall(m.group(2))]
+        return "\n".join([f"{_name(path)} doesn't compile:", *lines]) if lines else m.group(0)
+    return NOT_COMPILED.sub(plain, said)
+
+
+def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
     """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts)"""
+    if only.startswith("-"):
+        raise Refused(f"--only \"{only}\": a part of a test's name doesn't begin with -")
     exe, work = program(cfg), tempfile.mkdtemp(prefix="mpm-analyzer-")
     try:
-        ours, theirs = _project(cfg, work, folders, tests)
+        ours, theirs = _project(cfg, work, [folder], tests)
         both = sorted(ours.keys() & theirs.keys())
         if both:
             raise Refused(f"{', '.join(both)}: a test script has the same name as a script of the mod. Call it something else.")
-        _, said = run_program([exe, "test", *([only] if only else [])], cwd=work)
+        broken = _compile_errors(cfg, exe, work)
+        if broken:
+            raise Failed("No test ran: the mod's own scripts don't compile.\n"
+                         + "\n".join(f"{ours.get(script.lower() + '.psc', script)}({line}): {what}" for script, line, what in broken))
+        said = _run([exe, "test", *([only] if only else [])], work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result = RAN.findall(said)
@@ -110,8 +151,7 @@ def test(cfg, folders: list, tests: str, only: str = "") -> tuple:
         raise Failed(f"Papyrus Analyzer didn't say how the tests went. It said:\n{said.strip()[-3000:]}")
 
     def real(m):
-        came = (ours if m.group(1) == "scripts" else theirs).get(m.group(2).lower())
-        return came or m.group(0)
+        return (ours if m.group(1) == SCRIPTS else theirs).get(m.group(2).lower()) or m.group(0)
     for start in {work, os.path.realpath(work)}:
-        said = re.sub(re.escape(start) + r"[\\/](scripts|tests)[\\/]([^\\/()]+\.psc)", real, said, flags=re.I)
-    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), said
+        said = re.sub(re.escape(start) + rf"[\\/]({SCRIPTS}|{TESTS})[\\/]([^\\/()]+\.psc)", real, said, flags=re.I)
+    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), _with_lines(said, {**ours, **theirs})

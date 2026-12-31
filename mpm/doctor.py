@@ -259,11 +259,11 @@ def _game(cfg, ini) -> list:
                            CK_FIX + ' (or set "papyrus_compiler" to PapyrusCompiler.exe)', ("compile",)))
     sources = papyrus.game_sources(cfg)
     if os.path.isfile(os.path.join(sources, papyrus.FLAGS)):
-        out.append(Finding(g, "The game's script sources", "ok", sources, needed_by=("compile",)))
+        out.append(Finding(g, "The game's script sources", "ok", sources, needed_by=("compile", "script-test")))
     else:
         out.append(Finding(g, "The game's script sources", "missing", f"{sources} has no {papyrus.FLAGS}",
                            "unzip the game folder's Data\\Scripts.zip (it comes with the Creation Kit) into Data: "
-                           "that makes Data\\Source\\Scripts", ("compile",)))
+                           "that makes Data\\Source\\Scripts", ("compile", "script-test")))
     for folder in cfg.papyrus_imports:
         if not os.path.isdir(folder):
             out.append(Finding(g, f"Script sources {folder}", "missing", "a \"papyrus_imports\" folder isn't there",
@@ -355,7 +355,7 @@ def _tools(cfg, roots, ini, deep, which, run, spriggit_version) -> list:
         found = search(files, roots, ini["programs"])
         detail = (f"{path} isn't there" if path else "not set") + (f"; it is at {found}" if found else "")
         out.append(Finding(g, name, "missing", ("found, but " if found and not path else "") + detail,
-                           _add(key, found) if found else get, needs))
+                           _add(key, found) if found else get, needs, in_ready=key != "papyrus_analyzer"))      # one command needs it
     spriggit = cfg.spriggit if cfg.spriggit and os.path.isfile(cfg.spriggit) else ""
     if deep and spriggit:
         out.append(_dotnet(spriggit, which, run, spriggit_version))

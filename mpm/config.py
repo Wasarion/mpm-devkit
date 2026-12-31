@@ -57,6 +57,7 @@ matches GitHub's main (when the kit runs from a copy, not from the clone).
 For `mpm compile`: "papyrus_compiler" (PapyrusCompiler.exe; default: the game folder's
 "Papyrus Compiler", where the Creation Kit puts it) and "papyrus_imports" (more folders of script
 sources the scripts use, SKSE's for example; the game's own Data\\Source\\Scripts is always used).
+For `mpm script-test` and `mpm lint`: "papyrus_analyzer" (papyrus_analyzer.exe).
 For `mpm textures`: "texconv" (texconv.exe; default: the one in xEdit's "Edit Scripts" folder).
 
 A file that isn't valid JSON, or a setting of the wrong kind (text where a list belongs), stops

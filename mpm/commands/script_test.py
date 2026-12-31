@@ -44,7 +44,7 @@ def run(args, cfg) -> int:
         tests = os.path.join(folder, FOLDER)
         if not os.path.isdir(tests) or not any(n.lower().endswith(".psc") for n in os.listdir(tests)):
             raise mo2sync.Refused(f"{mod} has no script tests ({tests}). docs/commands.md shows how to write one.")
-        passed, failed, said = papyrus_analyzer.test(cfg, [os.path.join(folder, "mod", "Source", "Scripts")], tests, args.only)
+        passed, failed, said = papyrus_analyzer.test(cfg, os.path.join(folder, "mod", "Source", "Scripts"), tests, args.only)
     except (mo2sync.Refused, papyrus_analyzer.Refused) as e:
         print(f"Refused: {e}")
         return 2

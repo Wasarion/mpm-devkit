@@ -15,6 +15,7 @@ A broken mpm.local.json stops every command, except one that says RUNS_WITH_BROK
 """
 import argparse
 import importlib
+import io
 import os
 import pkgutil
 import sys
@@ -34,7 +35,16 @@ def load_commands() -> dict:
     return found
 
 
+def _any_letter() -> None:
+    """A letter the output can't show (Japanese, when Windows gives cp1252) is written as its number, \\u30b9,
+    and doesn't stop the command."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):        # not a test's own, and not None (no console)
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list) -> int:
+    _any_letter()
     commands = load_commands()
     parser = argparse.ArgumentParser(prog="mpm", description=f"MPM dev kit {VERSION}: tools for the Moth Priest mods.")
     sub = parser.add_subparsers(dest="command", metavar="<command>")

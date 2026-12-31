@@ -33,6 +33,22 @@ class Cli(unittest.TestCase):
                 cli.main(["nonsense"])
 
 
+class StrangeLetters(unittest.TestCase):
+    """`mpm find` crashed four times on a Japanese or Russian name: output that goes to another program (a Claude
+    session, a file) is in Windows' old encoding, cp1252, which has no such letters."""
+
+    def test_a_letter_the_output_cant_show_is_written_as_its_number(self):
+        for name in ("stdout", "stderr"):
+            raw = io.BytesIO()
+            old = io.TextIOWrapper(raw, encoding="cp1252", newline="\n")
+            with mock.patch.object(sys, name, old):
+                fake = types.SimpleNamespace(HELP="x", RECORDED=False, run=lambda args, cfg: print("caf\u00e9 \u30b9", file=getattr(sys, name)))
+                with mock.patch.object(cli, "load_commands", return_value={"fake": fake}):
+                    cli.main(["fake"])
+                old.flush()
+            self.assertEqual(raw.getvalue(), "caf\u00e9 \\u30b9\n".encode("cp1252"))
+
+
 class Unexpected(unittest.TestCase):
     """A command that hits something the kit doesn't expect: one clear line, never a traceback."""
 

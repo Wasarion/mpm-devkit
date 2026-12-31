@@ -530,6 +530,30 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 `compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.compare.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved). That line is the last compare's result, with its time, not a fresh look: after changing the cell, run `ck-done` and `compare` again.
 
+## `measure`
+
+```
+py mpm.py measure main-quest                     # every room of the mod
+py mpm.py measure main-quest --cell Library      # only rooms with this in their name
+py mpm.py measure main-quest --only book         # only things with this in their name
+```
+
+Measures how the things in a mod's own rooms stand. Run it after you furnish a room, and before you look at it in the game.
+
+A record only says how big a box its thing fits in. The box doesn't say where a table's top is, or where a bookcase has its feet, so things placed by those numbers may float. `measure` reads the meshes themselves and says, for each room:
+
+- **in the wall:** how much of a thing is in or behind a wall or a pillar. A thing that is quite inside one is found by looking round from its middle: whoever stands in the room sees the fronts of the walls, whoever is inside a pillar sees their backs;
+- **low:** a hanging lamp with less than 140 units of free height under it (a person is 128 high), unless furniture stands there;
+- **floats:** how far a thing is above what is under it, and the height (z) at which it would stand. Less than 2.5 units isn't named;
+- **sunk:** a third of the thing or more is down in what is under it;
+- **nothing under:** no surface under it at all.
+
+A thing on the list isn't always wrong. The game's own rooms have a few too: a pot that hangs over a fire, a pile sunk into the floor. Look at each one, in the Creation Kit or in the game.
+
+What it doesn't see: places outdoors (the ground isn't a mesh), rooms of the game that the mod only adds things to (the mod's text doesn't have their walls and floors), whether something meant to hang (a painting, a wall shelf, a sconce) touches its wall, a mesh that another mod replaces in MO2, and which way a thing faces. A book is measured by its collision box. At the end it names the meshes it couldn't read. `--limit` says how many of each kind are listed (40).
+
+It needs the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`). Only reads. Exit code 0 when nothing is found, 1 when there is something to look at, 2 when it refuses.
+
 ## `xedit`
 
 ```

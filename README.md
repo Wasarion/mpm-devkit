@@ -122,6 +122,7 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | build in the Creation Kit by script instead of by mouse (MO2 open on Mod Dev) | `py mpm.py ck --start "<our plugin>"`, then `py mpm.py ck <script>` (`--words` lists what it can say), then `py mpm.py ck --stop` |
 | build a ruin from a written layout, placed by the Creation Kit | `py mpm.py layout check <layout file>`, `picture`, then `place` (add `--apply`, with the CK open), then `ck-done` and `compare` ([layout](docs/commands.md#layout)) |
 | furnish its rooms as the game does, and write hundreds of things in a minute | `py mpm.py layout furnish <layout file> --room <name>` lists vanilla rooms like it, `--from <N> --apply` adds one's things to the layout; then `layout write --apply`, with the CK closed |
+| see what floats, hangs in people's faces or stands in a wall, before anybody looks in the game | `py mpm.py measure <mod>` (add `--cell <room>`; [measure](docs/commands.md#measure)) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
 | do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
@@ -205,6 +206,7 @@ Each command in detail is in [docs/commands.md](docs/commands.md).
 | [`spriggit`](docs/commands.md#spriggit) | Plugins as readable text for the repo, and back (needs Spriggit) | wherever Spriggit is installed |
 | [`vanilla`](docs/commands.md#vanilla) | Finds files in the game's own archives and copies them out for reference | on the PC with the game |
 | [`find`](docs/commands.md#find) | Looks up a record of the game or of our mods in their Spriggit text: short, with a name after each form ID; who uses it, where it stands, what is near a point | where the vanilla Spriggit text is |
+| [`measure`](docs/commands.md#measure) | Measures a mod's rooms on the real meshes: what floats, which lamp hangs in people's faces, what stands in a wall | where the game and its vanilla Spriggit text are |
 | [`next-id`](docs/commands.md#next-id) | Sets a plugin header's next object ID to its newest record + 1, after the Creation Kit reset it | anywhere |
 | [`xedit`](docs/commands.md#xedit) | Runs an xEdit script on one of our plugins without anyone clicking | on the PC, through MO2's Mod Dev profile |
 | [`papyrus-log`](docs/commands.md#papyrus-log) | Turns Papyrus logging on or off, and shows our mods' lines from the log | on the PC, MO2's Mod Dev profile |

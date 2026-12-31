@@ -1,0 +1,151 @@
+"""mpm measure <mod> [--cell NAME] [--only WORDS] [--limit N]
+
+Measures how the things in a mod's own rooms stand, on the real surfaces of their meshes (mpm/standing.py):
+what floats, which hanging lamp is in people's faces, and what stands in a wall. Run it after furnishing a room and
+before anybody looks at it in the game.
+
+Reads the mod's Spriggit text, the records' models, and the meshes from the game's own archives and the mod's folder.
+A mesh that another mod replaces in MO2 is not looked at. Only rooms (interior cells): outside, the ground isn't a mesh.
+Only reads. Exit codes: 0 nothing found, 1 something to look at, 2 refused.
+"""
+import math
+import os
+import re
+
+from .. import bsa, build, mo2sync, nif, records, standing, vanilla
+from . import find
+
+NAME = "measure"
+HELP = "measure a mod's rooms on the real meshes: what floats, hangs in people's faces or stands in a wall"
+MODEL = re.compile(r"^ +File: (.+\.nif)\s*$", re.IGNORECASE | re.MULTILINE)
+SKIP = re.compile(r"Marker|^FX|Trigger|^Critter", re.IGNORECASE)
+HIDDEN = 0x800 | 0x20       # record flags: starts disabled, deleted
+
+
+def add_arguments(p):
+    p.add_argument("mod", help="the mod's folder in the mods repo, such as main-quest")
+    p.add_argument("--cell", default="", help="only this room (a part of its editor ID)")
+    p.add_argument("--only", default="", metavar="WORDS", help="only things with this in their name")
+    p.add_argument("--limit", type=int, default=40, metavar="N", help="at most so many of each kind (default: 40)")
+
+
+def references(text: str) -> list:
+    """[(form, editor ID, base's form, (x, y, z), turns in degrees, scale)] of what stands in a cell's text."""
+    found = []
+    for ref in records._split(text)[1]:
+        form, base = records._value(ref[:8], "FormKey"), records._value(ref, "Base")
+        flags = records._value(ref, "MajorRecordFlagsRaw")
+        if not form or not base or (flags.isdigit() and int(flags) & HIDDEN):
+            continue
+        at = next((i for i, line in enumerate(ref) if line.strip().startswith("Placement:")), None)
+        block = ref[at + 1:records._block_end(ref, at)] if at is not None else []
+        place, turns = records._value(block, "Position"), records._value(block, "Rotation")
+        found.append((form, records._value(ref, "EditorID"), base,
+                      tuple(float(n) for n in place.split(",")) if place else (0.0,) * 3,
+                      tuple(math.degrees(float(n)) for n in turns.split(",")) if turns else (0.0,) * 3,
+                      float(records._value(ref, "Scale") or 1)))
+    return found
+
+
+class Meshes:
+    """Every mesh once, from the mod's own folder or else the game's archives."""
+    def __init__(self, data_dir: str, own: str):
+        self.own, self.kept, self.unread = own, {}, {}
+        self.where = {}
+        for archive in vanilla.archives(data_dir):
+            for entry in bsa.read_index(archive):
+                if entry.path.endswith(".nif"):
+                    self.where[entry.path] = archive, entry
+
+    def get(self, model: str):
+        path = model.strip().replace("/", "\\").lower()
+        path = path if path.startswith("meshes\\") else "meshes\\" + path
+        if path not in self.kept:
+            self.kept[path] = None
+            loose = os.path.join(self.own, *path.split("\\"))
+            try:
+                if os.path.isfile(loose):
+                    with open(loose, "rb") as f:
+                        data = f.read()
+                elif path in self.where:
+                    data = bsa.read_file(*self.where[path])
+                else:
+                    raise ValueError("not in the game's archives or the mod's folder")
+                self.kept[path] = standing.Mesh(nif.triangles(data))
+            except ValueError as e:
+                self.unread[path] = str(e)
+        return self.kept[path]
+
+
+def things_in(text: str, index, folders: dict, meshes: Meshes) -> list:
+    """The room's things that have a mesh, as standing.Thing."""
+    models, found = {}, []
+    for form, name, base, at, turns, scale in references(text):
+        if base not in models:
+            r = max(index.by_form(base), key=lambda r: records.load_rank(r.plugin), default=None)
+            model = MODEL.search("\n".join(records.text_of(folders[r.plugin], r))) if r and r.type != "ref" else None
+            models[base] = r.edid if r else base, model and model.group(1)
+        edid, model = models[base]
+        if not model or SKIP.search(edid) or "marker" in model.lower():
+            continue
+        mesh = meshes.get(model)
+        if mesh:
+            found.append(standing.Thing(form, name, edid, at, turns, scale, mesh))
+    return found
+
+
+def rooms(folder: str, part: str) -> list:
+    """[(editor ID, path)] of the plugin text's interior cells whose name has this in it."""
+    found = []
+    for top, _, names in os.walk(os.path.join(folder, "Cells")):
+        name = os.path.basename(top).split(" - ")[0]
+        if "RecordData.yaml" in names and part.lower() in name.lower():
+            found.append((name, os.path.join(top, "RecordData.yaml")))
+    return sorted(found)
+
+
+def _show(room: str, things: list, args) -> int:
+    found = [f for f in standing.check(things) if args.only.lower() in f"{f.thing.name} {f.thing.base}".lower()]
+    print(f"{room}: {len(things)} things measured, {len(found)} to look at")
+    for kind in dict.fromkeys(f.kind for f in found):
+        same = [f for f in found if f.kind == kind]
+        print(f"  {kind}: {len(same)}")
+        for f in same[:args.limit]:
+            t = f.thing
+            print(f"    {t.form[:6]} {t.name + ' = ' if t.name else ''}{t.base} at {', '.join(f'{c:.0f}' for c in t.at)}: {f.text}")
+        if len(same) > args.limit:
+            print(f"    ... and {len(same) - args.limit} more: --limit {len(same)}")
+    return len(found)
+
+
+def run(args, cfg) -> int:
+    index = None
+    try:
+        repo = mo2sync.mods_repo_here(cfg.mods_repo or "")
+        mod = os.path.join(repo, args.mod) if repo else ""
+        sources = records.sources_in(os.path.join(mod, "source", "spriggit"))
+        if not sources:
+            raise mo2sync.Refused(f"no plugin text of {args.mod} in the mods repo ({repo or 'not found'})")
+        if not cfg.game_dir:
+            raise mo2sync.Refused("the game's folder isn't known: py mpm.py setup finds it")
+        cells = [(name, path) for s in sources for name, path in rooms(s.folder, args.cell)]
+        if not cells:
+            raise mo2sync.Refused(f"{args.mod} has no room" + (f" with '{args.cell}' in its name" if args.cell else ""))
+        game = records.sources_in(os.path.join(build.builds_dir(cfg), "vanilla-reference", "spriggit"))
+        everything = game + find.mod_sources(repo)
+        index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}", flush=True))
+        index.refresh(everything)
+        folders = {s.plugin: s.folder for s in everything}
+        meshes, wrong = Meshes(os.path.join(cfg.game_dir, "Data"), os.path.join(mod, "mod")), 0
+        for name, path in cells:
+            with open(path, encoding="utf-8") as f:
+                wrong += _show(name, things_in(f.read(), index, folders, meshes), args)
+        for path, why in sorted(meshes.unread.items()):
+            print(f"  not measured: {path} ({why})")
+        return 1 if wrong else 0
+    except mo2sync.Refused as e:
+        print(f"Refused: {e}")
+        return 2
+    finally:
+        if index:
+            index.close()

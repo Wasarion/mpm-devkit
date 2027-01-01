@@ -698,7 +698,10 @@ class Choosing(Base):
                      "MPM_MODS_REPO isn't set to a clone of moth-priest-mods")
 class RealMainQuest(unittest.TestCase):
     def test_reads_the_main_quest(self):
-        text = os.path.join(REPO, "main-quest", "source", "spriggit", "Moth Priest - Main Quest.esp")
+        texts = os.path.join(REPO, "main-quest", "source", "spriggit")
+        plugin = [name for name in os.listdir(texts) if name.endswith(".esp")]     # not by its name: that changed once
+        self.assertEqual(len(plugin), 1, plugin)
+        text = os.path.join(texts, plugin[0])
         q = quest_doctor.read_quests(text, [os.path.join(REPO, "main-quest", "mod", "Source", "Scripts")])["MPM_MQ_Quest"]
         self.assertEqual(q.aliases[0].name, "Luna")
         dusk = next(s for s in q.scenes if s.edid == "MPM_MQ_DuskScene")

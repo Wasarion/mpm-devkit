@@ -699,8 +699,8 @@ class Choosing(Base):
 class RealMainQuest(unittest.TestCase):
     def test_reads_the_main_quest(self):
         texts = os.path.join(REPO, "main-quest", "source", "spriggit")
-        plugin = [name for name in os.listdir(texts) if name.endswith(".esp")]
-        self.assertEqual(len(plugin), 1)        # by its ending: the plugin got its real name on 1 Jan 2027
+        plugin = [name for name in os.listdir(texts) if name.endswith(".esp")]     # not by its name: that changed once
+        self.assertEqual(len(plugin), 1, plugin)
         text = os.path.join(texts, plugin[0])
         q = quest_doctor.read_quests(text, [os.path.join(REPO, "main-quest", "mod", "Source", "Scripts")])["MPM_MQ_Quest"]
         self.assertEqual(q.aliases[0].name, "Luna")

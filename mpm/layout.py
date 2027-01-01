@@ -1,6 +1,6 @@
 """A layout file: a ruin (or any interior) written down one piece per line, for `mpm layout`.
 
-    plugin Moth Priest - Main Quest.esp      # the plugin the pieces go in (one of ours)
+    plugin Moth Priest - The Last Dusk.esp      # the plugin the pieces go in (one of ours)
     cell MPM_KagrBthar01                     # the interior cell, by its editor ID
     prefix MPM_KB_                           # each piece's editor ID is this + its name
     budget 1200                              # the most records the layout may use (may be left out)

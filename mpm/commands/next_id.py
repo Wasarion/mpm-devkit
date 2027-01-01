@@ -5,7 +5,7 @@ it when it saves (to 0x350B in Main Quest B2, past the light range), so the next
 would be outside 0x800-0xFFF. release --check warns about it.
 
 A mod's name (main-quest), as pull and deploy take it, means its plugin in the repo, and so does the plugin's own name
-("Moth Priest - Main Quest.esp") from any folder. For the one in MO2 give the file.
+("Moth Priest - The Last Dusk.esp") from any folder. For the one in MO2 give the file.
 
 --free shows numbers that are free for new records (10, or N): for a record you write in the plugin's text. In a light
 plugin the gaps lower down count too, which the Creation Kit doesn't use. A number that is only in the text so far is taken.

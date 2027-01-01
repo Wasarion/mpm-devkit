@@ -2,7 +2,7 @@
 
 Drives the open Creation Kit with a short Python script, instead of clicking through pictures of the screen:
 
-    py mpm.py ck --start "Moth Priest - Main Quest.esp" --owner "G1 song"
+    py mpm.py ck --start "Moth Priest - The Last Dusk.esp" --owner "G1 song"
     py mpm.py ck - <<'END'
     quest("MPM_MQ_Quest"); tab("Quest Stages"); show(stages()); cancel()
     END

@@ -33,6 +33,19 @@ class Cli(unittest.TestCase):
                 cli.main(["nonsense"])
 
 
+class GitBashPaths(unittest.TestCase):
+    """Git Bash writes C:\\Mods as /c/Mods, and a command that got one looked for a folder H:\\c\\Mods."""
+
+    @unittest.skipUnless(os.name == "nt", "drives are Windows'")
+    def test_a_drive_is_written_as_windows_does(self):
+        self.assertEqual(cli.windows_paths(["next-id", "/c/Mods/[WIP] A/A.esp", "--out=/C/x", "/c"]),
+                         ["next-id", "C:/Mods/[WIP] A/A.esp", "--out=C:/x", "C:/"])
+
+    def test_what_isnt_a_drive_stays(self):
+        words = ["/home/me", "a/b/c", "--steps=/12/x", "//server/share", "C:/x", "/"]
+        self.assertEqual(cli.windows_paths(words), words)
+
+
 class StrangeLetters(unittest.TestCase):
     """`mpm find` crashed four times on a Japanese or Russian name: output that goes to another program (a Claude
     session, a file) is in Windows' old encoding, cp1252, which has no such letters."""

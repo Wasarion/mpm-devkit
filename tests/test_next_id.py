@@ -116,6 +116,29 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 2, text)
         self.assertIn(repo, text)
 
+    def test_the_plugins_own_name_works_from_any_folder(self):
+        """It was refused again and again: the name was looked for in the folder one stood in."""
+        repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        write(os.path.join(repo, "book", "mod", OURS), self.before)
+        cfg = config.Config(backups=self.backups, mods_repo=repo)
+        code, text = run_mpm(["next-id", OURS.upper()], cfg)
+        self.assertEqual(code, 0, text)
+        self.assertIn(os.path.join(repo, "book", "mod", OURS), text)
+        code, text = run_mpm(["next-id", "Elsewhere.esp"], cfg)
+        self.assertEqual((code, repo in text), (2, True), text)
+
+    def test_free_numbers(self):
+        repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        write(os.path.join(repo, "book", "mod", OURS), plugin(light=True, own_ids=(0x800, 0x801, 0x804), next_id=0x805))
+        write(os.path.join(repo, "book", "source", "spriggit", OURS, "Books", f"New - 000802_{OURS}.yaml"), f"FormKey: 000802:{OURS}\n")
+        cfg = config.Config(backups=self.backups, mods_repo=repo)
+        code, text = run_mpm(["next-id", "book", "--free", "3"], cfg)
+        self.assertEqual(code, 0, text)
+        self.assertIn("  000803 000805 000806\n", text)
+        self.assertEqual(run_mpm(["next-id", "book", "--free", "0"], cfg)[0], 2)
+        code, text = run_mpm(["next-id", "book", "--free", "5000"], cfg)
+        self.assertEqual((code, "The plugin has no more." in text), (1, True), text[-200:])
+
     def test_says_how_many_records_a_light_plugin_has_left(self):
         write(self.esp, plugin(light=True, own_ids=(0x000, 0x304), next_id=0x305, version=1.71))
         code, text = self.run_cli(self.esp)

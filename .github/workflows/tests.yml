@@ -34,7 +34,7 @@ jobs:
       - name: Unit tests
         env:
           MPM_MODS_REPO: mods
-        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+        run: python tests/all.py   # each test file in a Python of its own, on all cores
       - name: Check the real mods
         shell: bash   # the same loop on Windows (Git's bash)
         run: |

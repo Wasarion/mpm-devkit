@@ -241,14 +241,16 @@ Settings that differ from one PC to the next (where the game is, where your tool
 The kit's own tests, from the kit's folder (the same command GitHub runs for every pull request):
 
 ```
-py -W error::ResourceWarning -m unittest discover -s tests
+py tests/all.py                 # all of them, on all the processor's cores (about two minutes)
+py tests/all.py --changed       # while you work: only the test files for what changed since origin/main
+py tests/all.py live voice      # only the files with one of these in their name
 ```
 
-`-W error::ResourceWarning` turns a file left open into a failure. To include the checks against the real mods, set `MPM_MODS_REPO` to your clone of moth-priest-mods first (in PowerShell: `$env:MPM_MODS_REPO = "X:\Modding\Repos\moth-priest-mods"`). On GitHub they always run that way, followed by `release --check` on each mod, four times over: on Linux and on Windows, each with Python 3.12 (the oldest the kit supports) and 3.14. A few tests need Windows itself (how `mpm xedit` finds SSEEdit, for example): they run on the PC and in GitHub's Windows runs, and are skipped on Linux.
+Each test file runs in a Python of its own; only what failed is shown. Python's own command does the same one file after the other, and takes about ten minutes: `py -W error::ResourceWarning -m unittest discover -s tests`. A file left open counts as a failure in both. `--jobs 4` leaves the other cores free, while you play, say. To include the checks against the real mods, set `MPM_MODS_REPO` to your clone of moth-priest-mods first (in PowerShell: `$env:MPM_MODS_REPO = "X:\Modding\Repos\moth-priest-mods"`). On GitHub they always run that way, followed by `release --check` on each mod, four times over: on Linux and on Windows, each with Python 3.12 (the oldest the kit supports) and 3.14. A few tests need Windows itself (how `mpm xedit` finds SSEEdit, for example): they run on the PC and in GitHub's Windows runs, and are skipped on Linux.
 
 Shared pieces for the tests are in `tests/helpers.py`: fake plugins, scripts, textures, archives and repos, `git` for a test repo, and `run_mpm`, which runs a command as you would and gives back its exit code and what it printed.
 
-The tests should stay quick (under two minutes on the PC). The kit waits for the real game, xEdit and other sessions in many places, and a pretend one answers at once, so a test makes those waits short instead of sitting them out: it sets the module's value for that test (`mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.5)`), and the kit's own value doesn't change. `tests/helpers.py` has two helpers for it: `serve(server)` starts a pretend server that stops at once when the test ends, and `short_waits_for_a_pretend_game()` is for a test file that runs `mpm test` against a pretend game. To see the slowest tests, add `--durations 20` to the command above.
+The tests should stay quick (under two minutes on the PC). The kit waits for the real game, xEdit and other sessions in many places, and a pretend one answers at once, so a test makes those waits short instead of sitting them out: it sets the module's value for that test (`mock.patch.object(ingame, "SAVE_LOAD_SECONDS", 0.5)`), and the kit's own value doesn't change. `tests/helpers.py` has two helpers for it: `serve(server)` starts a pretend server that stops at once when the test ends, and `short_waits_for_a_pretend_game()` is for a test file that runs `mpm test` against a pretend game. To see the slowest tests, add `--durations 20` to Python's own command.
 
 ## Adding a command
 

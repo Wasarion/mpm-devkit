@@ -51,8 +51,7 @@ def run(args, cfg) -> int:
         if not has_tests(folder):
             raise mo2sync.Refused(f"{mod} has no script tests ({tests}). docs/commands.md shows how to write one.")
         scripts = os.path.join(folder, "mod", "Source", "Scripts")
-        passed, failed, said = papyrus_analyzer.test(cfg, scripts, tests, args.only)
-        useless = papyrus_analyzer.not_native(cfg, scripts, tests)
+        passed, failed, said, useless = papyrus_analyzer.test(cfg, scripts, tests, args.only)
     except (mo2sync.Refused, papyrus_analyzer.Refused) as e:
         print(f"Refused: {e}")
         return 2
@@ -62,8 +61,8 @@ def run(args, cfg) -> int:
     if failed or args.all:
         print(said.strip())
     for name, line, what in useless:
-        print(f"WARNING: {name}({line}): this mock does nothing: {what} isn't a native function. Look in its script which native "
-              "function it calls, and replace that one.")
+        print(f"WARNING: {name}({line}): this mock does nothing: {what}. Look in the game's script (or the one it extends) which "
+              "native function is called, and name that one.")
     print(f"{passed} passed, {failed} failed.")
     if not passed and not failed:
         print("No test ran: " + (f"no test's name contains \"{args.only}\"." if args.only else "put ; #[test] on the line above each test."))

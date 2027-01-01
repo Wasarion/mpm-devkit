@@ -281,7 +281,7 @@ They are left alone, unless you add `--prune` to `--apply`. Then they are moved 
 3. `compile` for each script that came in new or changed: the CK writes your user name, PC name and paths into a `.pex`, and this takes them out. Also for each script whose `.pex` is missing, still has those names in it, or is older than the `.psc` (after a compile that failed, or when the `.psc` was committed without its `.pex`). Not for a script whose `.pex` `mod.json` leaves out;
 4. `spriggit save`;
 5. `deploy`, so the compiled scripts are in MO2 too;
-6. the script tests ([`script-test`](#script-test)), when the mod has them, and `release --check`;
+6. the script tests ([`script-test`](#script-test)), when the mod has them and Papyrus Analyzer is set, and `release --check`;
 7. a list of the records that are new, changed or gone since the last commit. **The game's own records are listed apart**: each one should be a change we meant to make. The CK also rewrites records nobody touched on every save (regions in another order, noise in unused bits); those are only counted, so they don't hide the real changes.
 
 Each step is one line; a step that fails shows everything it said, and the rest isn't run. It's safe to run again. Nothing is committed.
@@ -1053,9 +1053,9 @@ EndFunction
 ```
 
 - `; #[test]` on the line above makes a function a test. Each one starts with a new, empty script.
-- `; #[mock(Quest.IsStageDone)]` makes the function below it answer instead of the game. Only the game's native functions can be replaced (the ones marked `native` in `Data\Source\Scripts`): `GetStageDone` calls the native `IsStageDone`, and `SetStage` calls `SetCurrentStageID`. A mock of a function that isn't native does nothing; `script-test` warns about it.
-- A function of the script itself (one that needs an alias, say, which a test can't make) can be replaced by writing it again in the test script.
-- `NewObject("Quest") as Quest` makes something to put in a property.
+- `; #[mock(Quest.IsStageDone)]` makes the function below it answer instead of the game. Only the game's native functions can be replaced (the ones marked `native` in `Data\Source\Scripts`): `GetStageDone` calls the native `IsStageDone`, and `SetStage` calls `SetCurrentStageID`. A mock of anything else does nothing, and `script-test` warns about it. Name the script that has the native function itself: `ObjectReference.GetCurrentLocation`, not `Actor.GetCurrentLocation`.
+- A function of the script itself can be replaced by writing it again in the test script.
+- `NewObject("Quest") as Quest` makes something to put in a property; `NewAlias("ReferenceAlias") as ReferenceAlias` makes an alias.
 - The checks: `AssertTrue`, `AssertFalse`, `AssertIntEq`, `AssertStringEq`, `AssertNone`, `AssertNotNone`, `AssertCalled("Message.Show", 1)`, `AssertNotCalled("Actor.Disable")` and more (its [readme](https://github.com/SARDONYX-sard/papyrus_analyzer#tests) has them all).
 - **A test also fails on every error the game would write in the Papyrus log**, such as a call on `None`.
 - A code example (```` ```papyrus ````) in a documentation comment of the mod's scripts runs as a test too.

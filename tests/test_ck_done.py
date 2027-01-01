@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, mo2live, mo2sync, papyrus, spriggit  # noqa: E402
+from mpm import config, mo2live, mo2sync, papyrus, papyrus_analyzer, spriggit  # noqa: E402
 from mpm.commands import ck_done  # noqa: E402
 from helpers import git, group, pex, plugin, record, run_mpm, subrecord, write  # noqa: E402
 from test_mo2sync import ESP, WIP, mo2, mods_repo, read, same_as_repo  # noqa: E402
@@ -30,7 +30,7 @@ class CkDone(unittest.TestCase):
         self.wip = self.mo2.mod_dir(WIP)
         self.calls = []
 
-    def run_it(self, *more, open_program=""):
+    def run_it(self, *more, open_program="", analyzer=""):
         def save(exe, mod_folder, force=False):
             self.calls.append("spriggit")
             os.remove(os.path.join(self.text, "Books", f"Old - 000801_{ESP}.yaml"))
@@ -44,7 +44,8 @@ class CkDone(unittest.TestCase):
             for path in made:
                 write(path, b"clean")
             return made
-        cfg = config.Config(mods_repo=self.repo, own_plugins=["*Test*"], spriggit=sys.executable, backups=os.path.join(self.repo, "..", "b"))
+        cfg = config.Config(mods_repo=self.repo, own_plugins=["*Test*"], spriggit=sys.executable, backups=os.path.join(self.repo, "..", "b"),
+                            papyrus_analyzer=analyzer)
         return run_mpm(["ck-done", "book", "--from", WIP, *more], cfg,
                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
                        mock.patch.object(mo2sync, "running", side_effect=lambda exe: exe.lower() == open_program),
@@ -105,6 +106,31 @@ class CkDone(unittest.TestCase):
         self.assertIn("line 7: no viable alternative", said)
         self.assertIn("Stopped at compile", said)
         self.assertNotIn("spriggit", self.calls)
+
+    def test_the_script_tests(self):
+        write(os.path.join(self.repo, "book", "source", "script-tests", "BookTests.psc"), "ScriptName BookTests extends Form")
+
+        def run_with(failed, useless):
+            with mock.patch.object(papyrus_analyzer, "test", return_value=(3, failed, "BookTests.Opens ... FAILED", useless)):
+                return self.run_it(analyzer="papyrus_analyzer.exe")
+        code, said = run_with(1, [])
+        self.assertEqual(code, 1, said)
+        self.assertIn("Stopped at script tests", said)
+        self.assertNotIn("a small thing", said)     # release --check didn't run
+
+    def test_the_script_tests_passed_or_were_skipped(self):
+        write(os.path.join(self.repo, "book", "source", "script-tests", "BookTests.psc"), "ScriptName BookTests extends Form")
+        with mock.patch.object(papyrus_analyzer, "test", return_value=(3, 0, "", [("BookTests.psc", 2, "no native")])):
+            code, said = self.run_it(analyzer="papyrus_analyzer.exe")
+        self.assertEqual(code, 0, said)
+        self.assertIn("script tests: done", said)
+        self.assertIn("WARNING: BookTests.psc(2): this mock does nothing", said)
+
+    def test_the_script_tests_without_the_program(self):
+        write(os.path.join(self.repo, "book", "source", "script-tests", "BookTests.psc"), "ScriptName BookTests extends Form")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("script tests: skipped", said)
 
     def test_forgotten_compacting_is_refused_with_what_to_do(self):
         write(os.path.join(self.wip, ESP), plugin(light=True, own_ids=(0x800, 0x5E82)))

@@ -40,7 +40,7 @@ from . import release as release_command
 from . import script_test
 
 NAME = "ck-done"
-HELP = "after saving in the Creation Kit: next-id, pull, compile, spriggit save, deploy and release --check, in one go"
+HELP = "after saving in the Creation Kit: next-id, pull, compile, spriggit save, deploy, the script tests and release --check, in one go"
 MOST = 40       # records shown in each list
 CK_OUTPUT = "ck_output"     # the MO2 mod the CK writes its compiled fragments and FaceGen into
 FRAGMENT = re.compile(r"^(TIF|QF|SF|PF|PRKF|SCEN)_\w+$", re.I)    # the names the CK gives its fragment scripts
@@ -354,7 +354,10 @@ def run(args, cfg) -> int:
         _step("spriggit save", spriggit, cfg, action="save", mod=folder, force=True)
         say_backups(_step("deploy", deploy, cfg, mod=folder, to=source, apply=True, force=True, force_plugin=False, prune=False))
         if script_test.has_tests(folder) and cfg.papyrus_analyzer:
-            _step("script tests", script_test, cfg, mod=folder, only="", all=False)
+            said = _step("script tests", script_test, cfg, mod=folder, only="", all=False)
+            print("".join(f"    {line}\n" for line in said.splitlines() if "WARNING" in line), end="")
+        elif script_test.has_tests(folder):
+            print("  script tests: skipped, Papyrus Analyzer isn't set (see mpm doctor)")
         check = _step("release --check", release_command, cfg, mod=folder, check=True, version=None, out=None, force=False)
     except Stopped as e:
         print(f"Stopped at {e}. Fix that, then run it again: the steps before it are done and do no harm twice.")

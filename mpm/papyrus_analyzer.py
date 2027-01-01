@@ -129,40 +129,9 @@ def _with_lines(said: str, scripts: dict) -> str:
     return NOT_COMPILED.sub(plain, said)
 
 
-def not_native(cfg, folder: str, tests: str) -> list:
-    """(test script, line, Script.Function) of each mock that does nothing: only the game's native functions can be replaced,
-    and the program says nothing about another. IsInLocation, say, is an ordinary function that calls GetCurrentLocation."""
-    places, kept, found = [folder, *(p for p in cfg.papyrus_imports if p), papyrus.game_sources(cfg)], {}, []
-
-    def ordinary(script: str, function: str) -> bool:
-        """Is this function of the script, or of one it extends, not native? (One nobody has: not our question.)"""
-        for _ in range(20):
-            if script not in kept:
-                path = next((p for d in places if os.path.isfile(p := os.path.join(d, script + ".psc"))), "")
-                kept[script] = ""
-                if path:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        kept[script] = f.read()
-            m = re.search(rf"^[ \t]*(?:[\w\[\]]+[ \t]+)?Function[ \t]+{re.escape(function)}[ \t]*\([^)]*\)([^\r\n;]*)", kept[script], re.I | re.M)
-            if m:
-                return not re.search(r"\bnative\b", m.group(1), re.I)
-            parent = re.search(r"^[ \t]*ScriptName[ \t]+\w+[ \t]+extends[ \t]+(\w+)", kept[script], re.I | re.M)
-            if not parent:
-                return False
-            script = parent.group(1)
-        return False
-    for name in sorted(os.listdir(tests)):
-        if name.lower().endswith(".psc"):
-            with open(os.path.join(tests, name), encoding="utf-8", errors="replace") as f:
-                for number, line in enumerate(f, 1):
-                    m = re.match(r"\s*;\s*#\[mock\((\w+)\.(\w+)\)\]", line)
-                    if m and ordinary(*m.groups()):
-                        found.append((name, number, f"{m.group(1)}.{m.group(2)}"))
-    return found
-
-
 def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
-    """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts)"""
+    """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts, [(test script, line,
+    what is wrong)] of each mock that does nothing: its test says nothing about those, its lint does)"""
     if only.startswith("-"):
         raise Refused(f"--only \"{only}\": a part of a test's name doesn't begin with -")
     exe, work = program(cfg), tempfile.mkdtemp(prefix="mpm-analyzer-")
@@ -176,14 +145,18 @@ def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
             raise Failed("No test ran: the mod's own scripts don't compile.\n"
                          + "\n".join(f"{ours.get(script.lower() + '.psc', script)}({line}): {what}" for script, line, what in broken))
         said = _run([exe, "test", *([only] if only else [])], work)
+        looked = _run([exe, "lint", TESTS], work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result = RAN.findall(said)
     if not result:
         raise Failed(f"Papyrus Analyzer didn't say how the tests went. It said:\n{said.strip()[-3000:]}")
 
+    useless = [(_name(m.group(1)) + ".psc", int(m.group(2)), m.group(6)) for m in map(LINE.match, looked.splitlines())
+               if m and m.group(5) == "invalid-mock"]
+
     def real(m):
         return (ours if m.group(1) == SCRIPTS else theirs).get(m.group(2).lower()) or m.group(0)
     for start in {work, os.path.realpath(work)}:
         said = re.sub(re.escape(start) + rf"[\\/]({SCRIPTS}|{TESTS})[\\/]([^\\/()]+\.psc)", real, said, flags=re.I)
-    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), _with_lines(said, {**ours, **theirs})
+    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), _with_lines(said, {**ours, **theirs}), useless

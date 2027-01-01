@@ -209,7 +209,7 @@ class TextDone(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn("script tests: skipped", said)
         self.edit("c\n")
-        with mock.patch.object(papyrus_analyzer, "test", return_value=(3, 1, "BookTests.Opens ... FAILED")):
+        with mock.patch.object(papyrus_analyzer, "test", return_value=(3, 1, "BookTests.Opens ... FAILED", [])):
             code, said = self.run_it(analyzer="papyrus_analyzer.exe")
         self.assertEqual(code, 1, said)
         self.assertIn("script tests: FOUND PROBLEMS", said)

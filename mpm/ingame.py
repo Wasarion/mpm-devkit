@@ -330,6 +330,7 @@ class DevBench:
     busy: why the last test ended, when the game was too busy to go on with it (run_test).
     did: how many saves were loaded and steps done in this run's tests (run_test).
     switched: the console's switches a failed test may have left the other way (switches_as_usual).
+    off: what the tests switched off in the world and not on again (remember_what_is_off).
     again: how many seconds a call that only reads is asked again while DevBench answers 504 (default
     LOOK_AGAIN; 0 for a client that asks again by itself, or must be quick)."""
 
@@ -339,6 +340,7 @@ class DevBench:
         self.gone = self.busy = ""
         self.did = 0
         self.switched = set()
+        self.off = set()
 
     def _ask(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -2019,11 +2021,65 @@ def switches_as_usual(db: DevBench, own=()) -> None:
 
 def switches_at_the_end(db: DevBench) -> None:
     """After a run's last test: the same for what it left behind when it failed. Never ends the run."""
-    if db.switched and not db.gone and not db.busy:
+    if (db.switched or db.off) and not db.gone and not db.busy:
         try:
             switches_as_usual(db)
+            switch_on_again(db)
         except (Failed, Busy) as e:
-            print(f"  note: couldn't put {', '.join(sorted(db.switched))} back as in normal play ({e})")
+            print(f"  note: couldn't put {', '.join(sorted(db.switched | db.off))} back as in normal play ({e})")
+
+
+def turned_off_or_on(tool: str, options: dict) -> list:
+    """[(what, is it switched off?)] of each thing in the world that this call switches off or on: "X.disable" in the console, or
+    Papyrus's Disable. What: an editor ID, or a number as 0x0010716E."""
+    found = []
+    if tool == "papyrus" and options.get("action") == "call":
+        name, form = str(options.get("function")).lower(), options.get("self")
+        form = form.get("form") if isinstance(form, dict) else None
+        if name in ("disable", "disablenowait", "enable", "enablenowait") and isinstance(form, str):
+            found.append((form, name.startswith("disable")))
+    elif tool == "console" and isinstance(options.get("command"), str):
+        for part in options["command"].split(";"):
+            m = re.fullmatch(r'\s*"?(\w+)"?\.(disable|enable)(?:\s+\d+)?\s*', part, re.I)
+            if m:
+                found.append((m.group(1), m.group(2).lower() == "disable"))
+    return [("0x" + what.upper() if re.fullmatch(r"[0-9A-Fa-f]{8}", what) else what, off) for what, off in found]
+
+
+def _is_off(db: DevBench, what: str):
+    """Is this thing in the world switched off? None when the game couldn't say."""
+    try:
+        said = db.tool("papyrus", {"action": "call", "script": "ObjectReference", "function": "IsDisabled", "self": {"form": what}})
+    except Gone:
+        raise
+    except Failed:
+        return None
+    return said["returned"] if isinstance(said.get("returned"), bool) else None
+
+
+def remember_what_is_off(db: DevBench, tool: str, options: dict) -> None:
+    """Before a step: notes in db.off what it switches off and was on till now, and forgets what it switches on again."""
+    for what, off in turned_off_or_on(tool, options):
+        if not off:
+            db.off.discard(what)
+        elif what not in db.off and _is_off(db, what) is False:
+            db.off.add(what)
+
+
+def switch_on_again(db: DevBench) -> None:
+    """What the test before switched off and didn't switch on again. The game keeps that through a load (1 Jan 2027: a test had
+    switched Jodanya off, and in the next two she never came to her door; each of the two passed in a game of its own). Before the
+    next save is loaded, so that the save has the last word."""
+    for what in sorted(db.off):
+        try:
+            db.tool("console", {"command": f'"{what[2:]}".enable' if what.startswith("0x") else f"{what}.enable", "capture": True})
+            if _is_off(db, what):
+                print(f"  note: {what} is still switched off from an earlier test")
+            db.off.discard(what)
+        except Gone:
+            raise
+        except (Failed, Busy) as e:
+            print(f"  note: couldn't switch {what} on again after an earlier test ({e})")
 
 
 PLAYER = "0x14"
@@ -2194,11 +2250,13 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
         return False
     db.busy = ""
     db.switched = getattr(db, "switched", set())        # from the test before
+    db.off = getattr(db, "off", set())
     forms = {}
     listener = None
     snapshots = {}      # the test's "snapshot" steps, by name
     watch = Watch(db)   # the player dying, or the game loading an older autosave, stops the test
     try:
+        switch_on_again(db)
         if test.get("save"):
             record.step(f"load the test save {test['save']}")
             shown = load_save(db, test["save"])
@@ -2280,6 +2338,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 answer = {"loaded": options["name"]}
                 watch.start()
             else:
+                remember_what_is_off(db, step["tool"], options)
                 answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:

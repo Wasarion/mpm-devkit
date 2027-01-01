@@ -723,6 +723,65 @@ class Tests(InGame):
                 ingame.switches_at_the_end(db)
                 self.assertIn(str(trouble), said.getvalue())
 
+    def world(self, *off):
+        """A pretend world: console and Papyrus switch things off and on, and can say so. off: what is off from the start."""
+        state = set(off)
+
+        def switch(what, name):
+            (state.add if name.startswith("disable") else state.discard)(what.lower())
+
+        def console(body):
+            what, _, name = str(body["command"]).lower().replace('"', "").rpartition(".")
+            switch(what, name)
+            return 200, {"completed": True, "lines": []}
+
+        def papyrus(body):
+            what = str((body.get("self") or {}).get("form")).lower().removeprefix("0x")
+            if body["function"] == "IsDisabled":
+                return 200, {"called": True, "returned": what in state}
+            switch(what, body["function"].lower())
+            return 200, {"called": True, "returned": None}
+        self.fake.answers.update(console=console, papyrus=papyrus)
+        return state
+
+    def test_what_a_test_switched_off_is_on_again_for_the_next(self):
+        # 1 Jan 2027: a test switched Jodanya off, and in the next two she never came to her door. A load doesn't put it back.
+        seen = []
+        for off in ({"tool": "console", "args": {"command": "Jodanya.disable"}}, {"tool": "console", "args": {"command": '"0010716E".disable'}},
+                    {"tool": "papyrus", "args": {"action": "call", "script": "ObjectReference", "function": "Disable", "self": {"form": "Jodanya"}}}):
+            with self.subTest(step=off):
+                state = self.world()
+                self.fake.answers["inspect"] = lambda body, state=state: (
+                    (200, self.fake.state) if body.get("kind") == "state" else
+                    (body.get("radius") == 77 and seen.append(set(state)), (200, {"count": 2, "refs": []}))[1])
+                seen.clear()
+                look = {"tool": "inspect", "args": {"kind": "refs", "radius": 77}}      # 77: the test's own look, not the kit's
+                self.recipe([{"name": "first", "steps": [off, look]}, {"name": "second", "steps": [look]}])
+                code, text = self.run_cli("moth")
+                self.assertEqual(code, 0, text)
+                self.assertEqual([len(s) for s in seen], [1, 0], text)
+
+    def test_what_the_last_test_switched_off_is_on_again_too(self):
+        state = self.world()
+        self.recipe([{"name": "only", "steps": [{"tool": "console", "args": {"command": "Jodanya.disable"}}]}])
+        code, text = self.run_cli("moth")
+        self.assertEqual((code, state), (0, set()), text)
+
+    def test_what_was_off_before_stays_off(self):
+        state = self.world("lurker")
+        off = [{"tool": "console", "args": {"command": "Lurker.disable"}}]
+        self.recipe([{"name": "first", "steps": off}, {"name": "second", "steps": off}])
+        code, text = self.run_cli("moth")
+        self.assertEqual((code, state), (0, {"lurker"}), text)
+
+    def test_what_switches_something_off(self):
+        def of(command):
+            return ingame.turned_off_or_on("console", {"command": command})
+        self.assertEqual(of('Luna.disable; "000844b7".Enable'), [("Luna", True), ("0x000844B7", False)])
+        for other in ("player.moveto Luna.x", "set disable to 1", "Luna.disableplayercontrols", "disable"):
+            self.assertEqual(of(other), [], other)
+        self.assertEqual(ingame.turned_off_or_on("papyrus", {"action": "call", "function": "Disable", "self": "selected"}), [])
+
     def test_only_switches_the_failed_test_really_sent_are_looked_at(self):
         self.switches()
         fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}

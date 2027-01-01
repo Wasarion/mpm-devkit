@@ -1652,7 +1652,8 @@ def started_again(db: DevBench) -> None:
     """The game was started again in the middle of a run (game.ForTests.restart): the run goes on with it.
     When it doesn't answer after all, db.gone says so, as after a crash."""
     db.gone = db.busy = ""
-    db.switched.clear()         # a new game: every switch is as usual
+    db.switched.clear()         # a new game: every switch is as usual, and nothing is switched off
+    db.off.clear()
     try:
         _first_state(db)
         _stay_active(db)
@@ -2057,28 +2058,49 @@ def _is_off(db: DevBench, what: str):
     return said["returned"] if isinstance(said.get("returned"), bool) else None
 
 
-def remember_what_is_off(db: DevBench, tool: str, options: dict) -> None:
-    """Before a step: notes in db.off what it switches off and was on till now, and forgets what it switches on again."""
+def on_at_the_start(db: DevBench, steps: list) -> dict:
+    """{what: was it on?} of everything these steps switch off, as the test starts (its save is loaded). Looked at now and not
+    just before the step: what the quest itself switches on during the test isn't the kit's to switch on again."""
+    found = {}
+    for step in steps:
+        for what, off in turned_off_or_on(step.get("tool"), step.get("args") or {}):
+            if off and what not in found and "{" not in what:
+                is_off = _is_off(db, what)
+                found[what] = is_off is False
+                if is_off is None:
+                    print(f"  note: couldn't tell whether {what} is switched on, so it isn't switched on again after this test")
+    return found
+
+
+def remember_what_is_off(db: DevBench, tool: str, options: dict, at_start: dict) -> None:
+    """Before a step: notes in db.off what it switches off, if that was on as the test started, and forgets what it switches on again.
+    What the test only found on its way (a quest alias) is looked at now."""
     for what, off in turned_off_or_on(tool, options):
         if not off:
             db.off.discard(what)
-        elif what not in db.off and _is_off(db, what) is False:
+        elif what not in db.off and (at_start[what] if what in at_start else _is_off(db, what) is False):
             db.off.add(what)
 
 
 def switch_on_again(db: DevBench) -> None:
     """What the test before switched off and didn't switch on again. The game keeps that through a load (1 Jan 2027: a test had
     switched Jodanya off, and in the next two she never came to her door; each of the two passed in a game of its own). Before the
-    next save is loaded, so that the save has the last word."""
+    next save is loaded, so that the save has the last word. What didn't work stays in db.off, for the next try."""
     for what in sorted(db.off):
         try:
             db.tool("console", {"command": f'"{what[2:]}".enable' if what.startswith("0x") else f"{what}.enable", "capture": True})
-            if _is_off(db, what):
-                print(f"  note: {what} is still switched off from an earlier test")
-            db.off.discard(what)
+            if _is_off(db, what) is False:
+                db.off.discard(what)
+            else:
+                print(f"  note: {what} may still be switched off from an earlier test")
+        except Busy as e:
+            if e.frozen:
+                raise
+            print(f"  note: couldn't switch {', '.join(sorted(db.off))} on again yet ({e})")
+            return                  # the others would wait just as long
         except Gone:
             raise
-        except (Failed, Busy) as e:
+        except Failed as e:
             print(f"  note: couldn't switch {what} on again after an earlier test ({e})")
 
 
@@ -2263,7 +2285,10 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
             print(f"  0. {shown}")
             record.ok(shown)
             db.did = getattr(db, "did", 0) + 1
+            if db.off:
+                switch_on_again(db)         # what the busy game didn't take before the load
         switches_as_usual(db, switches_used(test["steps"]))     # its own tgm must switch god mode on, not off
+        at_start = on_at_the_start(db, test["steps"])
         watch.start()
         if fixed:
             record.step("find " + ", ".join(fixed))
@@ -2338,7 +2363,7 @@ def run_test(db: DevBench, test: dict, out_dir: str, shots: str, record=None, do
                 answer = {"loaded": options["name"]}
                 watch.start()
             else:
-                remember_what_is_off(db, step["tool"], options)
+                remember_what_is_off(db, step["tool"], options, at_start)
                 answer, note = _call(db, step["tool"], options, lambda: _stop_if_died(watch))
             why = watch.clock_was_set() if clock else ""
             if why:

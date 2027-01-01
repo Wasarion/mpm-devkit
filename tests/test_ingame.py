@@ -774,6 +774,51 @@ class Tests(InGame):
         code, text = self.run_cli("moth")
         self.assertEqual((code, state), (0, {"lurker"}), text)
 
+    def test_what_the_quest_switched_on_itself_isnt_switched_on_again(self):
+        # Hermaeus Mora is off until the quest calls him; the test switches him off while he is there.
+        state = self.world("mora")
+        step = {"tool": "console", "args": {"command": "Mora.disable"}}
+        db = ingame.DevBench(self.fake.url)
+        at_start = ingame.on_at_the_start(db, [step])
+        state.clear()           # the quest
+        ingame.remember_what_is_off(db, step["tool"], step["args"], at_start)
+        self.assertEqual(db.off, set())
+
+    def test_a_failed_test_leaves_nothing_switched_off(self):
+        state = self.world()
+        fails = {"tool": "inspect", "args": {"kind": "refs"}, "expect": {"count": 99}}
+        self.recipe([{"name": "fails", "steps": [{"tool": "console", "args": {"command": "Jodanya.disable"}}, fails]}, BOOK])
+        code, text = self.run_cli("moth")
+        self.assertEqual((code, state), (1, set()), text)
+
+    def test_a_busy_game_is_asked_once_and_the_rest_waits_for_the_next_try(self):
+        db = ingame.DevBench("http://127.0.0.1:9")
+        db.off |= {"Jodanya", "Luna"}
+        with mock.patch.object(db, "tool", side_effect=ingame.Busy("a message box is open")) as tool, \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            ingame.switch_on_again(db)
+        self.assertEqual((tool.call_count, db.off), (1, {"Jodanya", "Luna"}))
+        self.assertIn("a message box is open", said.getvalue())
+        frozen = ingame.Busy("its frames stand still")
+        frozen.frozen = True
+        with mock.patch.object(db, "tool", side_effect=frozen), self.assertRaises(ingame.Busy):
+            ingame.switch_on_again(db)
+
+    def test_what_stays_off_is_tried_again(self):
+        db = ingame.DevBench("http://127.0.0.1:9")
+        db.off.add("Jodanya")
+        with mock.patch.object(db, "tool", return_value={"returned": True}), contextlib.redirect_stdout(io.StringIO()) as said:
+            ingame.switch_on_again(db)
+        self.assertEqual(db.off, {"Jodanya"})
+        self.assertIn("may still be switched off", said.getvalue())
+
+    def test_a_game_started_again_has_nothing_switched_off(self):
+        db = ingame.DevBench(self.fake.url)
+        db.off.add("Jodanya")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ingame.started_again(db)
+        self.assertEqual(db.off, set())
+
     def test_what_switches_something_off(self):
         def of(command):
             return ingame.turned_off_or_on("console", {"command": command})

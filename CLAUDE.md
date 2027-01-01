@@ -8,8 +8,9 @@ The MPM dev kit is Wasarion's (Mercury71, SilentSilo45 on Nexus) set of command-
 - One topic per PR. The PR body explains in plain words what changed, why, and how it was tested, and says what was *not* tested live on the PC.
 - Run the tests before pushing and report the result in the PR:
   ```
-  python -W error::ResourceWarning -m unittest discover -s tests
+  python tests/all.py
   ```
+  (`--changed` runs only the test files for what you changed, for while you work.)
   With `MPM_MODS_REPO` pointing at a clone of moth-priest-mods, the checks against the real mods run too (GitHub's test run always does this).
 - **Every PR gets one independent review before it is opened**, because a session that checks its own work tends to find what it expects. In this order:
   1. Run the tests (the command above) and commit.

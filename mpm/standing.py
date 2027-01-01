@@ -50,24 +50,30 @@ class Mesh:
     def _over(self, x: float, y: float) -> list:
         if self._squares is None:
             self._squares = {}
-            for t in self.triangles:
-                xs, ys = [p[0] for p in t], [p[1] for p in t]
-                for i in range(math.floor(min(xs) / SQUARE), math.floor(max(xs) / SQUARE) + 1):
-                    for j in range(math.floor(min(ys) / SQUARE), math.floor(max(ys) / SQUARE) + 1):
-                        self._squares.setdefault((i, j), []).append(t)
+            for a, b, c in self.triangles:
+                d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                if abs(d) < 1e-6:       # seen from above it is a line
+                    continue
+                low, high = ((f(a[0], b[0], c[0]), f(a[1], b[1], c[1])) for f in (min, max))
+                near = (low[0] - 0.2, high[0] + 0.2, low[1] - 0.2, high[1] + 0.2, a, b, c, d)
+                for square in _squares(low, high):
+                    self._squares.setdefault(square, []).append(near)
         return self._squares.get((math.floor(x / SQUARE), math.floor(y / SQUARE)), [])
 
     def heights(self, x: float, y: float) -> list:
         """The height of every surface over (or under) this point."""
+        return [h for h, _ in self.surfaces(x, y)]
+
+    def surfaces(self, x: float, y: float) -> list:
+        """[(height, does its front look up?)] of every surface over (or under) this point."""
         found = []
-        for a, b, c in self._over(x, y):
-            d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
-            if abs(d) < 1e-6:
+        for x0, x1, y0, y1, a, b, c, d in self._over(x, y):
+            if x < x0 or x > x1 or y < y0 or y > y1:
                 continue
             u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d
             v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d
             if u >= -1e-4 and v >= -1e-4 and u + v <= 1.0001:
-                found.append(u * a[2] + v * b[2] + (1 - u - v) * c[2])
+                found.append((u * a[2] + v * b[2] + (1 - u - v) * c[2], d > 0))
         return found
 
 
@@ -77,7 +83,7 @@ class Placed:
         self.thing, self.scale = thing, thing.scale or 1.0
         self.matrix = layout_furnish._matrix(thing.turns)
         self.upright = all(abs((t + 180) % 360 - 180) < TILTED for t in thing.turns[:2])
-        mesh = thing.mesh
+        mesh, self._walls = thing.mesh, None
         if self.upright:        # its grid may stay as it is: up is up
             corners = [(x, y, z) for x in (mesh.low[0], mesh.high[0]) for y in (mesh.low[1], mesh.high[1])
                        for z in (mesh.low[2], mesh.high[2])]
@@ -94,7 +100,8 @@ class Placed:
         self.shell = bool(SHELL.match(name)) or sum(self.high[i] - self.low[i] > 250 for i in range(3)) >= 2
 
     def put(self, p: tuple) -> tuple:
-        return tuple(self.scale * sum(row[k] * p[k] for k in range(3)) + at for row, at in zip(self.matrix, self.thing.at))
+        x, y, z = p
+        return tuple(self.scale * (a * x + b * y + c * z) + at for (a, b, c), at in zip(self.matrix, self.thing.at))
 
     @property
     def points(self) -> list:
@@ -106,24 +113,48 @@ class Placed:
         return self.low[0] <= x <= self.high[0] and self.low[1] <= y <= self.high[1]
 
     def heights(self, x: float, y: float) -> list:
+        return [h for h, _ in self.surfaces(x, y)]
+
+    def surfaces(self, x: float, y: float) -> list:
+        """As Mesh.surfaces, where the thing stands."""
         if not self.upright:
-            return self._own.heights(x, y)
+            return self._own.surfaces(x, y)
         dx, dy = (x - self.thing.at[0]) / self.scale, (y - self.thing.at[1]) / self.scale
         m = self.matrix         # the way back: the matrix turned over
-        return [self.scale * h + self.thing.at[2]
-                for h in self._own.heights(m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy)]
+        return [(self.scale * h + self.thing.at[2], up)
+                for h, up in self._own.surfaces(m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy)]
+
+    def _steep(self) -> dict:
+        """{square: [(its box's low, high, triangle)]} of its steep triangles, where they stand. Made once: a room asks for the
+        same walls round every thing in it."""
+        if self._walls is None:
+            self._walls = {}
+            placed = {p: self.put(p) for p in self.thing.mesh.points} if self.upright else None
+            for t in self._own.triangles:       # already in place when the thing is tilted
+                t = tuple(placed[p] for p in t) if placed else t
+                n = _cross(_minus(t[1], t[0]), _minus(t[2], t[0]))
+                if abs(n[2]) >= 0.5 * math.sqrt(_dot(n, n)):
+                    continue
+                low, high = (tuple(f(t[0][i], t[1][i], t[2][i]) for i in range(3)) for f in (min, max))
+                for square in _squares(low, high):
+                    self._walls.setdefault(square, []).append((low, high, t))
+        return self._walls
 
     def walls(self, low: tuple, high: tuple) -> list:
         """Its steep triangles that come inside this box."""
-        found = []
-        for t in self._own.triangles:       # already in place when the thing is tilted
-            t = tuple(self.put(p) for p in t) if self.upright else t
-            if any(max(p[i] for p in t) < low[i] or min(p[i] for p in t) > high[i] for i in range(3)):
-                continue
-            n = _cross(_minus(t[1], t[0]), _minus(t[2], t[0]))
-            if abs(n[2]) < 0.5 * math.sqrt(sum(c * c for c in n)):
-                found.append(t)
-        return found
+        steep, found = self._steep(), {}
+        for square in _squares(tuple(map(max, low, self.low)), tuple(map(min, high, self.high))):
+            for begins, ends, t in steep.get(square, ()):
+                if (begins[0] <= high[0] and ends[0] >= low[0] and begins[1] <= high[1] and ends[1] >= low[1]
+                        and begins[2] <= high[2] and ends[2] >= low[2]):
+                    found[t] = None
+        return list(found)
+
+
+def _squares(low: tuple, high: tuple):
+    """The squares of the ground this box lies over."""
+    return ((i, j) for i in range(math.floor(low[0] / SQUARE), math.floor(high[0] / SQUARE) + 1)
+            for j in range(math.floor(low[1] / SQUARE), math.floor(high[1] / SQUARE) + 1))
 
 
 def _minus(a, b):
@@ -212,7 +243,7 @@ def inside(me: Placed, shell: list) -> bool:
     """Is the whole thing inside a pillar or behind a wall? A surface has a front only. Looking level all round from
     the thing's middle, somebody in the room sees fronts, and somebody inside a pillar sees backs."""
     a = tuple((p + q) / 2 for p, q in zip(me.low, me.high))
-    low, high = tuple(c - SEES for c in a), tuple(c + SEES for c in a)
+    low, high = (a[0] - SEES, a[1] - SEES, a[2]), (a[0] + SEES, a[1] + SEES, a[2])      # level: only what is at that height
     walls = [t for o in shell if o is not me and all(o.low[i] <= high[i] and o.high[i] >= low[i] for i in range(3))
              for t in o.walls(low, high)]
     backs = seen = 0

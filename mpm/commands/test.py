@@ -1,4 +1,4 @@
-"""mpm test <mod> [--test NAME] [--match TEXT] [--list] [--no-doctor] [--start-game] [--owner NAME]
+"""mpm test <mod> [--test NAME] [--match TEXT] [--changed [COMMIT]] [--few] [--list] [--no-doctor] [--start-game] [--owner NAME]
 mpm test --restore [--force]
 
 Runs a mod's tests (the "tests" in its mod.json) in the running game, through DevBench, and
@@ -14,6 +14,8 @@ outranks 2 and 3), 2 refused (also: the game isn't running, or another session h
 game was busy (loading, paused, a menu open, a kill move: see mpm/gate.py): that alone stopped every test,
 before a single step was done, so wait and run it again. A game that is busy later fails the test it stops, and the next test that loads a save
 of its own goes on.
+--changed: only the tests that have to do with what changed in the repo since origin/main (or COMMIT), with the reason for
+each (mpm/touched.py); --few: only as many of them as it takes to have each changed thing in one test.
 --start-game: when the game isn't running, the kit starts it first (through the open MO2, with the
 lock) and quits it when the run ends, however it ends (a frozen one too); the exit code stays the run's own.
 When that game crashes or freezes in the middle, it is started again, twice at most in a run, and the tests
@@ -25,7 +27,7 @@ import os
 import time
 
 from .. import (build, doctor_on_failure, game, gate, ingame, mo2live, mo2sync, papyrus_log, sheets, testfiles,
-                testrun)
+                testrun, touched)
 
 NAME = "test"
 HELP = "run a mod's tests (in its mod.json) in the running game, through DevBench"
@@ -36,6 +38,10 @@ def add_arguments(p):
     p.add_argument("--test", action="append", metavar="NAME", help="only this test (can be given more than once)")
     p.add_argument("--match", action="append", metavar="TEXT",
                    help="only the tests with this in their name, in any case, like \"(H4)\" (can be given more than once)")
+    p.add_argument("--changed", nargs="?", const="origin/main", metavar="COMMIT",
+                   help="only the tests that have to do with what changed since COMMIT (default: origin/main)")
+    p.add_argument("--few", action="store_true",
+                   help="with --changed: only as many as it takes to have each changed thing in one test")
     p.add_argument("--list", action="store_true", help="only list the tests (the game needn't run)")
     p.add_argument("--no-doctor", action="store_true",
                    help="don't ask the quest doctor when a test fails (it only reads, and takes a few seconds)")
@@ -84,8 +90,26 @@ def run(args, cfg) -> int:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
         tests = ingame.load_tests(folder)
-        chosen = pick(tests, args.test or [], args.match or [], mod)
-        if args.match:
+        if args.few and not args.changed:
+            raise ingame.Refused("--few goes with --changed")
+        if args.changed:
+            choice = touched.for_mod(repo, mod, tests, args.changed)
+            all_of_them = len(choice.tests)
+            if args.few:
+                choice = touched.few(choice, tests)
+            names = {*choice.tests, *(t["name"] for t in (pick(tests, args.test or [], args.match or [], mod)
+                                                          if args.test or args.match else []))}
+            chosen = [t for t in tests if t["name"] in names]
+            print(f"Changed since {args.changed}: {all_of_them} of the mod's {len(tests)} tests have to do with it"
+                  + (f", and {len(choice.tests)} of them are enough to have each changed thing in one" if args.few else "")
+                  + (":" if choice.tests else "."))
+            print("\n".join(touched.describe(choice)))
+            if not chosen:
+                print("Nothing to run.")
+                return 0
+        else:
+            chosen = pick(tests, args.test or [], args.match or [], mod)
+        if args.match and not args.changed:
             print(f"{len(chosen)} of the mod's {len(tests)} tests picked.")
         if args.list:
             print(f"{mod}: {len(chosen)} test(s)")

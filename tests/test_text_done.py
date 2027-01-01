@@ -1,4 +1,5 @@
 """mpm text-done: everything after editing a plugin's text, in one go."""
+import json
 import os
 import shutil
 import sys
@@ -83,6 +84,18 @@ class TextDone(unittest.TestCase):
         self.assertIn("2 new record(s)", said)
         self.assertIn(f"changed  Books/Old - 000801_{ESP}", said)
         self.assertNotIn("no stage 20", said)       # a check that finds nothing is one line
+
+    def test_it_ends_with_the_tests_in_the_game_to_run(self):
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        write(os.path.join(self.repo, "book", "mod.json"), json.dumps({"tests": [
+            {"name": "the book", "steps": [{"activate": "MPM_OldBook"}]}, {"name": "the lamp", "steps": [{"activate": "MPM_Lamp"}]}]}))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "tests")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.edit(f"FormKey: 000801:{ESP}\nEditorID: MPM_OldBook\n")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 of 2 have to do with what changed since origin/main, and 1 are enough: py mpm.py test book --changed --few", said)
 
     def test_a_second_run_without_a_commit_works_too(self):
         self.edit()

@@ -703,12 +703,16 @@ py mpm.py test duskwing-moth --list                     # the mod's tests (the g
 py mpm.py test duskwing-moth                            # runs them all in the game
 py mpm.py test duskwing-moth --test "moths at night"    # only that one
 py mpm.py test main-quest --match "(H4)"                # the tests with this in their name (any case)
+py mpm.py test main-quest --changed --list              # the tests that have to do with what changed since origin/main, and why
+py mpm.py test main-quest --changed --few               # as few of them as it takes to have each changed thing in one test
 py mpm.py test main-quest --start-game                  # start the game first if it isn't running, quit it afterwards
 py mpm.py test --restore                                # put back the test files of a run that couldn't
 py mpm.py test --restore --force                        # also a stopped run's file that has changed since (a copy is kept)
 ```
 
 Runs a mod's tests in the game while you have it open: start the game from MO2 (Mod Dev profile) and load a save first. With `--start-game` the kit does that part itself: when the game isn't running, it starts it as [`game start`](#game) does (MO2 open on Mod Dev, the lock taken), runs the tests, and quits it when the run ends, also when a test fails or the run is refused or busy (a game that is frozen by then is stopped, as `game stop --kill` does: it is always the one this run started); the exit code stays the run's own. The game starts at its main menu and no save is loaded for you, so each test must load a save of its own (`"save"` on the test, or the mod's `"test_save"`); otherwise it refuses before starting anything. When the game is running already, the tests run in it as without the flag, and it is left running. Right after the main menu shows, the game may not have drawn a frame yet, and DevBench answers the kit's first look with 504 (16 Dec): the kit asks again every 2 s for up to a minute, and only then stops and says so. `--owner` names the lock's owner, as for `game start`. Without `--start-game`, `test` never starts anything.
+
+**Only what a change touches:** `--changed` looks at what changed in the repo since `origin/main` (committed or not; `--changed COMMIT` for another start), down to the piece: this line of dialogue, stage 58 of this quest, this chair, this script. It picks the tests that name that piece, and says why for each. A name that more than a quarter of the tests have (the main quest itself) picks none, and is listed. So is each changed thing that **no test names**: there you may want a test, or a look in the game. `--few` keeps as few tests as it takes to have each changed thing in one of them. It can only know what a test names: a change with an effect somewhere else (a faction, a door two cells away) needs your own `--match` with it. They go together: `--changed --few --match "(E4)"`. `text-done` ends with the command.
 
 **Which tests:** `--test NAME` is one test by its whole name, `--match TEXT` every test with that text in its name. Both can be given more than once and together. It says how many it picked (`2 of the mod's 41 tests picked.`), and refuses a text that no test has. With `--list` it only shows them.
 

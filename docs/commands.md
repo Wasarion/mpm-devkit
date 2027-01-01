@@ -496,6 +496,7 @@ What comes out is Bethesda's: for reference on your PC only, never committed or 
 py mpm.py next-id main-quest                       # shows what it would set in the mod's plugin in the repo
 py mpm.py next-id main-quest --apply               # sets it
 py mpm.py next-id "<MO2>\mods\[WIP] Moth Priest - Main Quest\Moth Priest - Main Quest.esp" --apply    # one plugin file, here MO2's
+py mpm.py next-id main-quest --free 20             # 20 numbers that are free for new records
 ```
 
 A plugin's header (HEDR) names the object ID the Creation Kit gives the next new record. The CK resets it when it saves (in Main Quest B2 to 0x350B, past the light range 0x800–0xFFF), so the next record it made would be out of range. `release --check` warns about it; `next-id` sets it to the newest of the plugin's own records + 1 (0x800 when it has none yet). Only those 4 bytes change.
@@ -503,6 +504,8 @@ A plugin's header (HEDR) names the object ID the Creation Kit gives the next new
 - Only shows what it would do, until `--apply`.
 - `--apply` first copies the plugin to `backups\` next to `mpm.py` (the folder it names), writes the new bytes next to the plugin, reads them back, and only then replaces the plugin.
 - `--out FILE` writes the changed plugin there instead and leaves the plugin alone. A file already there is only replaced with `--force`.
+- `--free` shows numbers for records you write in the plugin's text yourself (10, or as many as you say). In a light plugin it takes the lowest first, so the gaps that the Creation Kit never fills are used; in another it begins after the newest record. It leaves out a number that is only in the plugin's text in the mods repo so far, and says so when there is no such text. Nothing is changed. Exit code 1 when the plugin has fewer.
+- The plugin's own name (`"Moth Priest - Main Quest.esp"`) works from any folder: it means the one in the mods repo.
 - It refuses a plugin that isn't ours (`own_plugins`), and runs while the game or the CK is open.
 
 Fix it where the CK will read it next: the `[WIP]` mod in MO2 (before the next CK round), and the repo's copy after `pull`.

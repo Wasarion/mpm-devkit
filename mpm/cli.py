@@ -18,6 +18,7 @@ import importlib
 import io
 import os
 import pkgutil
+import re
 import sys
 import time
 import traceback
@@ -43,8 +44,21 @@ def _any_letter() -> None:
             stream.reconfigure(errors="backslashreplace")
 
 
+def windows_paths(argv: list) -> list:
+    """Git Bash writes C:\\Mods as /c/Mods. Mostly it changes that back for a Windows program, but not in every word
+    (not in "/c/Mods/[WIP] A/A.esp", say). Windows would then look for a folder named c on the drive we are on."""
+    def one(word: str) -> str:
+        m = re.match(r"((?:[^/=]*=)*)(/([A-Za-z])(/.*)?)$", word, re.DOTALL)      # before the path: --out= or spriggit=
+        drive = m and m.group(3).upper() + ":"
+        if not m or os.path.exists(m.group(2)) or not os.path.exists(drive + "/"):
+            return word
+        return m.group(1) + drive + (m.group(4) or "/")
+    return [one(word) for word in argv] if os.name == "nt" else list(argv)
+
+
 def main(argv: list) -> int:
     _any_letter()
+    argv = windows_paths(argv)
     commands = load_commands()
     parser = argparse.ArgumentParser(prog="mpm", description=f"MPM dev kit {VERSION}: tools for the Moth Priest mods.")
     sub = parser.add_subparsers(dest="command", metavar="<command>")

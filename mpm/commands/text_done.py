@@ -8,8 +8,8 @@ short report. It is the counterpart of ck-done, which does the same after saving
    nothing replaced, and names the lines (--drop-lines goes on). Else the plugin and its text are replaced in the repo;
 3. deploy: into the [WIP] mod in MO2;
 4. voices: a stand-in for each line that has no recording, and the game's voice files that are missing or older;
-5. lint, dialogue check (when the mod has dialogue/*.md) and release --check: they are read only, so all three run,
-   also when one finds a problem;
+5. lint, the script tests (when the mod has them), dialogue check (when it has dialogue/*.md) and release --check: they
+   are read only, so all of them run, also when one finds a problem;
 6. what changed: each record that is new, changed or gone since the last commit.
 It stops at the first of steps 1 to 4 that fails and shows everything that step said. Nothing is committed.
 
@@ -37,6 +37,7 @@ from .. import spriggit as spriggit_program
 from . import compile as compile_command
 from . import deploy, dialogue, lint, stand_in, voice
 from . import release as release_command
+from . import script_test
 from .ck_done import MOST, Stopped, _step, _uncommitted_in, records_changed, report, say_backups, scripts_to_compile
 
 NAME = "text-done"
@@ -292,6 +293,11 @@ def run(args, cfg) -> int:
         shutil.rmtree(work, ignore_errors=True)
     bad = [_check("lint" + (f" {n}" if len(names) > 1 else ""), lint, cfg, mod=folder, plugin=n, hints=False, text=None, scripts=None)
            for n in names]
+    if script_test.has_tests(folder):
+        if cfg.papyrus_analyzer:
+            bad.append(_check("script tests", script_test, cfg, mod=folder, only="", all=False))
+        else:
+            print("  script tests: skipped, Papyrus Analyzer isn't set (see mpm doctor)")
     pages = os.path.join(folder, "dialogue")
     if os.path.isdir(pages) and any(n.lower().endswith(".md") for n in os.listdir(pages)):
         bad.append(_check("dialogue check", dialogue, cfg, action="check", mod=folder))

@@ -130,7 +130,8 @@ def _with_lines(said: str, scripts: dict) -> str:
 
 
 def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
-    """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts)"""
+    """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts, [(test script, line,
+    what is wrong)] of each mock that does nothing: its test says nothing about those, its lint does)"""
     if only.startswith("-"):
         raise Refused(f"--only \"{only}\": a part of a test's name doesn't begin with -")
     exe, work = program(cfg), tempfile.mkdtemp(prefix="mpm-analyzer-")
@@ -144,14 +145,18 @@ def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
             raise Failed("No test ran: the mod's own scripts don't compile.\n"
                          + "\n".join(f"{ours.get(script.lower() + '.psc', script)}({line}): {what}" for script, line, what in broken))
         said = _run([exe, "test", *([only] if only else [])], work)
+        looked = _run([exe, "lint", TESTS], work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     result = RAN.findall(said)
     if not result:
         raise Failed(f"Papyrus Analyzer didn't say how the tests went. It said:\n{said.strip()[-3000:]}")
 
+    useless = [(_name(m.group(1)) + ".psc", int(m.group(2)), m.group(6)) for m in map(LINE.match, looked.splitlines())
+               if m and m.group(5) == "invalid-mock"]
+
     def real(m):
         return (ours if m.group(1) == SCRIPTS else theirs).get(m.group(2).lower()) or m.group(0)
     for start in {work, os.path.realpath(work)}:
         said = re.sub(re.escape(start) + rf"[\\/]({SCRIPTS}|{TESTS})[\\/]([^\\/()]+\.psc)", real, said, flags=re.I)
-    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), _with_lines(said, {**ours, **theirs})
+    return sum(int(p) for p, _ in result), sum(int(f) for _, f in result), _with_lines(said, {**ours, **theirs}), useless

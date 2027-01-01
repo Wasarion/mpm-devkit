@@ -126,8 +126,8 @@ You type the kit's commands in PowerShell. The Moth window and the studio only s
 | see whether people can walk in a room: wrong triangles, an old lookup grid, furniture on the path | `py mpm.py navmesh <mod>` (add `--cell <room>`; [navmesh](docs/commands.md#navmesh)) |
 | see what floats, hangs in people's faces or stands in a wall, before anybody looks in the game | `py mpm.py measure <mod>` (add `--cell <room>`; [measure](docs/commands.md#measure)) |
 | bring the Creation Kit's work back into the repo | `py mpm.py pull <mod>` (add `--apply` to copy), then commit the change with git |
-| do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, `release --check`, and a list of the records that changed), then commit |
-| do everything that comes after editing a plugin's text | `py mpm.py text-done <mod>` (compile, build the plugin, deploy, voices, `lint`, `release --check`, and a list of the records that changed), then commit; add `--repo-only` while the game runs |
+| do everything that comes after saving in the Creation Kit | `py mpm.py ck-done <mod>` (next-id, pull, compile, spriggit save, deploy, the script tests, `release --check`, and a list of the records that changed), then commit |
+| do everything that comes after editing a plugin's text | `py mpm.py text-done <mod>` (compile, build the plugin, deploy, voices, `lint`, the script tests, `release --check`, and a list of the records that changed), then commit; add `--repo-only` while the game runs |
 | start the game for testing, and quit it (MO2 open on Mod Dev) | `py mpm.py game start`, then `py mpm.py game stop` |
 | test a mod in the running game | `py mpm.py test <mod>` (add `--start-game` to have the game started and quit for you, and started again after a crash; `--match "(H4)"` for only the tests with that in their name). A test whose player dies, or whose game quietly loads an older autosave (the clock goes back), stops and fails and says so |
 | see all pictures of the newest test run that has any at once | `py mpm.py sheet <mod>` (needs Pillow: `py -m pip install pillow`) |

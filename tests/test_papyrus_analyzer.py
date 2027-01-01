@@ -15,12 +15,15 @@ PASSED = "\nrunning 1 tests\ntest ChoiceTests.A ... ok\n\ntest result: ok. 1 pas
 
 class Fake:
     """The program: notes how it was run and what was in its folder, and gives the answer set."""
-    def __init__(self, answer, compiler=""):
+    def __init__(self, answer, compiler="", mocks=""):
+        self.mocks = mocks      # what its lint says about the test scripts
         self.answer, self.compiler, self.cmd, self.files, self.project, self.work = answer, compiler, None, [], "", ""
 
     def __call__(self, cmd, cwd=None, encoding=None):
         if cmd[1] == "compile":
             return 1, self.compiler
+        if cmd[1:] == ["lint", "_mpm_tests"]:
+            return 1, self.mocks
         self.cmd, self.work = cmd[1:], cwd
         self.files = sorted(os.path.relpath(os.path.join(top, n), cwd).replace(os.sep, "/")
                             for top, _, names in os.walk(cwd) for n in names)
@@ -37,7 +40,7 @@ class Case(unittest.TestCase):
         write(self.script, "Scriptname MPM_Choice extends Quest\n")
         self.flags = os.path.join(self.repo, "game", "Data", "Source", "Scripts", papyrus.FLAGS)
         write(self.flags, "Flag Hidden 0")
-        self.compiler = ""
+        self.compiler = self.mocks = ""
         self.cfg = config.Config(mods_repo=self.repo, game_dir=os.path.join(self.repo, "game"), papyrus_analyzer=sys.executable)
 
     def add_test(self, name="ChoiceTests.psc"):
@@ -46,7 +49,7 @@ class Case(unittest.TestCase):
         return path
 
     def mpm(self, answer, *argv):
-        self.fake = Fake(answer, self.compiler)
+        self.fake = Fake(answer, self.compiler, self.mocks)
         return run_mpm(argv, self.cfg, mock.patch.object(papyrus_analyzer, "run_program", self.fake))
 
 
@@ -61,6 +64,15 @@ class ScriptTest(Case):
         self.assertIn("ChoiceTests.A ... ok", self.mpm(PASSED, "script-test", "main-quest", "--all")[1])
         self.mpm(PASSED, "script-test", "main-quest", "--only", "Choice")
         self.assertEqual(self.fake.cmd, ["test", "Choice"])
+
+    def test_a_mock_that_does_nothing_is_said(self):
+        self.add_test()
+        self.mocks = ("_mpm_tests\\ChoiceTests.psc(2,10): error[invalid-mock]: `Quest` has no native `GetStageDone`: only "
+                      "natives can be mocked\n_mpm_tests\\ChoiceTests.psc(9,1): warning[unused-local]: `x` is never read\n")
+        code, said = self.mpm(PASSED, "script-test", "main-quest")
+        self.assertEqual(code, 0, said)
+        self.assertIn("WARNING: ChoiceTests.psc(2): this mock does nothing: `Quest` has no native `GetStageDone`", said)
+        self.assertEqual(said.count("WARNING"), 1, said)
 
     def test_a_failure_names_the_real_script(self):
         mine = self.add_test()

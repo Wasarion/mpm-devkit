@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, mo2live, mo2sync, papyrus, spriggit  # noqa: E402
+from mpm import config, mo2live, mo2sync, papyrus, papyrus_analyzer, spriggit  # noqa: E402
 from mpm.commands import dialogue, lint, release, stand_in, text_done, voice  # noqa: E402
 from helpers import git, plugin, run_mpm, write  # noqa: E402
 from test_mo2sync import ESP, WIP, mo2, mods_repo, read, same_as_repo  # noqa: E402
@@ -31,7 +31,7 @@ class TextDone(unittest.TestCase):
         self.calls, self.new_ids, self.drops = [], (0x800, 0x801, 0x802), b""
         self.found = {"lint": 0, "release": 0}
 
-    def run_it(self, *more, open_program=""):
+    def run_it(self, *more, open_program="", analyzer=""):
         def to_plugin(exe, text, target, force=False):
             self.calls.append("build")
             write(target, plugin(light=True, own_ids=self.new_ids))
@@ -54,7 +54,7 @@ class TextDone(unittest.TestCase):
                 print(text)
                 return self.found[key] if key else 0
             return run
-        cfg = config.Config(mods_repo=self.repo, own_plugins=["*Test*"], spriggit=sys.executable, game_dir=self.repo,
+        cfg = config.Config(mods_repo=self.repo, own_plugins=["*Test*"], spriggit=sys.executable, game_dir=self.repo, papyrus_analyzer=analyzer,
                             backups=os.path.join(self.repo, "..", "b"), builds=os.path.join(self.repo, "..", "builds" + os.path.basename(self.repo)))
         return run_mpm(["text-done", "book", *more], cfg,
                        mock.patch.object(mo2sync, "instance_mo2", return_value=self.mo2),
@@ -201,6 +201,19 @@ class TextDone(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("no stage 20", said)
         self.assertEqual(self.calls[-2:], ["lint", "release"])
+
+    def test_the_script_tests_run_when_the_mod_has_them(self):
+        self.edit()
+        write(os.path.join(self.repo, "book", "source", "script-tests", "BookTests.psc"), "ScriptName BookTests extends Form")
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn("script tests: skipped", said)
+        self.edit("c\n")
+        with mock.patch.object(papyrus_analyzer, "test", return_value=(3, 1, "BookTests.Opens ... FAILED", [])):
+            code, said = self.run_it(analyzer="papyrus_analyzer.exe")
+        self.assertEqual(code, 1, said)
+        self.assertIn("script tests: FOUND PROBLEMS", said)
+        self.assertIn("BookTests.Opens ... FAILED", said)
 
     def test_an_error_inside_a_check_doesnt_stop_the_others(self):
         self.edit()

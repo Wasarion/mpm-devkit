@@ -129,6 +129,38 @@ def _with_lines(said: str, scripts: dict) -> str:
     return NOT_COMPILED.sub(plain, said)
 
 
+def not_native(cfg, folder: str, tests: str) -> list:
+    """(test script, line, Script.Function) of each mock that does nothing: only the game's native functions can be replaced,
+    and the program says nothing about another. IsInLocation, say, is an ordinary function that calls GetCurrentLocation."""
+    places, kept, found = [folder, *(p for p in cfg.papyrus_imports if p), papyrus.game_sources(cfg)], {}, []
+
+    def ordinary(script: str, function: str) -> bool:
+        """Is this function of the script, or of one it extends, not native? (One nobody has: not our question.)"""
+        for _ in range(20):
+            if script not in kept:
+                path = next((p for d in places if os.path.isfile(p := os.path.join(d, script + ".psc"))), "")
+                kept[script] = ""
+                if path:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        kept[script] = f.read()
+            m = re.search(rf"^[ \t]*(?:[\w\[\]]+[ \t]+)?Function[ \t]+{re.escape(function)}[ \t]*\([^)]*\)([^\r\n;]*)", kept[script], re.I | re.M)
+            if m:
+                return not re.search(r"\bnative\b", m.group(1), re.I)
+            parent = re.search(r"^[ \t]*ScriptName[ \t]+\w+[ \t]+extends[ \t]+(\w+)", kept[script], re.I | re.M)
+            if not parent:
+                return False
+            script = parent.group(1)
+        return False
+    for name in sorted(os.listdir(tests)):
+        if name.lower().endswith(".psc"):
+            with open(os.path.join(tests, name), encoding="utf-8", errors="replace") as f:
+                for number, line in enumerate(f, 1):
+                    m = re.match(r"\s*;\s*#\[mock\((\w+)\.(\w+)\)\]", line)
+                    if m and ordinary(*m.groups()):
+                        found.append((name, number, f"{m.group(1)}.{m.group(2)}"))
+    return found
+
+
 def test(cfg, folder: str, tests: str, only: str = "") -> tuple:
     """Runs the tests in the tests folder. (passed, failed, what it said, with the real paths of the scripts)"""
     if only.startswith("-"):

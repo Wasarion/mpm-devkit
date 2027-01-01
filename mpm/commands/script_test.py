@@ -31,6 +31,12 @@ HELP = "run the tests of a mod's scripts without the game, in about a second"
 FOLDER = os.path.join("source", "script-tests")
 
 
+def has_tests(folder: str) -> bool:
+    """Does the mod in this folder have script tests?"""
+    tests = os.path.join(folder, FOLDER)
+    return os.path.isdir(tests) and any(n.lower().endswith(".psc") for n in os.listdir(tests))
+
+
 def add_arguments(p):
     p.add_argument("mod", help="the mod's folder in the repo, or its name when \"mods_repo\" is set (e.g. main-quest)")
     p.add_argument("--only", metavar="TEXT", default="", help="only the tests whose script and function name contains this")
@@ -42,9 +48,11 @@ def run(args, cfg) -> int:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
         tests = os.path.join(folder, FOLDER)
-        if not os.path.isdir(tests) or not any(n.lower().endswith(".psc") for n in os.listdir(tests)):
+        if not has_tests(folder):
             raise mo2sync.Refused(f"{mod} has no script tests ({tests}). docs/commands.md shows how to write one.")
-        passed, failed, said = papyrus_analyzer.test(cfg, os.path.join(folder, "mod", "Source", "Scripts"), tests, args.only)
+        scripts = os.path.join(folder, "mod", "Source", "Scripts")
+        passed, failed, said = papyrus_analyzer.test(cfg, scripts, tests, args.only)
+        useless = papyrus_analyzer.not_native(cfg, scripts, tests)
     except (mo2sync.Refused, papyrus_analyzer.Refused) as e:
         print(f"Refused: {e}")
         return 2
@@ -53,6 +61,9 @@ def run(args, cfg) -> int:
         return 1
     if failed or args.all:
         print(said.strip())
+    for name, line, what in useless:
+        print(f"WARNING: {name}({line}): this mock does nothing: {what} isn't a native function. Look in its script which native "
+              "function it calls, and replace that one.")
     print(f"{passed} passed, {failed} failed.")
     if not passed and not failed:
         print("No test ran: " + (f"no test's name contains \"{args.only}\"." if args.only else "put ; #[test] on the line above each test."))

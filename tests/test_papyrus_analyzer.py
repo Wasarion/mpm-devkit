@@ -62,6 +62,19 @@ class ScriptTest(Case):
         self.mpm(PASSED, "script-test", "main-quest", "--only", "Choice")
         self.assertEqual(self.fake.cmd, ["test", "Choice"])
 
+    def test_a_mock_that_does_nothing_is_said(self):
+        game = os.path.dirname(self.flags)
+        write(os.path.join(game, "ObjectReference.psc"), "Scriptname ObjectReference extends Form\n"
+              "bool Function IsInLocation(Location akLocation)\n Return GetCurrentLocation() == akLocation\nEndFunction\n"
+              "Location Function GetCurrentLocation() native ; where\nFunction Say(Topic a, \\\n Actor b = None) native\n")
+        write(os.path.join(game, "Actor.psc"), "Scriptname Actor extends ObjectReference Hidden\n")
+        write(self.add_test(), "ScriptName ChoiceTests extends MPM_Choice\n; #[mock(Actor.IsInLocation)]\n"
+                               "; #[mock(Actor.GetCurrentLocation)]\n; #[mock(ObjectReference.Say)]\n; #[mock(Nobody.Knows)]\n")
+        code, said = self.mpm(PASSED, "script-test", "main-quest")
+        self.assertEqual(code, 0, said)
+        self.assertIn("ChoiceTests.psc(2): this mock does nothing: Actor.IsInLocation isn't a native function", said)
+        self.assertEqual(said.count("WARNING"), 1, said)
+
     def test_a_failure_names_the_real_script(self):
         mine = self.add_test()
 

@@ -341,7 +341,7 @@ def run(args, cfg) -> int:
         for name in plugins:
             path = os.path.join(m.mod_dir(source), name)
             if os.path.isfile(path):
-                _step(f"next-id {name}", next_id, cfg, plugin=path, apply=True, out=None, force=False)
+                _step(f"next-id {name}", next_id, cfg, plugin=path, apply=True, free=None, out=None, force=False)
         pulled = _step("pull", pull, cfg, mod=folder, source=source, apply=True, force=True, keep_newer=True,
                        keep_scripts=args.keep_scripts)
         say_backups(pulled)

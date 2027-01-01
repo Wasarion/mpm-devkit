@@ -127,6 +127,22 @@ class Command(unittest.TestCase):
         code, text = run_mpm(["next-id", "Elsewhere.esp"], cfg)
         self.assertEqual((code, repo in text), (2, True), text)
 
+    def test_two_mods_with_a_plugin_of_one_name(self):
+        repo = tempfile.mkdtemp(prefix="mpm-mods-")
+        for mod in ("a", "b"):
+            write(os.path.join(repo, mod, "mod", OURS), self.before)
+        code, text = run_mpm(["next-id", OURS], config.Config(backups=self.backups, mods_repo=repo))
+        self.assertEqual(code, 2, text)
+        self.assertIn(os.path.join(repo, "a", "mod", OURS), text)
+        self.assertIn(os.path.join(repo, "b", "mod", OURS), text)
+
+    def test_free_numbers_of_a_plugin_that_isnt_light_or_has_no_text(self):
+        write(self.esp, plugin(own_ids=(0x800, 0x900), next_id=0x901))
+        code, text = self.run_cli(self.esp, "--free", "2")
+        self.assertEqual(code, 0, text)
+        self.assertIn("  000901 000902\n", text)
+        self.assertIn("no Spriggit text", text)
+
     def test_free_numbers(self):
         repo = tempfile.mkdtemp(prefix="mpm-mods-")
         write(os.path.join(repo, "book", "mod", OURS), plugin(light=True, own_ids=(0x800, 0x801, 0x804), next_id=0x805))
@@ -136,6 +152,10 @@ class Command(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("  000803 000805 000806\n", text)
         self.assertEqual(run_mpm(["next-id", "book", "--free", "0"], cfg)[0], 2)
+        self.assertEqual(run_mpm(["next-id", "book", "--free", "--apply"], cfg)[0], 2)
+        # the one in MO2: its text is the repo's
+        write(self.esp, plugin(light=True, own_ids=(0x800, 0x801, 0x804), next_id=0x805))
+        self.assertIn("  000803 000805\n", run_mpm(["next-id", self.esp, "--free", "2"], cfg)[1])
         code, text = run_mpm(["next-id", "book", "--free", "5000"], cfg)
         self.assertEqual((code, "The plugin has no more." in text), (1, True), text[-200:])
 

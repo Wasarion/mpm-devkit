@@ -45,15 +45,14 @@ def _any_letter() -> None:
 
 
 def windows_paths(argv: list) -> list:
-    """Git Bash writes C:\\Mods as /c/Mods. It changes that for a program only when the whole word is a path; from a file, a
-    variable or behind a = it comes as it is, and Windows would look for a folder named c on the drive we are on."""
+    """Git Bash writes C:\\Mods as /c/Mods. Mostly it changes that back for a Windows program, but not in every word
+    (not in "/c/Mods/[WIP] A/A.esp", say). Windows would then look for a folder named c on the drive we are on."""
     def one(word: str) -> str:
-        start, equals, rest = word.partition("=") if word.startswith("--") else ("", "", word)
-        m = re.match(r"/([A-Za-z])(/.*)?$", rest, re.DOTALL)
-        drive = m and m.group(1).upper() + ":"
-        if not m or os.path.exists(rest) or not os.path.exists(drive + "/"):
+        m = re.match(r"((?:[^/=]*=)*)(/([A-Za-z])(/.*)?)$", word, re.DOTALL)      # before the path: --out= or spriggit=
+        drive = m and m.group(3).upper() + ":"
+        if not m or os.path.exists(m.group(2)) or not os.path.exists(drive + "/"):
             return word
-        return start + equals + drive + (m.group(2) or "/")
+        return m.group(1) + drive + (m.group(4) or "/")
     return [one(word) for word in argv] if os.name == "nt" else list(argv)
 
 

@@ -504,7 +504,7 @@ A plugin's header (HEDR) names the object ID the Creation Kit gives the next new
 - Only shows what it would do, until `--apply`.
 - `--apply` first copies the plugin to `backups\` next to `mpm.py` (the folder it names), writes the new bytes next to the plugin, reads them back, and only then replaces the plugin.
 - `--out FILE` writes the changed plugin there instead and leaves the plugin alone. A file already there is only replaced with `--force`.
-- `--free` shows numbers for records you write in the plugin's text yourself (10, or as many as you say). It takes the lowest first, so the gaps that the Creation Kit never fills are used, and it leaves out a number that is only in the text so far. Nothing is changed. Exit code 1 when the plugin has fewer.
+- `--free` shows numbers for records you write in the plugin's text yourself (10, or as many as you say). In a light plugin it takes the lowest first, so the gaps that the Creation Kit never fills are used; in another it begins after the newest record. It leaves out a number that is only in the plugin's text in the mods repo so far, and says so when there is no such text. Nothing is changed. Exit code 1 when the plugin has fewer.
 - The plugin's own name (`"Moth Priest - Main Quest.esp"`) works from any folder: it means the one in the mods repo.
 - It refuses a plugin that isn't ours (`own_plugins`), and runs while the game or the CK is open.
 

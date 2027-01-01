@@ -7,8 +7,8 @@ would be outside 0x800-0xFFF. release --check warns about it.
 A mod's name (main-quest), as pull and deploy take it, means its plugin in the repo, and so does the plugin's own name
 ("Moth Priest - Main Quest.esp") from any folder. For the one in MO2 give the file.
 
---free shows numbers that are free for new records (10, or N): for a record you write in the plugin's text. Also the gaps
-lower down count, which the Creation Kit doesn't use, and a number that is only in the text so far is taken.
+--free shows numbers that are free for new records (10, or N): for a record you write in the plugin's text. In a light
+plugin the gaps lower down count too, which the Creation Kit doesn't use. A number that is only in the text so far is taken.
 
 Without --apply it only says what it would do. With --apply it copies the plugin to the backups
 folder first, writes the new bytes next to it, reads them back, and only then replaces the plugin.
@@ -49,7 +49,10 @@ def _path(given: str, cfg) -> str:
         repo = mo2sync.mods_repo_here(cfg.mods_repo) if os.path.basename(given) == given else ""
         found = [os.path.join(repo, mod, "mod", name) for mod in sorted(os.listdir(repo) if repo and os.path.isdir(repo) else [])
                  for name in mo2sync.plugins_of(os.path.join(repo, mod, "mod")) if name.lower() == given.lower()]
-        if len(found) != 1:
+        if len(found) > 1:
+            raise mo2sync.Refused(f"more than one mod has a plugin {given}, give its path: "
+                                  + "; ".join(f'py mpm.py next-id "{p}"' for p in found))
+        if not found:
             raise mo2sync.Refused(f"there's no file {os.path.abspath(given)}" + (f", and no mod in {repo} has that plugin" if repo else ""))
         return found[0]
     repo, mod = mo2sync.split_mod(given, cfg.mods_repo)
@@ -63,12 +66,23 @@ def _path(given: str, cfg) -> str:
     return os.path.join(folder, names[0])
 
 
-def numbers_in_text(path: str) -> set:
-    """The object IDs of the plugin's own records in its Spriggit text, when it has one: a record that was written there but
-    not built yet has its number already."""
-    name, found = os.path.basename(path), set()
+def text_of(path: str, cfg) -> str:
+    """The folder with the plugin's Spriggit text: next to the plugin in the repo, else (MO2's plugin) in the mods repo; or ""."""
+    name, repo = os.path.basename(path), mo2sync.mods_repo_here(cfg.mods_repo)
+    mods = [os.path.join(repo, mod) for mod in sorted(os.listdir(repo))] if repo and os.path.isdir(repo) else []
+    for mod in (os.path.join(os.path.dirname(path), ".."), *mods):
+        folder = os.path.join(mod, "source", "spriggit", name)
+        if os.path.isdir(folder):
+            return folder
+    return ""
+
+
+def numbers_in_text(folder: str, name: str) -> set:
+    """The object IDs of the plugin's own records in its Spriggit text: a record that was written there but not built yet has its
+    number already."""
+    found = set()
     own = re.compile(r"\b([0-9A-Fa-f]{6}):" + re.escape(name), re.IGNORECASE)
-    for top, _, files in os.walk(os.path.join(os.path.dirname(path), "..", "source", "spriggit", name)):
+    for top, _, files in os.walk(folder):
         for file in files:
             if file.endswith(".yaml"):
                 with open(os.path.join(top, file), encoding="utf-8", errors="replace") as f:
@@ -76,13 +90,14 @@ def numbers_in_text(path: str) -> set:
     return found
 
 
-def say_free(path: str, info, count: int) -> int:
+def say_free(path: str, info, count: int, text_folder: str) -> int:
     """Shows free object IDs, the first ones that are really free; 1 when there are fewer than asked for."""
     if count < 1:
         raise mo2sync.Refused("--free wants a number above 0.")
-    text = numbers_in_text(path)
+    text = numbers_in_text(text_folder, os.path.basename(path)) if text_folder else set()
     free = list(itertools.islice((i for i in plugin.free_ids(info) if i not in text), count))
-    print(f"{len(free)} free number(s) in {os.path.basename(path)}" + (", not used in its text either" if text else "") + ":")
+    print(f"{len(free)} free number(s) in {os.path.basename(path)}" + (", not used in its text either:" if text_folder else
+                                                                            " (it has no Spriggit text here to look in):"))
     for i in range(0, len(free), 10):
         print("  " + " ".join(f"{n:06X}" for n in free[i:i + 10]))
     if len(free) < count:
@@ -125,7 +140,9 @@ def run(args, cfg) -> int:
         path = _path(args.plugin, cfg)
         data, info = _read(path)
         if args.free is not None:
-            return say_free(path, info, args.free)
+            if args.apply or args.out:
+                raise mo2sync.Refused("--free only shows numbers: leave out --apply and --out.")
+            return say_free(path, info, args.free, text_of(path, cfg))
         now, want = info.next_id & 0xFFFFFF, plugin.wanted_next_id(info)
         newest = f"0x{max(info.own_ids):06X}" if info.own_ids else "none yet"
         if os.path.abspath(args.plugin) != path:

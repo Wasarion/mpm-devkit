@@ -38,8 +38,8 @@ class GitBashPaths(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "drives are Windows'")
     def test_a_drive_is_written_as_windows_does(self):
-        self.assertEqual(cli.windows_paths(["next-id", "/c/Mods/[WIP] A/A.esp", "--out=/C/x", "/c"]),
-                         ["next-id", "C:/Mods/[WIP] A/A.esp", "--out=C:/x", "C:/"])
+        self.assertEqual(cli.windows_paths(["next-id", "/c/Mods/[WIP] A/A.esp", "--out=/C/x", "/c", "--set=spriggit=/c/S.exe", "spriggit=/c/S.exe"]),
+                         ["next-id", "C:/Mods/[WIP] A/A.esp", "--out=C:/x", "C:/", "--set=spriggit=C:/S.exe", "spriggit=C:/S.exe"])
 
     def test_what_isnt_a_drive_stays(self):
         words = ["/home/me", "a/b/c", "--steps=/12/x", "//server/share", "C:/x", "/"]

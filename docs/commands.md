@@ -571,12 +571,12 @@ A navmesh is the floor as the people in the game see it: triangles side by side.
 - **upside down** and **a line, not a triangle:** nobody can walk on those;
 - **wrong neighbour**, **one-way side** and **open seam:** two triangles lie side by side, but one or both don't know it, or the wrong one is named, so people don't cross there;
 - **no lookup grid** and **outside its own box:** the navmesh was never finalised after the last change;
-- **something stands on the path:** furniture or a wall on a triangle, between 30 and 100 units above it (lower is walked over, higher is walked under);
+- **something stands on the path:** furniture or a wall on a triangle, at a height between 30 and 100 units above it (lower is walked over, higher is walked under);
 - **no floor under it:** a path in the air.
 
 The last two are only for the mod's own rooms, and look at the real meshes as [`measure`](#measure) does, so they need what it needs. They are there to be looked at: a triangle of which only a corner is under a table is mostly fine.
 
-Some of the game's own navmeshes have faults too. Where the mod changes one of those, only faults that the game's doesn't have are shown; `--all` shows all. Each navmesh's first line also says in how many parts it is: two parts mean that nobody walks from the one to the other.
+Some of the game's own navmeshes have faults too. Where the mod changes one of those, only faults that the game's doesn't have are shown; `--all` shows all. A navmesh in two or more parts is named too (it isn't counted as a fault): nobody walks from the one to the other, unless a door joins them. `--limit` says how many of each kind are listed (15).
 
 `release --check`, and so `text-done` and `ck-done`, also warns about a navmesh with a fault (not about what stands on it). Without `--fix-grid` it only reads. Exit code 0 when nothing is found, 1 when there is something to look at, 2 when it refuses.
 
@@ -601,7 +601,7 @@ A record only says how big a box its thing fits in. The box doesn't say where a 
 
 A thing on the list isn't always wrong. The game's own rooms have a few too: a pot that hangs over a fire, a pile sunk into the floor. Look at each one, in the Creation Kit or in the game.
 
-What it doesn't see: places outdoors (the ground isn't a mesh), rooms of the game that the mod only adds things to (the mod's text doesn't have their walls and floors), whether something meant to hang (a painting, a wall shelf, a sconce) touches its wall, and which way a thing faces. The mod's own meshes come first. For the rest it takes the mesh that the game would load with the mods that are on in Mod Dev, and says whose those are: USSEP, say, mends some of the game's. Players without that mod see the game's own mesh, so look with `--game-only` too before a release. A book is measured by its collision box. At the end it names the meshes it couldn't read. `--limit` says how many of each kind are listed (40).
+What it doesn't see: places outdoors (the ground isn't a mesh), rooms of the game that the mod only adds things to (the mod's text doesn't have their walls and floors), whether something meant to hang (a painting, a wall shelf, a sconce) touches its wall, and which way a thing faces. The mod's own meshes, in the repo, come first (its copy in MO2 isn't looked at). For the rest it takes the mesh that the game would load with the mods that are on in Mod Dev, and says whose those are: USSEP, say, mends some of the game's. Players without that mod see the game's own mesh, so look with `--game-only` too before a release. A book is measured by its collision box. At the end it names the meshes it couldn't read. `--limit` says how many of each kind are listed (40).
 
 It needs the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`). Only reads. Exit code 0 when nothing is found, 1 when there is something to look at, 2 when it refuses.
 

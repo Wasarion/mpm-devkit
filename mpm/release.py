@@ -261,6 +261,7 @@ def _check_navmeshes(repo: str, mod: str, builds: str) -> list:
     """One warning for each navmesh of the mod's plugins with a fault the game's own doesn't have (mpm navmesh tells more)."""
     top, out = os.path.join(repo, mod, "source", "spriggit"), []
     reference = os.path.join(builds, "vanilla-reference", "spriggit") if builds else ""
+    without = "" if os.path.isdir(reference) else " (or a fault of the game's own: its text isn't here to compare with)"
     for name in sorted(os.listdir(top)) if os.path.isdir(top) else []:
         folder = os.path.join(top, name)
         for cell, path in navmesh.cells(folder, ""):
@@ -270,7 +271,8 @@ def _check_navmeshes(repo: str, mod: str, builds: str) -> list:
                     found = navmesh.new_faults(nav, games)
                     if found:
                         kinds = ", ".join(f"{kind} ({sum(f.kind == kind for f in found)})" for kind in dict.fromkeys(f.kind for f in found))
-                        out.append(("warning", f"{cell}, navmesh {nav.form[:6]}: {kinds}: py mpm.py navmesh {mod} --cell {cell}"))
+                        out.append(("warning", f"{cell}, navmesh {nav.form[:6]}: {kinds}: py mpm.py navmesh {mod} --cell {cell}"
+                                               + ("" if nav.form.endswith(name) else without)))
             except navmesh.Broken as e:
                 out.append(("warning", f"{cell}: can't read a navmesh of it: {e}"))
     return out

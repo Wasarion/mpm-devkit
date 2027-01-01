@@ -77,7 +77,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(navmesh.parts(nav), [{0, 1}, {2}])
 
     def test_a_text_that_is_broken(self):
-        for text in (cell(triangles=[((0, 1, 9), (-1, -1, -1))], grid=[]), re.sub("NavmeshGrid: .*", "NavmeshGrid: 0x0200", cell())):
+        for text in (cell().replace("- 100, 0, 0", "- x, 0, 0"), cell().replace("Vertices: 0, 1, 2", "Vertices: 0, 1, -2"), cell(triangles=[((0, 1, 9), (-1, -1, -1))], grid=[]), re.sub("NavmeshGrid: .*", "NavmeshGrid: 0x0200", cell())):
             with self.assertRaises(navmesh.Broken):
                 navmesh.in_text(text)
 
@@ -95,6 +95,22 @@ class WithThings(unittest.TestCase):
         table = (-30, -30, 0, 30, 30, 60)
         self.assertEqual(self.against(self.FLOOR), [])
         self.assertEqual(self.against(self.FLOOR, ("Table01", (66, 33, 0), table)), [("something stands on the path", 0)])
+
+    def test_tall_things_and_ceilings(self):
+        """Nothing of a wardrobe is between 30 and 100 but its sides, and those are never over a place."""
+        for high in (99, 101, 250):
+            self.assertEqual(self.against(self.FLOOR, ("Wardrobe01", (66, 33, 0), (-30, -30, 0, 30, 30, high))),
+                             [("something stands on the path", 0)], high)
+        room = [(a, c, b) for a, b, c in box(-50, -50, 0, 150, 150, 256)]       # seen from inside
+        nav, = navmesh.in_text(cell())
+        placed = [standing.Placed(standing.Thing("000900:Ours.esp", "", "Room", (0, 0, 0), (0, 0, 0), 1, standing.Mesh(room)))]
+        self.assertEqual(navmesh.against(nav, placed), [])
+
+    def test_a_piece_with_a_floor_and_something_on_it(self):
+        mesh = standing.Mesh([*box(-50, -50, 60, 150, 150, 70), *box(-50, -50, -10, 150, 150, 0)])
+        nav, = navmesh.in_text(cell())
+        placed = [standing.Placed(standing.Thing("000900:Ours.esp", "", "Piece", (0, 0, 0), (0, 0, 0), 1, mesh))]
+        self.assertEqual({f.kind for f in navmesh.against(nav, placed)}, {"something stands on the path"})
 
     def test_what_is_walked_over_under_and_through(self):
         for name, size in (("Step01", (-30, -30, 0, 30, 30, 20)), ("Beam01", (-30, -30, 120, 30, 30, 140)), ("WRDoor01", (-30, -30, 0, 30, 30, 60))):
@@ -149,6 +165,13 @@ class Command(unittest.TestCase):
         write(os.path.join(self.builds, "vanilla-reference", "spriggit", "Skyrim.esm", rel), faulty)
         self.assertEqual(self.mpm("--no-things")[0], 0)
         self.assertEqual(self.mpm("--no-things", "--all")[0], 1)
+
+    def test_two_parts_are_named(self):
+        far = [*SQUARE, (200, 0, 0), (300, 0, 0), (300, 100, 0)]
+        write(self.room, cell(far, [((0, 1, 2), (-1, -1, 1)), ((0, 2, 3), (0, -1, -1)), ((4, 5, 6), (-1, -1, -1))]))
+        code, said = self.mpm("--no-things")
+        self.assertEqual(code, 0, said)
+        self.assertIn("OurRoom, navmesh 000801: in 2 parts", said)
 
     def test_release_check_warns(self):
         write(self.room, cell(grid=[(0,), (0,), (0, 1), (0, 1)]))

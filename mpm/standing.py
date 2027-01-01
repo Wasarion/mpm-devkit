@@ -62,6 +62,10 @@ class Mesh:
 
     def heights(self, x: float, y: float) -> list:
         """The height of every surface over (or under) this point."""
+        return [h for h, _ in self.surfaces(x, y)]
+
+    def surfaces(self, x: float, y: float) -> list:
+        """[(height, does its front look up?)] of every surface over (or under) this point."""
         found = []
         for x0, x1, y0, y1, a, b, c, d in self._over(x, y):
             if x < x0 or x > x1 or y < y0 or y > y1:
@@ -69,7 +73,7 @@ class Mesh:
             u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d
             v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d
             if u >= -1e-4 and v >= -1e-4 and u + v <= 1.0001:
-                found.append(u * a[2] + v * b[2] + (1 - u - v) * c[2])
+                found.append((u * a[2] + v * b[2] + (1 - u - v) * c[2], d > 0))
         return found
 
 
@@ -109,12 +113,16 @@ class Placed:
         return self.low[0] <= x <= self.high[0] and self.low[1] <= y <= self.high[1]
 
     def heights(self, x: float, y: float) -> list:
+        return [h for h, _ in self.surfaces(x, y)]
+
+    def surfaces(self, x: float, y: float) -> list:
+        """As Mesh.surfaces, where the thing stands."""
         if not self.upright:
-            return self._own.heights(x, y)
+            return self._own.surfaces(x, y)
         dx, dy = (x - self.thing.at[0]) / self.scale, (y - self.thing.at[1]) / self.scale
         m = self.matrix         # the way back: the matrix turned over
-        return [self.scale * h + self.thing.at[2]
-                for h in self._own.heights(m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy)]
+        return [(self.scale * h + self.thing.at[2], up)
+                for h, up in self._own.surfaces(m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy)]
 
     def _steep(self) -> dict:
         """{square: [(its box's low, high, triangle)]} of its steep triangles, where they stand. Made once: a room asks for the

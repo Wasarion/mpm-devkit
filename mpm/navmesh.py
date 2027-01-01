@@ -34,6 +34,14 @@ class Navmesh:
         """block: one item of a cell's NavigationMeshes list, as lines."""
         self.form = records._value(block, "FormKey")
         self.corners, self.triangles, self.doors = [], [], []
+        try:
+            self._read(block)
+        except (ValueError, IndexError, struct.error) as e:
+            raise Broken(f"{self.form}: {e}") from None
+        if any(not 0 <= c < len(self.corners) for t in self.triangles for c in t.corners):
+            raise Broken(f"{self.form}: a triangle has a corner that isn't there")
+
+    def _read(self, block: list) -> None:
         where = ""
         for line in block:
             text = line.strip()
@@ -51,15 +59,10 @@ class Navmesh:
             elif where == "DoorTriangles" and (m := re.match(r"(?:- )?TriangleBeforeDoor: (\d+)", text)):
                 self.doors.append(int(m.group(1)))
         said = {key: records._value(block, key) for key in ("NavmeshGridDivisor", "MaxDistanceX", "MaxDistanceY", "Min", "Max", "NavmeshGrid")}
-        try:
-            self.divisor = int(said["NavmeshGridDivisor"] or 0)
-            self.step = (float(said["MaxDistanceX"] or 0), float(said["MaxDistanceY"] or 0))
-            self.low, self.high = (tuple(float(n) for n in said[k].split(",")) if said[k] else (0.0,) * 3 for k in ("Min", "Max"))
-            self.grid = read_grid(said["NavmeshGrid"])
-        except (ValueError, struct.error) as e:
-            raise Broken(f"{self.form}: {e}") from None
-        if any(c >= len(self.corners) for t in self.triangles for c in t.corners):
-            raise Broken(f"{self.form}: a triangle has a corner that isn't there")
+        self.divisor = int(said["NavmeshGridDivisor"] or 0)
+        self.step = (float(said["MaxDistanceX"] or 0), float(said["MaxDistanceY"] or 0))
+        self.low, self.high = (tuple(float(n) for n in said[k].split(",")) if said[k] else (0.0,) * 3 for k in ("Min", "Max"))
+        self.grid = read_grid(said["NavmeshGrid"])
 
     def points(self, n: int) -> list:
         return [self.corners[c] for c in self.triangles[n].corners]
@@ -262,6 +265,15 @@ def _spots(points: list) -> list:
     return [middle, *(tuple((p[k] + middle[k]) / 2 for k in range(3)) for p in points)]
 
 
+def _in_the_way(surfaces: list, z: float) -> bool:
+    """Is there something at a person's height over this place of the path? A surface there, or the inside of something tall: the
+    first surface over one's head then looks up (the top of a wardrobe), where a ceiling looks down."""
+    if any(STEP_UP < h - z < HEAD for h, _ in surfaces):
+        return True
+    over = min((s for s in surfaces if s[0] - z >= HEAD), default=None)
+    return bool(over and over[1] and any(h - z <= STEP_UP and not up for h, up in surfaces))
+
+
 def against(nav: Navmesh, placed: list) -> list:
     """[Finding]: things that stand on the paths, and paths with no floor under them. placed: [standing.Placed]."""
     blocked, empty = {}, []
@@ -273,12 +285,11 @@ def against(nav: Navmesh, placed: list) -> list:
             for thing in placed:
                 if not thing.over(x, y) or thing.low[2] > z + HEAD or thing.high[2] < z - NO_FLOOR:
                     continue
-                for h in thing.heights(x, y):
-                    floor = floor or abs(h - z) <= NO_FLOOR
-                    if STEP_UP < h - z < HEAD and not PASSES.search(thing.thing.base):
-                        blocked.setdefault(thing.thing, {}).setdefault(n, 0)
-                        blocked[thing.thing][n] += 1
-                        break
+                surfaces = thing.surfaces(x, y)
+                floor = floor or any(abs(h - z) <= NO_FLOOR for h, _ in surfaces)
+                if not PASSES.search(thing.thing.base) and _in_the_way(surfaces, z):
+                    spots_on = blocked.setdefault(thing.thing, {})
+                    spots_on[n] = spots_on.get(n, 0) + 1
             bare += not floor
         if bare == len(spots):
             empty.append(n)

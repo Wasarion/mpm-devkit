@@ -322,6 +322,14 @@ class TheMeshTheGameLoads(unittest.TestCase):
         self.assertEqual(self.high("cup", os.path.join(self.top, "ours")), (7, {}))
         self.assertEqual(self.high("cup", mods=((), ())), (1, {}))
 
+    def test_the_mods_own_copy_in_mo2_isnt_looked_at(self):
+        profile, own = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev"), os.path.join(self.top, "ours")
+        write(os.path.join(profile, "modlist.txt"), "+[WIP] Ours\n")
+        write(os.path.join(profile, "plugins.txt"), "*Ours.esp\n")
+        for folder in (own, self.mo2.mod_dir("[WIP] Ours")):
+            write(os.path.join(folder, "Ours.esp"), "")
+        self.assertEqual(measure.mods_in_use(self.mo2, own), ([], []))
+
     def test_without_mo2(self):
         self.assertEqual(measure.mods_in_use(self.mo2), ([], []))
 

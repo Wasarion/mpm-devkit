@@ -1,4 +1,4 @@
-"""mpm measure <mod> [--cell NAME] [--only WORDS] [--limit N]
+"""mpm measure <mod> [--cell NAME] [--only WORDS] [--game-only] [--limit N]
 
 Measures how the things in a mod's own rooms stand, on the real surfaces of their meshes (mpm/standing.py):
 what floats, which hanging lamp is in people's faces, and what stands in a wall. Run it after furnishing a room and
@@ -51,10 +51,11 @@ def references(text: str) -> list:
     return found
 
 
-def mods_in_use(mo2) -> tuple:
+def mods_in_use(mo2, own: str = "") -> tuple:
     """(the folders of the mods that are on in Mod Dev, the strongest first; their archives in the order the game loads them).
     MO2 writes its mod list with the strongest at the top, and what is in overwrite beats them all. The game loads
-    an archive when a plugin of that name is on ("Name.bsa"; "Name - Textures.bsa" has no meshes)."""
+    an archive when a plugin of that name is on ("Name.bsa"; "Name - Textures.bsa" has no meshes). own: the folder of the mod
+    that is measured. Its copy in MO2 is left out: a mesh that is only there would be missing from the release."""
     profile = os.path.join(mo2.instance_dir, "profiles", mo2sync.PROFILE)
     lists = []
     for name, mark in (("modlist.txt", "+"), ("plugins.txt", "*")):
@@ -63,7 +64,9 @@ def mods_in_use(mo2) -> tuple:
             return [], []
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             lists.append([line.strip()[1:] for line in f if line.startswith(mark)])
-    folders = [d for d in (mo2.overwrite, *(mo2.mod_dir(name) for name in lists[0])) if os.path.isdir(d)]
+    plugins = mo2sync.plugins_of(own)
+    folders = [d for d in (mo2.overwrite, *(mo2.mod_dir(name) for name in lists[0])) if os.path.isdir(d)
+               and not any(os.path.isfile(os.path.join(d, p)) for p in plugins)]
     archives = [next((path for d in folders if os.path.isfile(path := os.path.join(d, os.path.splitext(name)[0] + ".bsa"))), "")
                 for name in lists[1]]
     return folders, [a for a in archives if a]
@@ -114,12 +117,16 @@ class Meshes:
         return self.kept[path]
 
 
-def say_others(meshes: Meshes) -> None:
-    """Whose meshes were measured, when not all are the game's or the mod's own."""
+def say_meshes(meshes: Meshes, unknown: set) -> None:
+    """Whose meshes were measured, when not all are the game's or the mod's own, and which things couldn't be measured."""
     if meshes.others:
         count = Counter(meshes.others.values())
         print(f"  {len(meshes.others)} of the meshes are another mod's in {mo2sync.PROFILE}: "
-              + ", ".join(f"{name} ({n})" for name, n in count.most_common()) + " (--game-only measures the game's)")
+              + ", ".join(f"{name} ({n})" for name, n in count.most_common()) + " (measure --game-only measures the game's)")
+    for path, why in sorted(meshes.unread.items()):
+        print(f"  not measured: {path} ({why})")
+    if unknown:
+        print(f"  not measured: things made from {', '.join(sorted(unknown))} (no text of that record here)")
 
 
 def things_in(text: str, index, folders: dict, meshes: Meshes, unknown: set) -> list:
@@ -188,16 +195,12 @@ def run(args, cfg) -> int:
         index.refresh(everything)
         folders = {s.plugin: s.folder for s in everything}
         meshes, wrong = Meshes(os.path.join(cfg.game_dir, "Data"), os.path.join(mod, "mod"),
-                               ((), ()) if args.game_only else mods_in_use(mo2sync.instance_mo2(cfg))), 0
+                               ((), ()) if args.game_only else mods_in_use(mo2sync.instance_mo2(cfg), os.path.join(mod, "mod"))), 0
         unknown = set()
         for name, path in cells:
             with open(path, encoding="utf-8") as f:
                 wrong += _show(name, things_in(f.read(), index, folders, meshes, unknown), args)
-        say_others(meshes)
-        for path, why in sorted(meshes.unread.items()):
-            print(f"  not measured: {path} ({why})")
-        if unknown:
-            print(f"  not measured: things made from {', '.join(sorted(unknown))} (no text of that record here)")
+        say_meshes(meshes, unknown)
         return 1 if wrong else 0
     except mo2sync.Refused as e:
         print(f"Refused: {e}")

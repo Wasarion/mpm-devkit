@@ -15,13 +15,14 @@ each changed piece that no test names: that is a place without a test.
 
 --few keeps only as many tests as it takes to have each changed piece in one of them.
 """
-import json
+import contextlib
+import io
 import os
 import re
-import subprocess
+import tempfile
 from collections import Counter
 
-from . import mo2sync, release
+from . import ingame, mo2sync, release
 
 COMMON = 0.25           # a name in more of the tests than this picks none of them ...
 COMMON_FROM = 8         # ... when it is in more than this many
@@ -39,7 +40,7 @@ class Piece:
         self.label = label
         self.names = {n.lower() for n in names if n}            # editor IDs and names
         self.numbers = set(numbers)                             # (plugin in small letters, object ID)
-        self.stages = {(q.lower(), n) for q, n in stages}       # (quest's editor ID, stage)
+        self.stages = {(q.lower(), n, form) for q, n, form in stages}       # (quest's editor ID, stage, its number as in numbers)
         self.texts = {t for t in map(plain, texts) if len(t) >= SHORTEST}
 
     def add(self, other) -> None:
@@ -63,8 +64,10 @@ def start_of_change(repo: str, base: str) -> str:
 
 def changed_files(repo: str, mod: str, start: str) -> list:
     """The mod's files that differ from the commit, as paths from the repo's top; also those git doesn't have yet."""
-    changed = release.run_git(repo, "diff", "--name-only", "--no-renames", "-z", start, "--", mod) or b""
-    new = release.run_git(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", mod) or b""
+    changed = release.run_git(repo, "diff", "--name-only", "--no-renames", "-z", start, "--", mod)
+    new = release.run_git(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", mod)
+    if changed is None or new is None:
+        raise mo2sync.Refused(f"git couldn't say what changed in {repo}: try again")
     return sorted({p for p in (changed + new).decode("utf-8", "replace").split("\0") if p})
 
 
@@ -73,7 +76,9 @@ def old_texts(repo: str, start: str, paths: list) -> dict:
     if not paths:
         return {}
     asked = "".join(f"{start}:{p}\n" for p in paths).encode("utf-8")
-    said = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input=asked, capture_output=True, check=False).stdout
+    said = release.run_git(repo, "cat-file", "--batch", given=asked)
+    if said is None:
+        raise mo2sync.Refused(f"git couldn't read the files of {start[:8]} in {repo}: try again")
     texts, at = {}, 0
     for path in paths:
         end = said.find(b"\n", at)
@@ -104,7 +109,32 @@ def _indent(line: str) -> int:
 
 def _value(line: str) -> tuple:
     key, colon, value = line.strip().removeprefix("- ").partition(":")
-    return (key, value.strip().strip("'\"")) if colon else ("", line.strip())
+    return (key, _unquoted(value)) if colon else ("", line.strip())
+
+
+def _unquoted(value: str) -> str:
+    """'It''s' and "say \\"no\\"" as YAML means them."""
+    value = value.strip()
+    if len(value) > 1 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    if len(value) > 1 and value[0] == value[-1] == '"':
+        return re.sub(r"\\(.)", lambda m: {"n": " ", "r": " ", "t": " "}.get(m.group(1), m.group(1)), value[1:-1])
+    return value
+
+
+def _lines(text: str) -> list:
+    """The text's lines; one value over many lines ("Value: >-", as of a book) is made one line."""
+    out, deep = [], None
+    for line in text.splitlines():
+        if deep is not None and (not line.strip() or _indent(line) > deep):
+            out[-1] += " " + line.strip()
+            continue
+        deep = None
+        m = re.match(r"( *(?:- )?)[\w ]+: [>|][-+]?\d*$", line)
+        if m:
+            deep, line = len(m.group(1)) if "-" in m.group(1) else _indent(line), line.rpartition(" ")[0]
+        out.append(line)
+    return out
 
 
 IDENTITY = ("EditorID", "FormKey", "Index", "ID", "Name")
@@ -114,7 +144,7 @@ def lines_with_place(text: str) -> list:
     """[(the items a line is in, outermost first, the line)]. An item is {"EditorID": ..., "FormKey": ..., "Index": ...,
     "under": the list's name}: whatever of these it says itself."""
     out, open_items, keys = [], [{"indent": -1}], {}
-    for line in text.splitlines():
+    for line in _lines(text):
         if not line.strip():
             continue
         indent, starts = _indent(line), line.lstrip().startswith("- ")
@@ -161,7 +191,24 @@ def _texts(lines) -> set:
 
 
 def _all_texts(text: str) -> set:
-    return _texts(text.splitlines())
+    return _texts(_lines(text))
+
+
+def _topic_of(path: str) -> str:
+    return path.split("/Responses/")[0] + "/RecordData.yaml" if "/Responses/" in path else ""
+
+
+def piece_of_line(path: str, texts: list, topic: str) -> Piece:
+    """One response (or a topic itself). texts: what its file says now and said before; topic: the text of the topic's own file."""
+    top = next((lines[0][0][0] for lines in map(lines_with_place, texts) if lines), {})
+    words = set().union(*map(_all_texts, texts))
+    ask = topic or next(filter(None, texts), "")
+    prompt = {value for items, line in lines_with_place(ask) for key, value in [_value(line)] if key == "Value" and len(items) == 1 and value}
+    asked = (lines_with_place(topic) or [(({},), "")])[0][0][0]
+    say = sorted(words, key=len)[-1:] or sorted(prompt)
+    return Piece(f"line \"{say[0][:60]}\"" if say else f"topic {top.get('EditorID') or top.get('FormKey', path)}",
+                 names=[top.get("EditorID", ""), asked.get("EditorID", "")],
+                 numbers=_number(top.get("FormKey")) | _number(asked.get("FormKey")), texts=[*words, *prompt])
 
 
 def pieces_of_record(path: str, old: str, new: str, topic: str = "") -> list:
@@ -172,11 +219,8 @@ def pieces_of_record(path: str, old: str, new: str, topic: str = "") -> list:
     top = (lines_with_place(new) or lines_with_place(old))[0][0][0]
     own = top.get("EditorID", "")
     if "/DialogTopics/" in path:
-        words = _all_texts(new) | _all_texts(old)
-        prompt = re.findall(r"^Name:\n(?:  .*\n)*?  Value: (.+)$", topic or new, re.M)
-        say = sorted(words, key=len)[-1:] or prompt
-        return [Piece(f"line \"{say[0][:60]}\"" if say else f"topic {own or top.get('FormKey', path)}",
-                      names=[own], numbers=_number(top.get("FormKey")), texts=[*words, *(p.strip("'\"") for p in prompt)])]
+        return [piece_of_line(path, [new, old], topic)]
+    everything, form = [*lines_with_place(new), *lines_with_place(old)], next(iter(_number(top.get("FormKey"))), None)
     found = {}
     for items, line in changes:
         inner = next((i for i in reversed(items[1:]) if i.get("EditorID") or i.get("FormKey") or i.get("under") in ("Stages", "Objectives", "Aliases")),
@@ -184,10 +228,13 @@ def pieces_of_record(path: str, old: str, new: str, topic: str = "") -> list:
         if inner is None:
             piece = Piece(f"{os.path.basename(os.path.dirname(path)).split(' - ')[0] if path.endswith('RecordData.yaml') else own or top.get('FormKey', path)}",
                           names=[own], numbers=_number(top.get("FormKey")))
-        elif inner.get("under") == "Stages" and inner.get("Index", "").isdigit():
-            piece = Piece(f"{own} stage {inner['Index']}", stages=[(own, int(inner["Index"]))])
+        elif inner.get("under") == "Stages":
+            stage = int(inner.get("Index", "0"))        # Spriggit leaves a 0 out
+            piece = Piece(f"{own} stage {stage}", stages=[(own, stage, form)])
         elif inner.get("under") == "Objectives":
-            piece = Piece(f"{own} objective {inner.get('Index', '?')}", texts=_texts([line]))
+            # by its words, also when something else of it changed
+            whole = [x for place, x in everything if any(i.get("under") == "Objectives" and i.get("Index") == inner.get("Index") for i in place)]
+            piece = Piece(f"{own} objective {inner.get('Index', '0')}", texts=_texts(whole))
         elif inner.get("under") == "Aliases":
             piece = Piece(f"{own} alias {inner.get('Name', inner.get('ID', '?'))}", names=[inner.get("Name", "")])
         else:
@@ -221,22 +268,23 @@ def pieces_of_script(name: str, old: str, new: str, records: dict) -> list:
     a, b = _functions(old), _functions(new)
     changed = {f for f in a.keys() | b.keys() if a.get(f) != b.get(f)}
     fragments = {f for f in changed if f.startswith("fragment_")}
-    piece, word = Piece(f"script {name}", names=[name]), re.compile(rf"\b{re.escape(name)}\b", re.I)
+    piece, word, stages = Piece(f"script {name}", names=[name]), re.compile(rf"\b{re.escape(name)}\b", re.I), []
     for path, text in records.items():
         if not word.search(text):
             continue
         lines = lines_with_place(text)
         top = lines[0][0][0]
         if "/DialogTopics/" in path:
-            piece.add(Piece("", texts=_all_texts(text)))
+            piece.add(piece_of_line(path, [text], records.get(_topic_of(path), "")))
         elif fragments and not changed - fragments - {""} and re.search(r"^Stages:", text, re.M):
-            stage = None
-            for _, line in lines:               # "- Stage: 35" ... "FragmentName: Fragment_12"
-                key, value = _value(line)
-                if key == "Stage" and value.isdigit():
-                    stage = int(value)
-                elif key == "FragmentName" and value.lower() in fragments and stage is not None:
-                    piece.add(Piece("", stages=[(top.get("EditorID", ""), stage)]))
+            entries = {}                        # "- Stage: 35" ... "FragmentName: Fragment_12"; stage 0 isn't written
+            for items, line in lines:
+                entry = next((i for i in reversed(items) if i.get("under") == "Fragments"), None)
+                if entry is not None:
+                    entries.setdefault(id(entry), {}).update([_value(line)])
+            own, form = top.get("EditorID", ""), next(iter(_number(top.get("FormKey"))), None)
+            for stage in sorted({int(e.get("Stage", "0")) for e in entries.values() if e.get("FragmentName", "").lower() in fragments}):
+                stages.append(Piece(f"the script of {own} stage {stage}", stages=[(own, stage, form)]))
         else:
             for items, line in lines:
                 if word.search(line):
@@ -244,16 +292,16 @@ def pieces_of_script(name: str, old: str, new: str, records: dict) -> list:
                     alias = next((i for i in reversed(items) if i.get("under") == "Aliases"), None)
                     piece.add(Piece("", names=[who.get("EditorID", ""), alias.get("Name", "") if alias else ""],
                                     numbers=_number(who.get("FormKey"))))
-    return [piece]
+    return stages or [piece]
 
 
-def pieces(repo: str, mod: str, start: str) -> tuple:
-    """([Piece], {the names of tests that were changed themselves})"""
+def pieces(repo: str, mod: str, start: str, tests: list) -> tuple:
+    """([Piece], {the names of tests that were changed themselves}). tests: as ingame.load_tests gives them now."""
     paths = changed_files(repo, mod, start)
     wanted = [p for p in paths if (p.startswith(f"{mod}/source/spriggit/") and p.endswith(".yaml"))
-              or p.lower().endswith(".psc") or p == f"{mod}/mod.json"]
+              or p.lower().endswith(".psc")]
     old = old_texts(repo, start, wanted)
-    found, records, edited = [], None, set()
+    found, records, edited = [], None, None
 
     def all_records() -> dict:
         nonlocal records
@@ -267,37 +315,46 @@ def pieces(repo: str, mod: str, start: str) -> tuple:
         return records
 
     for path in paths:
-        if path == f"{mod}/mod.json":
-            edited = changed_tests(old[path], _now(repo, path))
+        if path == f"{mod}/mod.json" or path.startswith(f"{mod}/dialogue/"):
+            edited = changed_tests(repo, mod, start, tests) if edited is None else edited
         elif path.lower().endswith(".psc") and "/script-tests/" not in path:
             found += pieces_of_script(os.path.splitext(os.path.basename(path))[0], old[path], _now(repo, path), all_records())
         elif path in old and path.endswith(".yaml"):
-            topic = ""
-            if "/Responses/" in path:
-                topic = _now(repo, path.split("/Responses/")[0] + "/RecordData.yaml")
+            topic = _now(repo, _topic_of(path)) if _topic_of(path) else ""
             found += pieces_of_record(path, old[path], _now(repo, path), topic)
         elif "/Sound/Voice/" in path:
             m = re.search(r"/([^/]+\.es[plm])/[^/]+/[^/]*?_([0-9A-Fa-f]{8})_\d+\.\w+$", path, re.I)
             key = f"{int(m.group(2), 16) & 0xFFFFFF:06X}:{m.group(1)}".lower() if m else ""
-            text = next((t for r, t in all_records().items() if "/Responses/" in r and f"formkey: {key}" in t[:200].lower()), "") if m else ""
-            found.append(Piece(f"voice of \"{sorted(_all_texts(text) or {'?'}, key=len)[-1][:60]}\"", texts=_all_texts(text)))
+            said = next((r for r, t in all_records().items() if "/Responses/" in r and f"formkey: {key}" in t[:200].lower()), "") if m else ""
+            piece = piece_of_line(said, [all_records()[said]], all_records().get(_topic_of(said), "")) if said else Piece(os.path.basename(path))
+            piece.label = "voice of " + piece.label
+            found.append(piece)
     by_label = {}
     for p in found:
         if p.label in by_label:
             by_label[p.label].add(p)
         else:
             by_label[p.label] = p
-    return list(by_label.values()), edited
+    return list(by_label.values()), edited or set()
 
 
-def changed_tests(old: str, new: str) -> set:
-    def tests(text):
+def changed_tests(repo: str, mod: str, start: str, tests: list) -> set:
+    """The tests that are new, or not as they were in that commit. Some are made from dialogue/*.md, and need the quests' text for
+    their forms, so those files are put in a scratch folder as they were, and the tests are read there as always."""
+    listed = release.run_git(repo, "ls-tree", "-r", "-z", "--name-only", start, "--", f"{mod}/mod.json", f"{mod}/dialogue", f"{mod}/source/spriggit")
+    paths = [p for p in (listed or b"").decode("utf-8", "replace").split("\0") if p and ("/source/spriggit/" not in p or "/Quests/" in p)]
+    with tempfile.TemporaryDirectory(prefix="mpm-touched-") as scratch:
+        for path, text in old_texts(repo, start, paths).items():
+            to = os.path.join(scratch, *path.split("/"))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            with open(to, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
         try:
-            return {t.get("name"): t for t in json.loads(text).get("tests", []) if isinstance(t, dict)}
-        except (ValueError, AttributeError):
-            return {}
-    a, b = tests(old), tests(new)
-    return {name for name, t in b.items() if a.get(name) != t}
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):    # its notes are about old files
+                before = {t["name"]: t for t in ingame.load_tests(os.path.join(scratch, mod))}
+        except ingame.Refused:
+            before = {}         # no tests then, or none that could be read: all of them are new
+    return {t["name"] for t in tests if before.get(t["name"]) != t}
 
 
 # The tests ------------------------------------------------------------------------------------------------------------
@@ -308,19 +365,23 @@ class InTest:
     def __init__(self, test: dict):
         strings, steps = [], []
         self.numbers = set()
-        for form in (test.get("forms") or {}).values():
+        named = {}
+        for name, form in (test.get("forms") or {}).items():
             if isinstance(form, (list, tuple)) and len(form) == 2:
-                self.numbers.add((str(form[0]).lower(), int(str(form[1]), 16) & 0xFFFFFF))
+                named[name] = (str(form[0]).lower(), int(str(form[1]), 16) & 0xFFFFFF)
+                self.numbers.add(named[name])
             strings += _strings(form)
         for step in test["steps"]:
             own = _strings(step)
             strings += own
-            steps.append(" ".join(own).lower() + " " + " ".join(map(str, _numbers(step))))
+            uses = {named[n] for n in re.findall(r"\{(\w+)\}", " ".join(own)) if n in named}
+            steps.append((" ".join(own).lower() + " " + " ".join(map(str, _numbers(step))), uses))
         self.steps = steps
         self.text = "\n".join(strings).lower()
         self.words = set(re.findall(r"\w+", self.text))
         self.says = [s for s in map(plain, strings) if len(s) >= SHORTEST]
-        self.numbers |= {("skyrim.esm", int(h, 16)) for h in HEX.findall(self.text) if int(h, 16) < 0x1000000}
+        self.numbers |= {("skyrim.esm", int(h, 16)) for h in HEX.findall(self.text)
+                         if int(h, 16) < 0x1000000 and re.search(r"\d", h)}         # "decade" is a word
 
     def has(self, kind: str, what) -> bool:
         if kind == "names":
@@ -328,8 +389,9 @@ class InTest:
         if kind == "numbers":
             return what in self.numbers
         if kind == "stages":
-            quest, number = what
-            return any(quest in s and re.search(rf"(?<!\d){number}(?!\d)", s) for s in self.steps)
+            quest, number, form = what
+            return any((form in uses or re.search(rf"\b{re.escape(quest)}\b", s)) and re.search(rf"(?<!\d){number}(?!\d)", s)
+                       for s, uses in self.steps)
         return any(says in what or what in says for says in self.says)
 
 
@@ -400,14 +462,14 @@ def few(choice: Choice, tests: list) -> Choice:
 
 def _by_place(labels: list) -> list:
     """"A in cell", "B in cell" -> "2 things in cell"."""
-    places = Counter(label.rpartition(" in ")[2] for label in labels if " in " in label and not label.startswith(("line ", "voice ")))
-    many = {p for p, n in places.items() if n > 2}
-    return [f"{places[p]} things in {p}" for p in sorted(many)] + [label for label in labels if label.rpartition(" in ")[2] not in many
-                                                                   or label.startswith(("line ", "voice "))]
+    def place(label):
+        return label.rpartition(" in ")[2] if " in " in label and not label.startswith(("line ", "voice ")) else None
+    many = {p: n for p, n in Counter(map(place, labels)).items() if p and n > 2}
+    return [f"{n} things in {p}" for p, n in sorted(many.items())] + [label for label in labels if place(label) not in many]
 
 
 def for_mod(repo: str, mod: str, tests: list, base: str = "origin/main") -> Choice:
-    found, edited = pieces(repo, mod, start_of_change(repo, base))
+    found, edited = pieces(repo, mod, start_of_change(repo, base), tests)
     return choose(tests, found, edited)
 
 

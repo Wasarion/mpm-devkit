@@ -90,9 +90,9 @@ def run(args, cfg) -> int:
         repo, mod = mo2sync.split_mod(args.mod, cfg.mods_repo)
         folder = os.path.join(repo, mod)
         tests = ingame.load_tests(folder)
-        if args.few and not args.changed:
+        if args.few and args.changed is None:
             raise ingame.Refused("--few goes with --changed")
-        if args.changed:
+        if args.changed is not None:
             choice = touched.for_mod(repo, mod, tests, args.changed)
             all_of_them = len(choice.tests)
             if args.few:
@@ -109,7 +109,7 @@ def run(args, cfg) -> int:
                 return 0
         else:
             chosen = pick(tests, args.test or [], args.match or [], mod)
-        if args.match and not args.changed:
+        if args.match and args.changed is None:
             print(f"{len(chosen)} of the mod's {len(tests)} tests picked.")
         if args.list:
             print(f"{mod}: {len(chosen)} test(s)")

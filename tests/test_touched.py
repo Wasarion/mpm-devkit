@@ -5,9 +5,10 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import config, mo2sync, touched  # noqa: E402
+from mpm import config, ingame, mo2sync, touched  # noqa: E402
 from helpers import git, run_mpm, write  # noqa: E402
 
 ESP = "Moth.esp"
@@ -82,6 +83,10 @@ class Case(unittest.TestCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "first")
 
+    def commit(self):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "more")
+
     def put(self, name, body):
         write(os.path.join(self.repo, *self.paths[name].split("/")), body)
 
@@ -136,6 +141,57 @@ class WhichTests(Case):
         choice = self.choice(many)
         self.assertEqual((choice.tests, choice.common), ({}, {"mpm_lamp": 12}))
 
+    def test_two_fragments_of_one_script_are_two_things(self):
+        self.put("script", SCRIPT.replace(" a()", " x()").replace(" b()", " y()"))
+        choice = self.choice()
+        self.assertEqual(sorted(touched.few(choice, TESTS).tests), ["stage ten", "stage thirty-five"])
+        choice = self.choice(TESTS[:1])
+        self.assertEqual(choice.without, ["the script of MPM_Quest stage 35"])
+
+    def test_a_lines_script_by_its_words_and_its_question(self):
+        self.put("line", LINE + "VirtualMachineAdapter:\n  Name: TIF_1\n")
+        self.commit()
+        write(os.path.join(self.repo, "moth", "mod", "Source", "Scripts", "TIF_1.psc"), "Scriptname TIF_1\n")
+        self.assertEqual(sorted(self.choice().tests), ["the line", "the question"])
+
+    def test_a_voice_by_its_line(self):
+        write(os.path.join(self.repo, "moth", "mod", "Sound", "Voice", ESP, "FemaleCommander", "MPM_Topic__000001CE_1.fuz"), "x")
+        self.assertEqual(sorted(self.choice().tests), ["the line", "the question"])
+
+    def test_an_objective_by_its_words_whatever_of_it_changed(self):
+        tests = [test("read", {"tool": "console", "args": {"command": "x"}, "expect": {"said": "read the old book"}})]
+        self.put("quest", QUEST.replace("    Value: Read the old book\n", "    Value: Read the old book\n  Flags: OrWithPrevious\n"))
+        self.assertEqual(list(self.choice(tests).tests), ["read"])
+
+    def test_stage_0_that_spriggit_leaves_out(self):
+        zero = [test("the start", {"stage": "MPM_Quest", "done": 0})]
+        self.put("quest", QUEST.replace("Stages:\n", "Stages:\n- LogEntries:\n  - Flags: {}\n"))
+        self.assertEqual(list(self.choice(zero).tests), ["the start"])
+
+    def test_a_quest_under_another_name_and_one_that_begins_alike(self):
+        tests = [test("by form", {"stage": "{q}", "done": 10}, forms={"q": [ESP, "0xD65"]}), test("the next", {"stage": "MPM_Quest2", "done": 10})]
+        self.put("quest", QUEST.replace("- Index: 10\n  LogEntries:\n  - Flags: {}", "- Index: 10\n  LogEntries:\n  - Flags: Done"))
+        self.assertEqual(list(self.choice(tests).tests), ["by form"])
+
+    def test_quotes_and_values_over_many_lines(self):
+        self.assertEqual(touched._all_texts("Value: 'It''s the moth''s lamp'\n"), {"It's the moth's lamp"})
+        self.assertEqual(touched._all_texts('- Value: "\\"Sha\'veni, I think.\\""\n'), {'"Sha\'veni, I think."'})
+        self.assertEqual(touched._all_texts("Text:\n  Value: >-\n    Many\n\n    words\n  Name: x\n"), {"Many  words"})
+
+    def test_a_word_isnt_a_number(self):
+        self.assertEqual(touched.InTest(test("a", {"heard": "decade facade 0x00012345"})).numbers, {("skyrim.esm", 0x12345)})
+
+    def test_another_save_for_all_changes_all(self):
+        write(os.path.join(self.repo, "moth", "mod.json"), json.dumps({"tests": TESTS, "test_save": "Other"}))
+        self.assertEqual(len(touched.for_mod(self.repo, "moth", ingame.load_tests(os.path.join(self.repo, "moth")), "main").tests), len(TESTS))
+
+    def test_many_things_in_one_place_are_one_line(self):
+        self.assertEqual(touched._by_place(["Hall", "a in Hall", "b in Hall", "c in Hall", "d in Attic"]), ["3 things in Hall", "Hall", "d in Attic"])
+
+    def test_git_that_says_nothing_is_refused(self):
+        with mock.patch.object(touched.release, "run_git", side_effect=[b"abc", None, None]), self.assertRaises(mo2sync.Refused):
+            self.choice()
+
     def test_an_unknown_commit_is_refused(self):
         with self.assertRaises(mo2sync.Refused):
             touched.for_mod(self.repo, "moth", TESTS, "nowhere")
@@ -161,6 +217,7 @@ class Command(Case):
         code, said = run_mpm(["test", "moth", "--changed", "main", "--match", "chair", "--few", "--list"], cfg)
         self.assertIn("moth: 2 test(s)", said)
         self.assertEqual(run_mpm(["test", "moth", "--few"], cfg)[0], 2)
+        self.assertEqual(run_mpm(["test", "moth", "--changed", "", "--list"], cfg)[0], 2)      # an empty variable isn't "all"
 
     def test_nothing_to_run_needs_no_game(self):
         code, said = run_mpm(["test", "moth", "--changed", "main"], config.Config(mods_repo=self.repo))

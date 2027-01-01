@@ -140,6 +140,25 @@ class TakeAndRelease(unittest.TestCase):
                 mock.patch.object(lock, "MUTEX_PATIENCE_SECONDS", 0.4 * ratio):
             self.assertEqual(l.take("A", "game")["owner"], "A")
 
+    def test_a_wait_that_ran_out_while_the_pc_stood_still_looks_once_more(self):
+        # The PC sleeps (or is very busy) for longer than our patience, just after we looked at the file of a
+        # writer that died. It is old now: we clear it and get in. Giving up at once was wrong (1 Jan 2027).
+        l = ledger()
+        os.makedirs(l.folder, exist_ok=True)
+        mutex = os.path.join(l.folder, lock.MUTEX)
+        with open(mutex, "w") as f:
+            f.write("999")
+        clock = [1000.0]
+
+        def asleep(seconds):
+            clock[0] += lock.MUTEX_PATIENCE_SECONDS + 5
+            old = time.time() - lock.MUTEX_PATIENCE_SECONDS - 5
+            os.utime(mutex, (old, old))
+
+        with mock.patch.object(lock.time, "monotonic", lambda: clock[0]), mock.patch.object(lock.time, "sleep", asleep):
+            self.assertEqual(l.take("A", "game")["owner"], "A")
+        self.assertFalse(os.path.exists(mutex))
+
     def test_a_live_writers_file_is_never_removed_as_a_dead_ones(self):
         # Two waiters both see a dead writer's old file. The first removes it and makes its own; the
         # second must not remove "the old file" now: it is the first one's, who is writing.

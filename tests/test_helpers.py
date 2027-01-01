@@ -1,5 +1,6 @@
 """tests/helpers.py: the small tools that the other tests use."""
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -7,6 +8,7 @@ from unittest import mock
 from helpers import git, write
 
 
+@unittest.skipUnless(shutil.which("git"), "git isn't installed")
 class Git(unittest.TestCase):
     def test_a_commit_starts_no_tidying_in_the_background(self):
         """git may tidy a repo in the background after a commit. A test that copied the repo just then failed on

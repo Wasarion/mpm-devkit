@@ -69,11 +69,11 @@ def for_changes(names: list, changed: list, tests: dict, modules: dict) -> list:
         if folder == "tests" and re.fullmatch(r"test\w*\.py", name):
             picked |= {name} & set(names)           # a deleted one is no longer there to run
             continue
+        if path in ("tests/helpers.py", "mpm.py") or not path.startswith(("mpm/", "tests/")):
+            return sorted(names)
         if folder == "tests" and f"test_{name}" in names:
             picked.add(f"test_{name}")              # this program itself
             continue
-        if path in ("tests/helpers.py", "mpm.py") or not path.startswith(("mpm/", "tests/")):
-            return sorted(names)
         if folder.startswith("tests/"):
             stem = folder.split("/")[1]             # a folder with samples
         look, seen, hit = {stem}, set(), set()

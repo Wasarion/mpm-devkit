@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from mpm import bsa, config, nif, standing  # noqa: E402
+from mpm import bsa, config, mo2sync, nif, standing  # noqa: E402
 from mpm.commands import measure  # noqa: E402
 from helpers import run_mpm, write  # noqa: E402
 
@@ -244,7 +244,8 @@ Temporary:
             with open(os.path.join(packed, "cup.nif"), "wb") as f:
                 f.write(mesh_file([node([1]), shape(box(-6, -6, 0, 6, 6, 30))]))
             bsa.pack(os.path.join(top, "packed"), os.path.join(data, "Skyrim - Meshes0.bsa"))
-            settings = config.Config(mods_repo=os.path.join(top, "repo"), game_dir=os.path.join(top, "game"), builds=os.path.join(top, "builds"))
+            settings = config.Config(mods_repo=os.path.join(top, "repo"), game_dir=os.path.join(top, "game"), builds=os.path.join(top, "builds"),
+                                     mo2_instance=os.path.join(top, "MO2"))
             code, out = run_mpm(["measure", "my-mod"], settings)
             self.assertEqual((code, "the game's text isn't" in out), (2, True), out)
             write(os.path.join(vanilla, "RecordData.yaml"), "ModKey: Skyrim.esm\n")
@@ -256,9 +257,73 @@ Temporary:
             self.assertIn("not measured: meshes\\our\\lost.nif", out)
             self.assertIn("things made from 000004:Other.esp", out)
             self.assertNotIn("GameRoom", out)
+            # another mod in Mod Dev has a cup of its own: the game would show that one
+            write(os.path.join(top, "MO2", "profiles", "Mod Dev", "modlist.txt"), "+Cups\n")
+            write(os.path.join(top, "MO2", "profiles", "Mod Dev", "plugins.txt"), "")
+            theirs = os.path.join(top, "MO2", "mods", "Cups", "meshes", "our")
+            os.makedirs(theirs)
+            with open(os.path.join(theirs, "cup.nif"), "wb") as f:
+                f.write(mesh_file([node([1]), shape(box(-6, -6, -14, 6, 6, 30))]))
+            code, out = run_mpm(["measure", "my-mod"], settings)
+            self.assertEqual(code, 0, out)
+            self.assertIn("1 of the meshes are another mod's in Mod Dev: Cups (1)", out)
+            self.assertEqual(run_mpm(["measure", "my-mod", "--game-only"], settings)[0], 1)
             self.assertEqual(run_mpm(["measure", "my-mod", "--only", "chair"], settings)[0], 0)
             self.assertEqual(run_mpm(["measure", "my-mod", "--cell", "Elsewhere"], settings)[0], 2)
             self.assertEqual(run_mpm(["measure", "no-mod"], settings)[0], 2)
+
+
+class TheMeshTheGameLoads(unittest.TestCase):
+    """As MO2 and the game decide: a loose file beats an archive, a mod higher in MO2's list beats a lower one (modlist.txt has the
+    strongest at the top), and of two archives the later plugin's wins."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.top = folder.name
+        self.mo2 = mo2sync.Mo2(os.path.join(self.top, "MO2"))
+        self.data = os.path.join(self.top, "Data")
+        os.makedirs(self.data)
+
+    def mesh(self, folder, name, high):
+        os.makedirs(os.path.join(folder, "meshes"), exist_ok=True)
+        with open(os.path.join(folder, "meshes", name + ".nif"), "wb") as f:
+            f.write(mesh_file([node([1]), shape(box(0, 0, 0, 5, 5, high))]))
+
+    def archive(self, path, name, high):
+        packed = tempfile.mkdtemp(dir=self.top)
+        self.mesh(packed, name, high)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        bsa.pack(packed, path, force=True)
+
+    def high(self, name, own="", mods=None):
+        meshes = measure.Meshes(self.data, own, mods if mods is not None else measure.mods_in_use(self.mo2))
+        return meshes.get(name + ".nif").high[2], meshes.others
+
+    def test_who_wins(self):
+        self.archive(os.path.join(self.data, "Skyrim - Meshes0.bsa"), "cup", 1)
+        profile = os.path.join(self.mo2.instance_dir, "profiles", "Mod Dev")
+        write(os.path.join(profile, "modlist.txt"), "# written by MO2\n+Strong\n-Off\n+Weak\n+Gone\n")
+        write(os.path.join(profile, "plugins.txt"), "*Early.esp\n*Late.esp\nNot on.esp\n")
+        self.assertEqual(self.high("cup"), (1, {}))
+        self.archive(os.path.join(self.mo2.mod_dir("Strong"), "Early.bsa"), "cup", 2)
+        self.archive(os.path.join(self.mo2.mod_dir("Weak"), "Not on.bsa"), "cup", 9)
+        self.assertEqual(self.high("cup"), (2, {"meshes\\cup.nif": "Strong"}))
+        self.archive(os.path.join(self.mo2.mod_dir("Weak"), "Late.bsa"), "cup", 3)
+        self.assertEqual(self.high("cup")[0], 3)
+        self.mesh(self.mo2.mod_dir("Off"), "cup", 9)
+        self.mesh(self.mo2.mod_dir("Weak"), "cup", 4)
+        self.assertEqual(self.high("cup"), (4, {"meshes\\cup.nif": "Weak"}))
+        self.mesh(self.mo2.mod_dir("Strong"), "cup", 5)
+        self.assertEqual(self.high("cup")[0], 5)
+        self.mesh(self.mo2.overwrite, "cup", 6)
+        self.assertEqual(self.high("cup")[0], 6)
+        self.mesh(os.path.join(self.top, "ours"), "cup", 7)
+        self.assertEqual(self.high("cup", os.path.join(self.top, "ours")), (7, {}))
+        self.assertEqual(self.high("cup", mods=((), ())), (1, {}))
+
+    def test_without_mo2(self):
+        self.assertEqual(measure.mods_in_use(self.mo2), ([], []))
 
 
 if __name__ == "__main__":

@@ -4,14 +4,15 @@ Measures how the things in a mod's own rooms stand, on the real surfaces of thei
 what floats, which hanging lamp is in people's faces, and what stands in a wall. Run it after furnishing a room and
 before anybody looks at it in the game.
 
-Reads the mod's Spriggit text, the records' models, and the meshes from the game's own archives and the mod's folder.
-A mesh that another mod replaces in MO2 is not looked at. Only the mod's own rooms:
+Reads the mod's Spriggit text, the records' models, and the meshes: the mod's own, else the one the game would load in
+MO2's Mod Dev profile (another mod there may replace the game's; --game-only leaves those out). Only the mod's own rooms:
 outside, the ground isn't a mesh, and a room of the game that the mod adds to isn't whole in the mod's text.
 Only reads. Exit codes: 0 nothing found, 1 something to look at, 2 refused.
 """
 import math
 import os
 import re
+from collections import Counter
 
 from .. import bsa, build, mo2sync, nif, records, standing, vanilla
 from . import find
@@ -27,6 +28,7 @@ def add_arguments(p):
     p.add_argument("mod", help="the mod's folder in the mods repo, such as main-quest")
     p.add_argument("--cell", default="", help="only this room (a part of its editor ID)")
     p.add_argument("--only", default="", metavar="WORDS", help="only things with this in their name")
+    p.add_argument("--game-only", action="store_true", help="the game's own meshes, also where a mod in Mod Dev replaces one")
     p.add_argument("--limit", type=int, default=40, metavar="N", help="at most so many of each kind (default: 40)")
 
 
@@ -49,34 +51,75 @@ def references(text: str) -> list:
     return found
 
 
+def mods_in_use(mo2) -> tuple:
+    """(the folders of the mods that are on in Mod Dev, the strongest first; their archives in the order the game loads them).
+    MO2 writes its mod list with the strongest at the top, and what is in overwrite beats them all. The game loads
+    an archive when a plugin of that name is on ("Name.bsa"; "Name - Textures.bsa" has no meshes)."""
+    profile = os.path.join(mo2.instance_dir, "profiles", mo2sync.PROFILE)
+    lists = []
+    for name, mark in (("modlist.txt", "+"), ("plugins.txt", "*")):
+        path = os.path.join(profile, name)
+        if not os.path.isfile(path):
+            return [], []
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            lists.append([line.strip()[1:] for line in f if line.startswith(mark)])
+    folders = [d for d in (mo2.overwrite, *(mo2.mod_dir(name) for name in lists[0])) if os.path.isdir(d)]
+    archives = [next((path for d in folders if os.path.isfile(path := os.path.join(d, os.path.splitext(name)[0] + ".bsa"))), "")
+                for name in lists[1]]
+    return folders, [a for a in archives if a]
+
+
 class Meshes:
-    """Every mesh once, from the mod's own folder or else the game's archives."""
-    def __init__(self, data_dir: str, own: str):
-        self.own, self.kept, self.unread = own, {}, {}
-        self.where = {}
-        for archive in vanilla.archives(data_dir):
-            for entry in bsa.read_index(archive):
+    """Every mesh once: from the mod's own folder, else as the game would load it: a loose file from the strongest mod
+    that has it, then the last archive that has it. mods: what mods_in_use gave."""
+    def __init__(self, data_dir: str, own: str, mods: tuple = ((), ())):
+        self.own, self.folders, self.kept, self.unread = own, mods[0], {}, {}
+        self.where, self.others = {}, {}        # others: {path: the mod whose mesh it is}, for those that aren't the game's
+        for archive in (*vanilla.archives(data_dir), *mods[1]):
+            try:
+                entries = bsa.read_index(archive)
+            except ValueError as e:
+                if archive not in mods[1]:
+                    raise
+                print(f"  {os.path.basename(archive)} left out: {e}")
+                continue
+            for entry in entries:
                 if entry.path.endswith(".nif"):
                     self.where[entry.path] = archive, entry
+        self.added = set(mods[1])
 
     def get(self, model: str):
         path = model.strip().replace("/", "\\").lower()
         path = path if path.startswith("meshes\\") else "meshes\\" + path
         if path not in self.kept:
             self.kept[path] = None
-            loose = os.path.join(self.own, *path.split("\\"))
+            inside = path.split("\\")
+            folder = next((d for d in (self.own, *self.folders) if d and os.path.isfile(os.path.join(d, *inside))), "")
+            loose = os.path.join(folder, *inside) if folder else ""
+            if folder and folder != self.own:
+                self.others[path] = os.path.basename(folder)
+            elif not folder and path in self.where and self.where[path][0] in self.added:
+                self.others[path] = os.path.basename(os.path.dirname(self.where[path][0]))
             try:
-                if os.path.isfile(loose):
+                if loose:
                     with open(loose, "rb") as f:
                         data = f.read()
                 elif path in self.where:
                     data = bsa.read_file(*self.where[path])
                 else:
-                    raise ValueError("not in the game's archives or the mod's folder")
+                    raise ValueError("in no archive, the mod's folder or another mod")
                 self.kept[path] = standing.Mesh(nif.triangles(data))
             except ValueError as e:
                 self.unread[path] = str(e)
         return self.kept[path]
+
+
+def say_others(meshes: Meshes) -> None:
+    """Whose meshes were measured, when not all are the game's or the mod's own."""
+    if meshes.others:
+        count = Counter(meshes.others.values())
+        print(f"  {len(meshes.others)} of the meshes are another mod's in {mo2sync.PROFILE}: "
+              + ", ".join(f"{name} ({n})" for name, n in count.most_common()) + " (--game-only measures the game's)")
 
 
 def things_in(text: str, index, folders: dict, meshes: Meshes, unknown: set) -> list:
@@ -144,11 +187,13 @@ def run(args, cfg) -> int:
         index = records.Index(os.path.join(build.builds_dir(cfg), "records.sqlite"), say=lambda t: print(f"  {t}", flush=True))
         index.refresh(everything)
         folders = {s.plugin: s.folder for s in everything}
-        meshes, wrong = Meshes(os.path.join(cfg.game_dir, "Data"), os.path.join(mod, "mod")), 0
+        meshes, wrong = Meshes(os.path.join(cfg.game_dir, "Data"), os.path.join(mod, "mod"),
+                               ((), ()) if args.game_only else mods_in_use(mo2sync.instance_mo2(cfg))), 0
         unknown = set()
         for name, path in cells:
             with open(path, encoding="utf-8") as f:
                 wrong += _show(name, things_in(f.read(), index, folders, meshes, unknown), args)
+        say_others(meshes)
         for path, why in sorted(meshes.unread.items()):
             print(f"  not measured: {path} ({why})")
         if unknown:

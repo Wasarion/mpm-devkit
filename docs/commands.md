@@ -556,12 +556,37 @@ For building a ruin (or any interior) from a written layout file, one piece per 
 
 `compare` says, from the plugin's Spriggit text (so after `ck-done`), how many pieces stand where the layout says, which are missing, which have moved, and which pieces with the prefix the layout no longer has. Exit code 0 when all are in place, 1 otherwise. The counts are kept in `builds\layout\<layout>.compare.json`: `mpm ready`, the corner window and the studio show the last compare of each layout (a warning while some are missing or moved). That line is the last compare's result, with its time, not a fresh look: after changing the cell, run `ck-done` and `compare` again.
 
+## `navmesh`
+
+```
+py mpm.py navmesh main-quest                     # every cell of the mod with a navmesh
+py mpm.py navmesh main-quest --cell Library      # only cells with this in their name
+py mpm.py navmesh main-quest --no-things         # only the navmesh itself, not what stands on it
+py mpm.py navmesh main-quest --fix-grid          # make old lookup grids anew in the mod's text
+```
+
+A navmesh is the floor as the people in the game see it: triangles side by side. Somebody who stands still, walks in circles or never comes is often on a navmesh with a fault, and the fault can't be seen in the game. This reads the navmeshes in the mod's plugin text and says what is wrong:
+
+- **not in the lookup grid:** the game finds the triangle under somebody's feet with a board of squares (the lookup grid), which the Creation Kit makes when you finalise the navmesh. A corner that was moved afterwards, in the text, leaves it behind: people stand still there. `--fix-grid` makes it anew, in the text and nothing else; then build the plugin with `py mpm.py text-done <mod>`;
+- **upside down** and **a line, not a triangle:** nobody can walk on those;
+- **wrong neighbour**, **one-way side** and **open seam:** two triangles lie side by side, but one or both don't know it, or the wrong one is named, so people don't cross there;
+- **no lookup grid** and **outside its own box:** the navmesh was never finalised after the last change;
+- **something stands on the path:** furniture or a wall on a triangle, between 30 and 100 units above it (lower is walked over, higher is walked under);
+- **no floor under it:** a path in the air.
+
+The last two are only for the mod's own rooms, and look at the real meshes as [`measure`](#measure) does, so they need what it needs. They are there to be looked at: a triangle of which only a corner is under a table is mostly fine.
+
+Some of the game's own navmeshes have faults too. Where the mod changes one of those, only faults that the game's doesn't have are shown; `--all` shows all. Each navmesh's first line also says in how many parts it is: two parts mean that nobody walks from the one to the other.
+
+`release --check`, and so `text-done` and `ck-done`, also warns about a navmesh with a fault (not about what stands on it). Without `--fix-grid` it only reads. Exit code 0 when nothing is found, 1 when there is something to look at, 2 when it refuses.
+
 ## `measure`
 
 ```
 py mpm.py measure main-quest                     # every room of the mod
 py mpm.py measure main-quest --cell Library      # only rooms with this in their name
 py mpm.py measure main-quest --only book         # only things with this in their name
+py mpm.py measure main-quest --game-only         # with the game's own meshes, whatever mods are on
 ```
 
 Measures how the things in a mod's own rooms stand. Run it after you furnish a room, and before you look at it in the game.
@@ -576,7 +601,7 @@ A record only says how big a box its thing fits in. The box doesn't say where a 
 
 A thing on the list isn't always wrong. The game's own rooms have a few too: a pot that hangs over a fire, a pile sunk into the floor. Look at each one, in the Creation Kit or in the game.
 
-What it doesn't see: places outdoors (the ground isn't a mesh), rooms of the game that the mod only adds things to (the mod's text doesn't have their walls and floors), whether something meant to hang (a painting, a wall shelf, a sconce) touches its wall, a mesh that another mod replaces in MO2, and which way a thing faces. A book is measured by its collision box. At the end it names the meshes it couldn't read. `--limit` says how many of each kind are listed (40).
+What it doesn't see: places outdoors (the ground isn't a mesh), rooms of the game that the mod only adds things to (the mod's text doesn't have their walls and floors), whether something meant to hang (a painting, a wall shelf, a sconce) touches its wall, and which way a thing faces. The mod's own meshes come first. For the rest it takes the mesh that the game would load with the mods that are on in Mod Dev, and says whose those are: USSEP, say, mends some of the game's. Players without that mod see the game's own mesh, so look with `--game-only` too before a release. A book is measured by its collision box. At the end it names the meshes it couldn't read. `--limit` says how many of each kind are listed (40).
 
 It needs the game's text in `builds\vanilla-reference\spriggit` (made with `spriggit to-text`). Only reads. Exit code 0 when nothing is found, 1 when there is something to look at, 2 when it refuses.
 

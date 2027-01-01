@@ -301,13 +301,14 @@ class Ledger:
         end = time.monotonic() + patience
         pause = 0.005
         while True:
+            last = time.monotonic() > end   # looked at before the try: the PC may stand still (asleep) at any point
             try:
                 fd = os.open(mutex, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
             except (FileExistsError, PermissionError):  # Windows says PermissionError while it's being removed
-                if _left_by_a_dead_writer(mutex):
-                    _clear_dead_writer(mutex)
-                if time.monotonic() > end:
+                if _left_by_a_dead_writer(mutex) and _clear_dead_writer(mutex):
+                    continue                    # the way is free: try again, also when the time is up
+                if last:
                     raise LedgerError(f"{mutex} has been there for {patience:.0f} s: another mpm is writing "
                                       "the lock, or one died. If no mpm runs, delete that file (and "
                                       f"{CLEARING} next to it, if it is there).") from None
@@ -559,8 +560,8 @@ def _left_by_a_dead_writer(mutex: str) -> bool:
         return False                        # gone already, or it can't be looked at: not ours to remove
 
 
-def _clear_dead_writer(mutex: str) -> None:
-    """Remove a lock.json.writing left by a writer that died.
+def _clear_dead_writer(mutex: str) -> bool:
+    """Remove a lock.json.writing left by a writer that died. True if it was removed here.
 
     Two waiters can both see the old file. If each then removed "it", the second would remove the
     file the first has just made for itself, and both would write at once. So clearing has a file of
@@ -571,10 +572,11 @@ def _clear_dead_writer(mutex: str) -> None:
     try:
         os.close(os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     except (FileExistsError, PermissionError):
-        return                              # someone else is clearing right now
+        return False                        # someone else is clearing right now
     try:
         if _left_by_a_dead_writer(mutex):
             os.remove(mutex)
+            return True
     except OSError:
         pass
     finally:
@@ -586,6 +588,7 @@ def _clear_dead_writer(mutex: str) -> None:
                 break
             except PermissionError:         # a virus scanner looking at it: try again
                 time.sleep(0.02)
+    return False
 
 
 def _clock(moment) -> str:

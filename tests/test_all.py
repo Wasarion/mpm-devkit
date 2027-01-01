@@ -18,7 +18,8 @@ spec.loader.exec_module(all_tests)
 class Choice(unittest.TestCase):
     TESTS = {"test_lint.py": "from mpm import lint", "test_game.py": "from mpm.commands import test as command\nclass Fake: pass",
              "test_cli.py": 'run_mpm(["next-id", "x"])', "test_voice.py": "", "test_gate.py": "from test_game import Fake",
-             "test_sync.py": "import test_gate", "test_archive.py": "from mpm import bsa\nopen('samples/a.bsa')"}
+             "test_sync.py": "import test_gate", "test_archive.py": "from mpm import bsa\nopen('samples/a.bsa')",
+             "test_helpers.py": "from helpers import git"}
     MODULES = {"lint.py": "RULES = 'xedit_rules.json'", "bsa.py": "from . import lz4", "lz4.py": "", "deep.py": "", "lonely.py": "",
                "middle.py": "from .deep import x", "voice.py": "import mpm.middle", "xedit_rules.json": "{}"}
 

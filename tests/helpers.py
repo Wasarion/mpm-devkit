@@ -294,9 +294,11 @@ def run_mpm(argv, cfg, *patches) -> tuple:
 
 
 def git(root: str, *args) -> None:
-    """git in the repo at root, as a test user (never the PC's own name), with no signing and no line-ending changes."""
+    """git in the repo at root, as a test user (never the PC's own name), with no signing and no line-ending changes,
+    and without git's tidying in the background (it would change .git while a test copies it)."""
     subprocess.run(["git", "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
-                    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], check=True, capture_output=True)
+                    "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
+                    "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args], check=True, capture_output=True)
 
 
 def _lz4_more(out: bytearray, n: int) -> None:

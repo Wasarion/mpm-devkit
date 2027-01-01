@@ -32,7 +32,7 @@ import time
 from collections import Counter
 
 from .. import build as build_folders
-from .. import layout_write, mo2sync, pairs, plugin, release
+from .. import ingame, layout_write, mo2sync, pairs, plugin, release, touched
 from .. import spriggit as spriggit_program
 from . import compile as compile_command
 from . import deploy, dialogue, lint, stand_in, voice
@@ -181,6 +181,18 @@ def build(cfg, folder: str, name: str, work: str, backups: str, drop_lines: bool
         print(f"    as they were, kept in {backups}")
 
 
+def _tests_for_it(repo: str, mod: str, given: str) -> None:
+    """Which of the mod's tests in the game to run now. Only said: no tests, or no origin/main, and it says nothing."""
+    try:
+        tests = ingame.load_tests(os.path.join(repo, mod))
+        choice = touched.for_mod(repo, mod, tests)
+    except (mo2sync.Refused, ingame.Refused):
+        return
+    if choice.tests:
+        print(f"Tests in the game: {len(choice.tests)} of {len(tests)} have to do with what changed since origin/main, and "
+              f"{len(touched.few(choice, tests).tests)} are enough: py mpm.py test {given} --changed --few")
+
+
 def _bytes(path: str) -> bytes:
     if not os.path.isfile(path):
         return b""
@@ -306,6 +318,7 @@ def run(args, cfg) -> int:
     else:
         print(f"  release --check: skipped, this repo has no {release.WORKFLOW}")
     report(records_changed(repo, mod, names))
+    _tests_for_it(repo, mod, args.mod)
     print("Nothing is committed: look at the list above, then commit."
           + (f" MO2 wasn't touched: py mpm.py text-done {args.mod} once the game is closed." if args.repo_only else ""))
     return 1 if any(bad) else 0

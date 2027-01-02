@@ -23,6 +23,8 @@ The rest of the guide is in `docs\`:
 
 The Moth Priest plugin for MO2 ([moth-priest](https://github.com/Wasarion/moth-priest)) is separate. It gives Claude its MO2 tools and stays focused on mod lists.
 
+https://www.youtube.com/watch?v=wHqImopL7h8
+
 ## Your game and your mods are safe
 
 - **It shows before it changes.** A command that changes files first shows what it would do, and changes them only with `--apply`. It never replaces a file without `--force`, and what it replaces is copied to `backups\` first.
